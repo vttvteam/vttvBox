@@ -22,12 +22,18 @@ Los controles se esconden mientras miras. Elige audio y subtítulos sin salir de
 
 <p><img src="docs/readme/reproductor.webp" width="100%" alt="Reproductor de vttvBox con un tráiler de Sintel en pausa y los controles debajo."></p>
 
+En las series puedes omitir la intro y pasar al siguiente episodio sin volver a la ficha.
+
 ¿La ves desde el sofá? El modo Televisión agranda todo, y puedes moverte con las flechas del teclado o con un mando.
+
+## Menos tiempo buscando fuente
+
+Filtra las fuentes por idioma. Si lo activas, vttvBox prueba las primeras, pone delante las más rápidas y aparta las que no cargan. Tú decides si esas van al final de toda la lista o detrás de las probadas.
 
 ## Cada quien con lo suyo
 
 <img src="assets/icons/mango/amor/redondo/192.png" width="52" align="left" alt="">
-Tu historial no se mezcla con el de tu hermano. Cada perfil guarda su idioma, sus favoritos y sus colecciones. No hay cuentas: escribes un nombre y entras.<br clear="left"><br>
+Tu historial no se mezcla con el de tu hermano. Caben hasta 10 perfiles, y cada uno guarda su idioma, sus favoritos y sus colecciones. No hay cuentas: escribes un nombre y entras.<br clear="left"><br>
 
 <p><img src="docs/readme/perfiles.webp" width="100%" alt="Selector de perfiles con Ana, Leo e Invitados, cada uno con un avatar de cuadros de colores."></p>
 
@@ -38,7 +44,7 @@ vttvBox pone la pantalla. Lo que se ve en ella lo eliges tú.<br clear="left"><b
 
 - **No trae películas.** Muestra un catálogo, pero para reproducir hacen falta fuentes, y esas vienen de los addons que instales.
 - **No recomienda addons.** No incluye ninguno que entregue contenido, ni listas ni enlaces para encontrarlos.
-- **No enciende los torrents.** El motor viene apagado, te pide permiso y vuelve a apagarse al cerrar la aplicación.
+- **No enciende los torrents.** El motor viene apagado y te pide permiso para activarse. Se apaga al cerrar la aplicación, salvo que elijas mantenerlo siempre activo.
 - **No tiene anuncios ni registro.** Tampoco un servidor propio que guarde lo que ves. Sí consulta [otros servicios](#para-quien-programa), por ejemplo para traer pósteres y subtítulos.
 
 Los addons son de terceros, no están asociados a este proyecto y pueden ser peligrosos: instala solo los que conozcas, bajo tu responsabilidad. Úsalos únicamente con contenido para el que tengas autorización, como las películas libres de las capturas.
@@ -50,10 +56,10 @@ vttvBox es la versión 0.1.0 y aún no hay instalador. Lo publicaremos aquí cua
 | Plataforma     | Situación                                                                     |
 | -------------- | ----------------------------------------------------------------------------- |
 | Windows x86_64 | Objetivo principal.                                                           |
-| Linux x86_64   | Funciona en una distribución basada en Arch con Wayland. El mando no.          |
+| Linux x86_64   | Funciona en una distribución basada en Arch con Wayland. Sin mando.            |
 | macOS          | Sin verificar. libmpv se debe instalar a mano.                                |
 
-El mando funciona en las pruebas automáticas, pero falta probarlo con más modelos reales. Si algo falla, [cuéntalo en un issue](https://github.com/vttvteam/vttvBox/issues).
+El mando solo funciona en Windows, y falta probarlo con más modelos reales. La interfaz está en español. Varias funciones siguen en verificación; el detalle está en [Calidad](docs/04-calidad.md). Si algo falla, [cuéntalo en un issue](https://github.com/vttvteam/vttvBox/issues).
 
 ## Para quien programa
 
@@ -73,6 +79,7 @@ Rust de principio a fin: interfaz nativa con GPUI, video con libmpv y el protoco
 | M | Silenciar |
 | T | Elegir audio y subtítulos |
 | P y N | Episodio anterior y siguiente |
+| I | Abrir o cerrar el monitor de recursos, si está activado |
 
 </details>
 
@@ -82,7 +89,7 @@ Rust de principio a fin: interfaz nativa con GPUI, video con libmpv y el protoco
 Necesitas:
 
 - Git.
-- [Rust](https://rustup.rs) estable, con soporte para la edición 2024.
+- [Rust](https://rustup.rs) con `rustup`, que instala solo la versión fijada en `rust-toolchain.toml` (1.100.0).
 - En Windows: Visual Studio Build Tools con la carga de trabajo "Desarrollo para el escritorio con C++" y el Windows SDK.
 - `curl` y `tar`, incluidos en Windows 10 o posterior.
 - Una clave de API de TMDB propia. El repositorio no incluye ninguna; se pide gratis, para uso no comercial, en [themoviedb.org](https://www.themoviedb.org/settings/api).
@@ -171,7 +178,7 @@ crates/
   ui-gpui/          Interfaz GPUI y raíz de composición (binario vttvbox)
 docs/               Contexto, alcance, requisitos, arquitectura, calidad y decisiones
 experiments/        Pruebas desechables, fuera del producto
-vendor/             Copia parcheada de librqbit (ver vendor/README.md)
+vendor/             Copias parcheadas de librqbit y gpui_renderer_d3d11 (ver vendor/README.md)
 ```
 
 </details>
@@ -203,7 +210,6 @@ Solo existen las ramas `develop` y `main`. El trabajo se hace en `develop` y lle
 - [Alcance](docs/01-alcance.md)
 - [Requisitos](docs/02-requisitos.md)
 - [Arquitectura](docs/03-arquitectura.md)
-- [Calidad](docs/04-calidad.md)
 - [Features y decisiones](docs/features/)
 - [Criterios verificados y pendientes](docs/04-calidad.md)
 
@@ -217,7 +223,7 @@ Quien comparta el código debe conservar esta línea:
 
     Required Notice: Copyright vttvteam (https://github.com/vttvteam/vttvBox)
 
-Las partes de terceros conservan su propia licencia: `vendor/librqbit` ([Apache 2.0](vendor/LICENSE-APACHE-2.0), © Igor Katson), la letra, los iconos y los avatares ([crates/ui-gpui/assets](crates/ui-gpui/assets/)) y las dependencias.
+Las partes de terceros conservan su propia licencia: `vendor/librqbit` ([Apache 2.0](vendor/LICENSE-APACHE-2.0), © Igor Katson), `vendor/gpui_renderer_d3d11` ([Apache 2.0](vendor/gpui_renderer_d3d11/LICENSE-APACHE)), la letra, los iconos y los avatares ([crates/ui-gpui/assets](crates/ui-gpui/assets/)) y las dependencias.
 
 ## Créditos
 
