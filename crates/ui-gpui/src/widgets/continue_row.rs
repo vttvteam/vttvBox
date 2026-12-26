@@ -229,15 +229,23 @@ pub(crate) fn resume(position: f64, duration: Option<f64>) -> Option<Resume> {
         .map(|duration| (position, duration))
 }
 
-/// El botón de una ficha con su avance debajo, del mismo ancho (CA-70.6).
+/// El botón de una ficha con su avance debajo, del mismo ancho (CA-70.6). La barra flota: quien
+/// lo usa le deja sitio, haya avance o no, para que el botón no se mueva al conocerse.
 pub(crate) fn with_bar(button: AnyElement, resume: Option<Resume>) -> Div {
     div()
-        .flex()
-        .flex_col()
+        .relative()
         .flex_none()
         .child(button)
-        // El botón ya trae alrededor el aire del anillo de foco.
-        .children(resume.map(|(at, total)| div().mx(px(RING_ROOM)).mt_1().child(track(at, total))))
+        .children(resume.map(|(at, total)| {
+            div()
+                .absolute()
+                .top_full()
+                // El botón ya trae alrededor el aire del anillo de foco.
+                .left(px(RING_ROOM))
+                .right(px(RING_ROOM))
+                .mt_1()
+                .child(track(at, total))
+        }))
 }
 
 /// «Quedan 1 h 5 min».

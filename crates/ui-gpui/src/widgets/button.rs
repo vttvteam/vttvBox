@@ -2,6 +2,7 @@
 
 use crate::input::Dir;
 use crate::widgets::icon::glyph;
+use crate::widgets::skeleton;
 use crate::{input, theme};
 use gpui::{
     AnyView, App, AvailableSpace, Context, Div, ElementId, FontWeight, Rgba, SharedString,
@@ -38,6 +39,30 @@ pub(crate) fn primary_button(
             .child(svg().data(PLAY).size_5().text_color(theme::on_ivory()))
             .child(label),
     )
+}
+
+/// El hueco de `primary_button` mientras no se sabe qué reproducirá, con su mismo ancho.
+pub(crate) fn primary_blocks(label: impl Into<SharedString>) -> Div {
+    div()
+        .relative()
+        .flex_none()
+        .p(px(RING_ROOM))
+        .child(
+            face()
+                .px_8()
+                .gap_3()
+                .invisible()
+                .child(div().size_5().flex_none())
+                .child(label.into()),
+        )
+        .child(
+            skeleton::pill()
+                .absolute()
+                .top(px(RING_ROOM))
+                .bottom(px(RING_ROOM))
+                .left(px(RING_ROOM))
+                .right(px(RING_ROOM)),
+        )
 }
 
 /// Acción principal sin icono: píldora marfil (HU-80).

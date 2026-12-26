@@ -12,7 +12,7 @@ use crate::screens::movie::{Controls, Detail, Show, back_link, runtime};
 use crate::theme;
 use crate::torrent_panel::TorrentPanel;
 use crate::widgets::add_to_panel::AddToPanel;
-use crate::widgets::button::{dropdown, primary_button};
+use crate::widgets::button::{dropdown, primary_blocks, primary_button};
 use crate::widgets::continue_row::{self, Resume};
 use crate::widgets::icon::{self, glyph};
 use crate::widgets::row::scroll_row;
@@ -243,6 +243,15 @@ impl SeriesView {
             Some(episode) => Some((episode, true)),
             None => self.aired(self.season?).next().map(|e| (e.clone(), false)),
         }
+    }
+
+    /// Lo que dirá el botón principal, por lo guardado, mientras no llegan los episodios.
+    fn expected_label(&self) -> String {
+        play_label(
+            self.last_seen().map(|(season, number, watched)| {
+                (season, if watched { number + 1 } else { number })
+            }),
+        )
     }
 
     /// El avance de un episodio a medias; `None` si no se empezó o ya se vio.
@@ -644,7 +653,10 @@ impl SeriesView {
 
     fn episodes_row(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let Some(season) = self.season else {
-            return div().into_any_element();
+            return match self.seasons {
+                Load::Loading => episode_blocks().into_any_element(),
+                _ => div().into_any_element(),
+            };
         };
         let episodes = match &self.episodes {
             Load::Loading => return episode_blocks().into_any_element(),
@@ -815,11 +827,7 @@ impl Render for SeriesView {
             .as_ref()
             .and_then(|(episode, _)| self.half_seen(episode));
         let play = target.map(|(episode, resuming)| {
-            let label = if resuming {
-                format!("Continuar T{} E{}", episode.season, episode.number)
-            } else {
-                "Reproducir".into()
-            };
+            let label = play_label(resuming.then_some((episode.season, episode.number)));
             input::clickable(
                 primary_button("series-play", label),
                 Spot::new("series/play").initial(),
@@ -836,12 +844,7 @@ impl Render for SeriesView {
             tab => tab,
         };
         let on_episodes = tab == Tab::Episodes;
-        let bar = div()
-            .w_full()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_4()
+        let bar = tab_bar()
             .children(self.tabs(cx))
             .children(on_episodes.then(|| {
                 div()
@@ -857,16 +860,29 @@ impl Render for SeriesView {
             .flex_col()
             .gap_3()
             .child(bar)
-            .children(on_episodes.then(|| self.episodes_row(cx)));
+            .children(on_episodes.then(|| {
+                div()
+                    .debug_selector(|| "series-episodes".into())
+                    .w_full()
+                    .child(self.episodes_row(cx))
+            }));
+        let body = if self.detail.waiting() {
+            body_blocks().into_any_element()
+        } else {
+            body.into_any_element()
+        };
         let controls = Controls {
             back: input::clickable(back_link(), back, cx, |_, _: &ClickEvent, _, cx| {
                 cx.emit(Back)
             })
             .into_any_element(),
-            play: play.unwrap_or_else(|| div().into_any_element()),
+            play: play.unwrap_or_else(|| match self.loading() {
+                true => primary_blocks(self.expected_label()).into_any_element(),
+                false => div().into_any_element(),
+            }),
             add: Some(add_button.into_any_element()),
             resume,
-            body: Some(body.into_any_element()),
+            body: Some(body),
             show: match tab {
                 Tab::Episodes => Show::Nothing,
                 Tab::Cast => Show::Cast,
@@ -887,10 +903,57 @@ impl Render for SeriesView {
     }
 }
 
-/// Las miniaturas por venir, con las medidas de `episode_card`.
+/// El botón principal: «Continuar» con su episodio, o «Reproducir».
+fn play_label(resuming: Option<(u16, u16)>) -> String {
+    resuming.map_or_else(
+        || "Reproducir".into(),
+        |(season, number)| format!("Continuar T{season} E{number}"),
+    )
+}
+
+/// La fila de pestañas y temporada, tan alta como una pestaña aunque no haya ninguna (CA-54.5).
+fn tab_bar() -> gpui::Div {
+    div()
+        .w_full()
+        .min_h(rems(2.8))
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_4()
+}
+
+/// Las pestañas y los episodios por venir.
+fn body_blocks() -> impl IntoElement {
+    skeleton::zone("sheet-rows-loading")
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(
+            tab_bar()
+                .child(skeleton::line(6., 1.125))
+                .child(skeleton::line(5., 1.125))
+                .child(skeleton::pill().ml_auto().w(rems(11.)).h(rems(2.))),
+        )
+        .child(
+            div()
+                .debug_selector(|| "series-episodes-loading".into())
+                .w_full()
+                .child(episode_shapes()),
+        )
+}
+
 fn episode_blocks() -> impl IntoElement {
     skeleton::zone("episodes-loading")
         .w_full()
+        .child(episode_shapes())
+}
+
+/// Las miniaturas por venir, con las medidas de `episode_card`.
+fn episode_shapes() -> gpui::Div {
+    div()
+        .w_full()
+        .ml(rems(-0.25))
         .flex()
         .gap_2()
         .overflow_hidden()
@@ -903,7 +966,13 @@ fn episode_blocks() -> impl IntoElement {
                 .flex_col()
                 .gap_1()
                 .child(skeleton::block().w_full().h(rems(11.25)))
-                .child(skeleton::line(14., 1.5))
+                .child(
+                    div()
+                        .h(rems(skeleton::LINE))
+                        .flex()
+                        .items_center()
+                        .child(skeleton::line(14., 1.)),
+                )
         }))
 }
 
@@ -1073,6 +1142,50 @@ mod tests {
                 went_back: false,
             }
         }
+    }
+
+    /// CA-54.5: ni al llegar la ficha ni al llegar después los episodios se mueve nada.
+    #[gpui::test]
+    fn nothing_moves_when_the_series_and_its_episodes_arrive(cx: &mut TestAppContext) {
+        let (page, cx) = cx.add_window_view(series_page(Ok(vec![season(1)])));
+        let series = page.read_with(cx, |page, _| page.series.clone());
+        let tops = |selectors: [&'static str; 2], cx: &mut gpui::VisualTestContext| {
+            selectors.map(|selector| f32::from(cx.debug_bounds(selector).expect(selector).top()))
+        };
+        series.update(cx, |series, cx| {
+            series.seasons = Load::Loading;
+            series.season = None;
+            series.known.clear();
+            series.detail = Detail::new();
+            series.detail.load(
+                series.catalog.clone(),
+                (TitleKind::Series, 1),
+                cx,
+                |view| &mut view.detail,
+                SeriesView::details_loaded,
+            );
+            cx.notify();
+        });
+        for _ in 0..2 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        let waiting = tops(["sheet-actions", "series-episodes-loading"], cx);
+        let close = |other: [f32; 2]| waiting.iter().zip(other).all(|(a, b)| (a - b).abs() < 1.);
+
+        cx.run_until_parked();
+        let shown = tops(["sheet-actions", "series-episodes"], cx);
+        assert!(close(shown), "{waiting:?} -> {shown:?}");
+
+        // La ficha ya está y los episodios no.
+        series.update(cx, |series, cx| {
+            series.known.clear();
+            series.episodes = Load::Loading;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(series.read_with(cx, |series, _| series.target().is_none()));
+        let loading = tops(["sheet-actions", "series-episodes"], cx);
+        assert!(close(loading), "{waiting:?} -> {loading:?}");
     }
 
     #[gpui::test]

@@ -5,7 +5,7 @@
 use crate::input::{self, Spot};
 use crate::screens::profiles::initial;
 use crate::theme;
-use crate::widgets::button::RING_ROOM;
+use crate::widgets::button::{RING_ROOM, primary_blocks};
 use crate::widgets::continue_row::{Resume, left_text, with_bar};
 use crate::widgets::icon::{self, glyph};
 use crate::widgets::poster_card::{Card, Picture, poster_card};
@@ -52,6 +52,7 @@ pub(crate) struct Controls {
     /// Avance de lo que se dejó a medias: la barra bajo el botón y lo que queda en los datos.
     pub resume: Option<Resume>,
     /// Contenido propio de la vista (en una serie, temporadas y episodios), tras la cabecera.
+    /// Mientras la ficha espera, la vista entrega sus bloques.
     pub body: Option<AnyElement>,
     /// Qué secciones se muestran.
     pub show: Show,
@@ -95,6 +96,8 @@ pub(crate) struct Detail {
     page: ScrollHandle,
     /// La sinopsis larga se está mostrando entera.
     expanded: Rc<Cell<bool>>,
+    /// Se esperó sin conocer la sinopsis: su sitio se conserva, mida lo que mida (CA-54.5).
+    reserved: Cell<bool>,
     /// Cargas pedidas: lo que llegue de una anterior se descarta.
     pub(crate) generation: u64,
 }
@@ -115,6 +118,7 @@ impl Detail {
             more: ScrollHandle::new(),
             page: ScrollHandle::new(),
             expanded: Rc::default(),
+            reserved: Cell::new(false),
             generation: 0,
         }
     }
@@ -344,15 +348,11 @@ impl Detail {
                 .set(photo.get_render_image(window, cx).is_some());
         }
         let waiting = self.waiting();
-        let header = if waiting {
-            header_blocks(controls.back)
-        } else {
-            let synopsis = self.synopsis(&title.synopsis, window, cx);
-            let column = window.viewport_size().width * theme::text_edge(window, cx)
-                - rems(theme::left(cx)).to_pixels(window.rem_size());
-            let size = theme::title_size(&title.name, SHEET_TITLE, column, window, cx);
-            header((title, size), details, synopsis, controls)
-        };
+        let synopsis = self.synopsis(&title.synopsis, waiting, window, cx);
+        let column = window.viewport_size().width * theme::text_edge(window, cx)
+            - rems(theme::left(cx)).to_pixels(window.rem_size());
+        let size = theme::title_size(&title.name, SHEET_TITLE, column, window, cx);
+        let header = header((title, size), details, synopsis, controls, waiting);
         let hero = self.hero(header, window, waiting, cx);
         let rows = div()
             .flex()
@@ -365,14 +365,14 @@ impl Detail {
             .pt_4()
             .pb_6();
         let cast = details
-            .filter(|_| matches!(show, Show::All | Show::Cast))
+            .filter(|_| !waiting && matches!(show, Show::All | Show::Cast))
             .and_then(|details| self.cast(details, headed, window, cx));
         let more = details
             .filter(|_| !waiting && matches!(show, Show::All | Show::More))
             .and_then(|details| self.more(details, headed, window, cx, open));
         let page = input::page(page, &self.page, |page| {
             let rows = if waiting {
-                rows.child(row_blocks())
+                rows.child(body.unwrap_or_else(|| cast_blocks(window, cx).into_any_element()))
             } else {
                 rows.children(body).children(cast).children(more)
             };
@@ -409,16 +409,33 @@ impl Detail {
     }
 
     /// La sinopsis en cuatro líneas como mucho; si no cabe, con «Leer más» para verla entera.
+    /// Durante la espera son renglones que ocupan lo mismo.
     fn synopsis<V: 'static>(
         &self,
         text: &str,
+        waiting: bool,
         window: &Window,
         cx: &mut Context<V>,
     ) -> Option<Div> {
-        if text.is_empty() {
-            return None;
-        }
         let rem = window.rem_size();
+        if waiting && text.is_empty() {
+            self.reserved.set(true);
+        }
+        // Las cuatro líneas y «Leer más», con su relleno.
+        let whole = window.line_height() * (SYNOPSIS_LINES + 1) as f32 + rems(0.5).to_pixels(rem);
+        let slot = self.reserved.get().then_some(whole);
+        if text.is_empty() {
+            return slot.map(|height| {
+                let widths = [38., 40., 36., 24.].into_iter().filter(|_| waiting);
+                div().h(height).children(widths.map(|width| {
+                    div()
+                        .h(window.line_height())
+                        .flex()
+                        .items_center()
+                        .child(skeleton::line(width, 1.))
+                }))
+            });
+        }
         let column = window.viewport_size().width * theme::text_edge(window, cx)
             - rems(theme::left(cx)).to_pixels(rem);
         let width = column.min(rems(SYNOPSIS_WIDTH).to_pixels(rem));
@@ -438,6 +455,14 @@ impl Detail {
         let expanded = self.expanded.get();
         let shown = cut.filter(|_| !expanded).unwrap_or_else(|| text.to_owned());
         let more = long.then(|| {
+            if waiting {
+                return div()
+                    .px_2()
+                    .py_1()
+                    .invisible()
+                    .child("Leer más")
+                    .into_any_element();
+            }
             let flag = self.expanded.clone();
             input::clickable(
                 theme::pointer(div().id("synopsis-more"))
@@ -456,19 +481,20 @@ impl Detail {
                     cx.notify();
                 },
             )
+            .into_any_element()
         });
+        let text = div()
+            .debug_selector(|| "sheet-synopsis".into())
+            .w(width)
+            .when(!expanded, |text| text.line_clamp(SYNOPSIS_LINES))
+            .child(SharedString::from(shown));
         Some(
             div()
                 .flex()
                 .flex_col()
                 .items_start()
-                .child(
-                    div()
-                        .debug_selector(|| "sheet-synopsis".into())
-                        .w(width)
-                        .when(!expanded, |text| text.line_clamp(SYNOPSIS_LINES))
-                        .child(SharedString::from(shown)),
-                )
+                .when_some(slot, |column, height| column.min_h(height))
+                .child(veiled(waiting, text, 1., skeleton::LINE))
                 .children(more),
         )
     }
@@ -530,22 +556,10 @@ impl Detail {
                         ),
                 )
         });
-        // Las columnas se reparten todo el ancho de la fila (CA-57.5).
-        let width = f32::from(window.viewport_size().width) / f32::from(window.rem_size())
-            - theme::left(cx)
-            - theme::right(cx);
-        let (columns, _) = theme::columns(width, CAST_WIDTH, 1.);
         Some(
             section("movie-cast", headed.then_some("Reparto"))
                 .items_start()
-                .child(
-                    div()
-                        .w_full()
-                        .grid()
-                        .grid_cols(columns as u16)
-                        .gap_4()
-                        .children(people),
-                ),
+                .child(cast_grid(window, cx).children(people)),
         )
     }
 
@@ -595,44 +609,55 @@ impl Detail {
     }
 }
 
-/// La cabecera por venir, con la forma de la real; «Volver» ya funciona.
-fn header_blocks(back: AnyElement) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .items_start()
-        .child(back)
-        .child(
-            skeleton::zone("sheet-loading")
-                .flex()
-                .flex_col()
-                .items_start()
-                .gap_3()
-                .child(skeleton::line(20., 4.4))
-                .child(skeleton::line(14., 1.5))
-                .child(skeleton::line(32., 1.))
-                .child(skeleton::line(30., 1.))
-                .child(skeleton::line(24., 1.))
-                .child(skeleton::pill().mt_2().w(rems(9.)).h(rems(2.75))),
-        )
+/// `text` tal cual o, durante la espera, los renglones que ocupan su sitio.
+fn veiled(waiting: bool, text: Div, size: f32, line: f32) -> Div {
+    if waiting {
+        skeleton::veil(text, size, line)
+    } else {
+        text
+    }
 }
 
-/// La primera fila bajo la cabecera, mientras no se sabe cuál será.
-fn row_blocks() -> impl IntoElement {
+/// Las columnas del reparto se reparten todo el ancho de la fila (CA-57.5).
+fn cast_grid(window: &Window, cx: &App) -> Div {
+    let width = f32::from(window.viewport_size().width) / f32::from(window.rem_size())
+        - theme::left(cx)
+        - theme::right(cx);
+    let (columns, _) = theme::columns(width, CAST_WIDTH, 1.);
+    div().w_full().grid().grid_cols(columns as u16).gap_4()
+}
+
+/// El reparto por venir, la primera fila bajo la cabecera de una película.
+fn cast_blocks(window: &Window, cx: &App) -> impl IntoElement {
+    let person = || {
+        div()
+            .debug_selector(|| "cast-member-loading".into())
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(skeleton::pill().size(rems(5.5)))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(skeleton::line(7., 1.))
+                    .child(skeleton::line(5., 1.)),
+            )
+    };
     skeleton::zone("sheet-rows-loading")
         .w_full()
         .flex()
         .flex_col()
+        .items_start()
         .gap_3()
         .overflow_hidden()
-        .child(skeleton::line(8., 1.75))
-        .child(
-            div()
-                .flex()
-                .gap_2()
-                .children((0..8).map(|_| skeleton::poster())),
-        )
+        .child(skeleton::veil(
+            div().text_xl().child("Reparto"),
+            1.25,
+            1.25 * skeleton::LINE,
+        ))
+        .child(cast_grid(window, cx).children((0..MAX_CAST).map(|_| person())))
 }
 
 /// «Volver» discreto, sin caja, con su flecha.
@@ -670,6 +695,7 @@ fn header(
     details: Option<&TitleDetails>,
     synopsis: Option<Div>,
     controls: Controls,
+    waiting: bool,
 ) -> Div {
     let mut facts = vec![];
     facts.extend(title.year.map(|year| year.to_string()));
@@ -687,49 +713,92 @@ fn header(
             .map(|d| d.genres.join(", ")),
     );
     let directors = details.map_or_else(String::new, |d| d.directors.join(", "));
+    // Los datos y la dirección ocupan un renglón desde el principio, se conozcan o no: al llegar
+    // no mueven lo demás (CA-54.5).
+    let line = |text: String| {
+        SharedString::from(if text.is_empty() {
+            "\u{a0}".into()
+        } else {
+            text
+        })
+    };
+    let directing = (title.kind == TitleKind::Movie).then(|| {
+        let known = !directors.is_empty();
+        div()
+            .w_full()
+            .flex()
+            .gap_3()
+            .children(known.then(|| {
+                div()
+                    .flex_none()
+                    .font_weight(FontWeight::BOLD)
+                    .child("Dirección")
+            }))
+            .child(div().flex_1().min_w_0().truncate().child(line(directors)))
+    });
+    let facts = div()
+        .w_full()
+        .text_lg()
+        .truncate()
+        .child(line(facts.join("  ·  ")));
+    let buttons = div()
+        .debug_selector(|| "sheet-actions".into())
+        .mt_2()
+        // El aire del anillo de foco no desalinea el botón con el texto.
+        .ml(px(-RING_ROOM))
+        // El sitio de la barra de avance.
+        .pb_2()
+        .flex()
+        .items_start()
+        .gap_2();
+    let buttons = if waiting {
+        let add = controls.add.map(|_| {
+            div()
+                .p(px(RING_ROOM))
+                .child(skeleton::pill().size(rems(3.)))
+        });
+        buttons.child(primary_blocks("Reproducir")).children(add)
+    } else {
+        buttons
+            .child(with_bar(controls.play, controls.resume))
+            .children(controls.add)
+    };
+    let name = div()
+        .debug_selector(|| "sheet-title".into())
+        .text_size(rems(size))
+        .line_height(relative(1.1))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(SharedString::from(title.name.clone()));
+    let text = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .items_start()
+        .child(veiled(waiting, name, size, size * 1.1))
+        .child(
+            veiled(waiting, facts, 1.125, 1.125 * skeleton::LINE)
+                .when(waiting, |facts| facts.w(rems(14.))),
+        )
+        .children(synopsis)
+        .children(directing.map(|line| {
+            veiled(waiting, line, 1., skeleton::LINE).when(waiting, |line| line.w(rems(16.)))
+        }))
+        .child(buttons);
     div()
         .flex()
         .flex_col()
         .gap_3()
         .items_start()
         .child(controls.back)
-        .child(
-            div()
-                .debug_selector(|| "sheet-title".into())
-                .text_size(rems(size))
-                .line_height(relative(1.1))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(SharedString::from(title.name.clone())),
-        )
-        .children((!facts.is_empty()).then(|| {
-            div()
-                .text_lg()
-                .child(SharedString::from(facts.join("  ·  ")))
-        }))
-        .children(synopsis)
-        .children((!directors.is_empty()).then(|| {
-            div()
-                .flex()
-                .gap_3()
-                .child(
-                    div()
-                        .flex_none()
-                        .font_weight(FontWeight::BOLD)
-                        .child("Dirección"),
-                )
-                .child(SharedString::from(directors))
-        }))
-        .child(
-            div()
-                .mt_2()
-                // El aire del anillo de foco no desalinea el botón con el texto.
-                .ml(px(-RING_ROOM))
-                .flex()
-                .items_start()
-                .gap_2()
-                .child(with_bar(controls.play, controls.resume))
-                .children(controls.add),
-        )
+        .child(if waiting {
+            skeleton::zone("sheet-loading")
+                .w_full()
+                .child(text)
+                .into_any_element()
+        } else {
+            text.into_any_element()
+        })
 }
 
 /// Sección de la ficha: solo existe si tiene contenido.

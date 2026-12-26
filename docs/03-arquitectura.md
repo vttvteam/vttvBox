@@ -231,3 +231,4 @@ Según ISO/IEC/IEEE 42010. La lista la propuso el asistente a partir de `00-cont
 - [AD-168](features/proveedor-de-metadatos/decisiones.md#ad-168-tmdb-como-único-proveedor-con-la-clave-integrada) TMDB como único proveedor, con la clave integrada
 - [AD-169](features/gobierno-del-repositorio/decisiones.md#ad-169-la-clave-de-tmdb-se-guarda-como-secreto-de-github-actions) La clave de TMDB se guarda como secreto de GitHub Actions
 - [AD-170](features/prueba-de-fuentes/decisiones.md#ad-170-las-que-no-cargan-se-pueden-quedar-tras-las-probadas) Las que no cargan se pueden quedar tras las probadas
+- [AD-171](features/interfaz-adaptativa/decisiones.md#ad-171-cada-parte-de-la-ficha-y-de-inicio-tiene-su-sitio-desde-la-espera) Cada parte de la ficha y de Inicio tiene su sitio desde la espera

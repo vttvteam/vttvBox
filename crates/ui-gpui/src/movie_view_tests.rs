@@ -722,6 +722,70 @@ impl application::MetadataProvider for Sheet {
     }
 }
 
+/// Dónde empieza cada parte de la ficha.
+fn tops<const N: usize>(selectors: [&'static str; N], cx: &mut VisualTestContext) -> [f32; N] {
+    selectors.map(|selector| f32::from(cx.debug_bounds(selector).expect(selector).top()))
+}
+
+/// CA-54.5: los bloques ocupan lo mismo que el contenido, se conozca o no la sinopsis al abrir y
+/// sean cuales sean el alto de la ventana y lo largo del texto.
+#[gpui::test]
+fn nothing_moves_when_the_sheet_arrives(cx: &mut TestAppContext) {
+    let (page, cx, _) = movie_page(cx);
+    let movie = page.read_with(cx, |page, _| page.movie.clone());
+    let long = "palabra ".repeat(200);
+    let medium = "palabra ".repeat(25);
+    let cases = [
+        // La primera se abre conociendo la sinopsis; con la vacía, el sitio queda reservado.
+        (long.as_str(), long.as_str()),
+        (medium.as_str(), medium.as_str()),
+        ("", long.as_str()),
+        ("", "Corta."),
+        ("", ""),
+    ];
+    for (known, arrived) in cases {
+        for height in [500., 1000.] {
+            cx.simulate_resize(gpui::size(px(1280.), px(height)));
+            let catalog = BrowseCatalog::new(Arc::new(Sheet(6, &["portada"])));
+            movie.update(cx, |movie, cx| {
+                movie.detail = Detail::new();
+                let Watch::Movie(title) = &mut movie.watch else {
+                    unreachable!()
+                };
+                title.synopsis = known.into();
+                movie.load_details(catalog, cx);
+                cx.notify();
+            });
+            for _ in 0..2 {
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+            }
+            assert!(cx.debug_bounds("skeleton").is_some());
+            let before = tops(["sheet-title", "sheet-actions", "cast-member-loading"], cx);
+
+            cx.run_until_parked();
+            movie.update(cx, |movie, cx| {
+                let mut details = sample_details(6, 1);
+                details.title.synopsis = arrived.into();
+                if arrived.is_empty() {
+                    details.directors.clear();
+                }
+                movie.set_details_for_test(details);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("skeleton").is_none());
+            let after = tops(["sheet-title", "sheet-actions", "cast-member"], cx);
+            for (before, after) in before.iter().zip(after) {
+                let sizes = (known.len(), arrived.len(), height);
+                assert!(
+                    (before - after).abs() < 1.,
+                    "{sizes:?}: {before} -> {after}"
+                );
+            }
+        }
+    }
+}
+
 /// CA-47.2: la que no existe sale de la fila; con un fallo pasajero el título se queda.
 #[gpui::test]
 fn a_related_title_whose_cover_does_not_exist_leaves_the_row(cx: &mut TestAppContext) {

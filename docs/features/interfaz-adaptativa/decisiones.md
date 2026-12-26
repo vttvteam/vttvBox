@@ -1119,3 +1119,21 @@ Windows carga el recurso 1 del ejecutable al crear la clase de ventana de GPUI. 
 **Consecuencias.** Amplía AD-94. El mando Pro de Switch 2, los Joy-Con sueltos y los mandos de otras marcas tienen otro orden y siguen como genéricos. Un mando que Steam presente como Xbox muestra los símbolos de Xbox. El usuario lo probó con un mando de Nintendo y funcionó; no indicó el modelo.
 
 **Estado** Activa.
+
+## AD-171: Cada parte de la ficha y de Inicio tiene su sitio desde la espera
+
+**Fecha** 2026-12-26
+
+**Contexto.** Los bloques de AD-93 tenían medidas aproximadas. Al llegar el contenido, el botón, los episodios y el título de Inicio cambiaban de sitio (CA-54.5).
+
+**Decisión.**
+- En la ficha, los bloques del título y de la sinopsis miden lo mismo que el texto, que ya se conoce al abrirla desde una lista. No se enseña.
+- Lo que aún no se conoce ocupa un sitio fijo, antes y después: los datos, un renglón; la dirección de una película, otro; el avance, el hueco de su barra. Si se abre sin conocer la sinopsis, como desde Biblioteca, se reservan cuatro líneas y «Leer más».
+- En Inicio, la sinopsis ocupa siempre tres líneas.
+- En una serie, el botón principal es un bloque del mismo ancho hasta que llegan los episodios, y la fila de pestañas mide lo mismo con ellas o sin ellas.
+
+**Alternativas.** Esperar a tenerlo todo para enseñar la ficha: tardaría más en verse. Reservar siempre cuatro líneas de sinopsis: dejaría un hueco en casi todas las fichas.
+
+**Consecuencias.** Amplía AD-93. Una línea de datos que no cabe termina en puntos suspensivos y puede ocultar el último género; antes pasaba a un segundo renglón. Una sinopsis corta en Inicio, o en una ficha abierta desde Biblioteca, deja un hueco debajo. En Inicio, un título de dos líneas crece hacia arriba respecto a su bloque, sin mover lo demás. Si no hay reparto, bajo la ficha de una película sale directamente «Más como esta» donde estaban sus bloques.
+
+**Estado** Activa.

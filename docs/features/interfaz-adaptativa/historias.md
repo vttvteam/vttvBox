@@ -613,7 +613,7 @@ Cubre: RNF-12.1. Petición del usuario del 2026-12-22: al abrir, Inicio enseña 
 6. CA-54.6: Los bloques laten con suavidad. No se pintan si la espera dura menos de 150 ms, para que no parpadeen.
 7. CA-54.7: Los bloques no reciben el foco. Mientras se carga, el foco espera en la navegación y pasa al elemento de partida al llegar, salvo que la persona lo haya movido. Un lector de pantalla recibe un solo aviso de carga.
 
-**Estado.** implementada (2026-12-22), revisada; pendiente de los criterios `blocked` de `docs/04-calidad.md`. Decisión [AD-93](decisiones.md#ad-93-bloques-de-carga-con-la-forma-del-contenido).
+**Estado.** implementada (2026-12-22), revisada; pendiente de los criterios `blocked` de `docs/04-calidad.md`. Decisiones [AD-93](decisiones.md#ad-93-bloques-de-carga-con-la-forma-del-contenido) y [AD-171](decisiones.md#ad-171-cada-parte-de-la-ficha-y-de-inicio-tiene-su-sitio-desde-la-espera).
 
 ## HU-55: Ver los botones de lo que tengo en la mano
 

@@ -343,6 +343,8 @@ fn the_cover_waits_for_its_photo_and_gives_up_after_four_seconds(cx: &mut TestAp
     settle(cx);
     assert!(!painted("home/play", cx) && cx.debug_bounds("home-hero").is_none());
     let blocks = cx.debug_bounds("home-hero-loading").expect("bloques");
+    let title = cx.debug_bounds("home-title-loading").expect("título");
+    let actions = cx.debug_bounds("home-actions-loading").expect("botones");
     // El foco espera en la navegación mientras tanto.
     focused("shell/home", cx);
 
@@ -354,6 +356,14 @@ fn the_cover_waits_for_its_photo_and_gives_up_after_four_seconds(cx: &mut TestAp
 
     let hero = cx.debug_bounds("home-hero").expect("portada sin foto");
     assert_eq!(hero.size, blocks.size, "nada cambia de sitio");
+    // CA-54.5: tampoco con una sinopsis más corta que su sitio.
+    let same = |selector, before: gpui::Bounds<gpui::Pixels>, cx: &mut Cx| {
+        let now = cx.debug_bounds(selector).expect(selector);
+        let moved = f32::from(now.top() - before.top()).abs();
+        assert!(moved < 1., "{selector}: {moved} px");
+    };
+    same("home-title", title, cx);
+    same("home-actions", actions, cx);
     focused("home/play", cx);
 }
 

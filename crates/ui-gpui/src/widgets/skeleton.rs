@@ -82,6 +82,31 @@ pub fn line(width: f32, height: f32) -> Div {
     block().w(rems(width)).h(rems(height))
 }
 
+/// Alto de un renglón respecto a su letra: el que pone GPUI por defecto.
+pub const LINE: f32 = 1.62;
+
+/// Cubre con renglones un texto que ya se conoce: ocupa lo mismo que él, sin enseñarlo. `size` es
+/// su letra y `line` el alto de cada renglón, en rem.
+pub fn veil(text: Div, size: f32, line: f32) -> Div {
+    // Ningún texto de la ficha pasa de este número de renglones.
+    const LINES: usize = 6;
+    div().relative().max_w_full().child(text.invisible()).child(
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .overflow_hidden()
+            .children((0..LINES).map(|_| {
+                div()
+                    .h(rems(line))
+                    .flex()
+                    .items_center()
+                    .child(block().w_full().h(rems(size)))
+            })),
+    )
+}
+
 /// Una zona que carga: su único aviso para el lector de pantalla (CA-54.7).
 pub fn zone(id: impl Into<ElementId>) -> Stateful<Div> {
     div()
