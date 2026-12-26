@@ -35,7 +35,7 @@ Filtra las fuentes por idioma. Si lo activas, vttvBox prueba las primeras, pone 
 <img src="assets/icons/mango/amor/redondo/192.png" width="52" align="left" alt="">
 Tu historial no se mezcla con el de tu hermano. Caben hasta 10 perfiles, y cada uno guarda su idioma, sus favoritos y sus colecciones. No hay cuentas: escribes un nombre y entras.<br clear="left"><br>
 
-<p><img src="docs/readme/perfiles.webp" width="100%" alt="Selector de perfiles con Ana, Leo e Invitados, cada uno con un avatar de cuadros de colores."></p>
+<p><img src="docs/readme/perfiles.webp" width="100%" alt="Selector de perfiles con Ana, Leo e Invitados, cada uno con un avatar animado de color y forma propios."></p>
 
 ## Lo que no hace
 
