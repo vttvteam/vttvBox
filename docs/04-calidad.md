@@ -84,7 +84,7 @@ Historial de CA-02.9: el criterio anterior preguntaba por ausencia del servidor 
 | HU-41 | CA-41.2: Si el addon o el video ya traen subtítulos, no se consulta el servicio. | pass | 2026-12-24 | Observado en la aplicación en Windows: Con el MKV que trae subtítulos no apareció ninguna entrada de OpenSubtitles en el panel. (Visto con addon local y medios sintéticos.) |
 | HU-41 | CA-41.3: Un fallo del servicio no retrasa ni detiene el video y no muestra ningún error. | blocked | 2026-12-21 | No observado en la aplicación. Sin prueba automática en la interfaz. |
 | HU-41 | CA-41.4: Ningún subtítulo se activa solo: lo elige el usuario, como hoy. Con un idioma de subtítulos elegido en el perfil rige HU-60 (2026-12-24). | pass | 2026-12-24 | Observado en la aplicación en Windows: Perfil con subtítulos «Ninguno»: quedó marcado «Desactivados» y no se activó ninguno. (Visto con addon local y medios sintéticos.) |
-| HU-41 | CA-41.5: Configuración → Acerca de dice qué datos recibe el servicio de subtítulos de respaldo. | pass | 2026-12-24 | Observado en la aplicación en Windows: Acerca de muestra el texto de subtítulos tal como dice el criterio. |
+| HU-41 | CA-41.5: Configuración → Acerca de explica de dónde salen los subtítulos. | pass | 2026-12-26 | Observado en la aplicación en Windows: el texto termina en «OpenSubtitles.», como dice el criterio. |
 | HU-42 | CA-42.1: Al saltar partes de la fuente, aparece «A esta fuente le faltan algunas partes. Puede haber saltos.» una vez por reproducción durante 6 s. | blocked | 2026-12-21 | Pendiente de observar en la app. |
 | HU-42 | CA-42.2: Los datos dañados no llegan nunca al reproductor. | blocked | 2026-12-21 | No observado en la aplicación. Prueba automática con una descarga real en `127.0.0.1` desde un origen que envía mal una pieza. |
 | HU-42 | CA-42.3: Si un trozo dañado no llega bien en 5 segundos, la reproducción lo salta y sigue, salvo en los primeros y últimos 16 MiB del archivo. | blocked | 2026-12-21 | No observado en la aplicación. La misma prueba, con 1 s de espera. No se ha visto cómo lo dibuja libmpv. |
@@ -745,7 +745,7 @@ Observado con una copia de los datos y vídeo sintético, a 1598 × 892 píxeles
 | HU-101 | CA-101.4: Sin intro conocida no sale nada. | blocked | 2026-12-24 | Pasan las pruebas contra un servidor falso, también con un 404. Falta observarlo en la aplicación con un vídeo real. |
 | HU-101 | CA-101.5: Un fallo de la API no se nota. | blocked | 2026-12-24 | Pasan las pruebas con errores 500 y 429, respuesta inválida y plazo agotado: sin pausas ni avisos, y el error no lleva el título ni la dirección. Falta observar el vídeo y la nota del terminal en la aplicación. |
 | HU-101 | CA-101.6: No queda el botón del vídeo anterior. | blocked | 2026-12-24 | Pasa la prueba al cargar otro medio. Falta observarlo en la aplicación con un vídeo real. |
-| HU-102 | CA-102.1: Interruptor encendido por defecto. | blocked | 2026-12-24 | Pasa la prueba de Configuración. Falta observar la pantalla. |
+| HU-102 | CA-102.1: Interruptor encendido por defecto. | pass | 2026-12-26 | Observado en la aplicación en Windows, con datos nuevos: «Omitir intros» sale encendido en General, con el texto sobre la intro, los créditos y TheIntroDB. |
 | HU-102 | CA-102.2: Apagado no consulta y se recuerda. | blocked | 2026-12-24 | Pasan las pruebas: apagado no pregunta, y la elección sigue al reabrir la base de datos. Falta observarlo en la aplicación. |
 
 ## Observación de la aplicación (2026-12-24)
@@ -903,3 +903,15 @@ Con «Ventana aparte» se observaron además salto, cambio de la pista de audio 
 | HU-123 | CA-123.6: Quitar la propia pregunta y vuelve a la de la aplicación. | blocked | 2026-12-25 | No observado, para no tocar la credencial del equipo. `the_saved_key_is_only_deleted_after_confirming` y `without_any_key_the_error_says_where_to_put_one`. |
 | HU-123 | CA-123.7: Logotipo y aviso de TMDB en «Acerca de». | pass | 2026-12-25 | Observado en Windows: el logotipo en sus colores y el aviso debajo, legibles, en «Metadatos e imágenes». |
 | HU-123 | CA-123.8: La clave no se versiona ni aparece en el registro. | blocked | 2026-12-25 | Buscada la clave en los archivos versionados y en el registro de varias aperturas: no aparece. Falta provocar un fallo de red en la aplicación; `a_network_error` y el resto de pruebas de contrato lo cubren. |
+
+## El aviso del siguiente episodio con los créditos (HU-125, AD-172)
+
+| HU | Criterio | Resultado | Fecha | Evidencia |
+| -- | -------- | --------- | ----- | --------- |
+| HU-125 | CA-125.1: La tarjeta sale al empezar los créditos. | pass | 2026-12-26 | Observado en la aplicación en Windows a 1618 × 900, con un addon local, un vídeo sintético y los créditos reales de una serie: nada antes de los créditos; al empezar salió la tarjeta con los dos botones, sin controles, y con ellos subió por encima de la banda. `both_buttons_come_out_with_the_credits`. |
+| HU-125 | CA-125.2: Con una escena tras los créditos. | blocked | 2026-12-26 | No observado: hace falta un episodio cuyos créditos conocidos acaben antes del final. Con prueba automática. |
+| HU-125 | CA-125.3: «Ver créditos», Esc, Enter y el paso solo. | blocked | 2026-12-26 | Observado en la aplicación en Windows a 1618 × 900, con un addon local, un vídeo sintético y los créditos reales de una serie: «Ver créditos» quitó el aviso, Enter pasó al siguiente y el episodio pasó solo al terminar. Falta Esc. `watching_the_credits_keeps_the_notice_away`. |
+| HU-125 | CA-125.4: Pasar en los créditos lo deja como visto. | blocked | 2026-12-26 | No observado: falta pasar antes del 90 % y mirar la lista de episodios. `going_on_during_the_credits_counts_as_watched`. |
+| HU-125 | CA-125.5: Tiempos imposibles y títulos sin créditos. | blocked | 2026-12-26 | No observado: hace falta un episodio sin créditos conocidos. Con prueba automática. |
+| HU-125 | CA-125.6: TheIntroDB en «Acerca de». | pass | 2026-12-26 | Observado en la aplicación en Windows: «Intros y créditos», con «Tiempos de TheIntroDB (https://theintrodb.org).». |
+| HU-125 | CA-125.7: El siguiente se busca 3 minutos antes de los créditos. | blocked | 2026-12-26 | No observado en el registro de la aplicación. `the_next_episode_is_prepared_before_the_credits`. |

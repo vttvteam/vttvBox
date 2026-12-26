@@ -1043,7 +1043,7 @@ impl MovieView {
             match (action, stream) {
                 (PlayerAction::Back, _) => movie.leave_player(window, cx),
                 (PlayerAction::ChooseSource, _) => movie.choose_another(window, cx),
-                (&PlayerAction::Measured(duration), _) => movie.find_intros(duration, cx),
+                (&PlayerAction::Measured(duration), _) => movie.find_timings(duration, cx),
                 (PlayerAction::Heard, Some(stream)) => movie.remember_tracks(&stream, view, cx),
                 (&PlayerAction::Watching { ending, starved }, _) => {
                     movie.prepare_next(ending, starved, cx);
@@ -1552,26 +1552,26 @@ impl MovieView {
         .detach();
     }
 
-    /// Pide las intros de lo que se ve (HU-101). El vídeo no espera, y un fallo solo se registra.
-    fn find_intros(&self, duration: f64, cx: &mut Context<Self>) {
+    /// Pide las intros y los créditos de lo que se ve (HU-101, HU-125). El vídeo no espera, y un fallo solo se registra.
+    fn find_timings(&self, duration: f64, cx: &mut Context<Self>) {
         let Some(service) = self.service.clone().ok().filter(|_| SkipIntros::on(cx)) else {
             return;
         };
         let (play_id, (title, episode)) = (self.play_id, self.watch.parts());
         let found = cx
             .background_executor()
-            .spawn(async move { service.intros(&title, episode.as_ref(), duration) });
+            .spawn(async move { service.timings(&title, episode.as_ref(), duration) });
         cx.spawn(async move |this, cx| {
-            let intros = match found.await {
-                Ok(intros) => intros,
+            let timings = match found.await {
+                Ok(timings) => timings,
                 Err(error) => {
-                    tracing::warn!(%error, "no se pudo saber dónde está la intro");
+                    tracing::warn!(%error, "no se pudo saber dónde están la intro y los créditos");
                     return;
                 }
             };
             this.update(cx, |view, cx| {
                 if let Some(playback) = view.playing.as_ref().filter(|_| play_id == view.play_id) {
-                    playback.update(cx, |playback, cx| playback.offer_intros(intros, cx));
+                    playback.update(cx, |playback, cx| playback.offer_timings(timings, cx));
                 }
             })
             .ok();

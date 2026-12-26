@@ -911,8 +911,8 @@ Cubre: RF-17.1. Petición del usuario del 2026-12-23: que al terminar un episodi
 
 **Criterios de aceptación.**
 
-1. CA-80.1: En los últimos 15 segundos de un episodio que tiene siguiente ya emitido sale abajo a la derecha una píldora «Siguiente episodio» que se va llenando. En una película o en el último episodio no sale nada.
-2. CA-80.2: Mientras se ven los controles, y en los últimos 5 segundos aunque no se vean, la píldora es una tarjeta con la foto, el número y el nombre del episodio, los segundos que faltan y «Ver créditos». Si se ocultan los controles antes de esos 5 segundos, vuelve a ser píldora. Sin controles está en la esquina, a 24 px de los bordes; con ellos sube a 24 px por encima de la banda. Durante los primeros 500 ms, un clic donde estaba la píldora cuenta como «Siguiente episodio», y ni la banda ni «Ver créditos» reciben clics.
+1. CA-80.1: En los últimos 15 segundos de un episodio que tiene siguiente ya emitido sale abajo a la derecha una píldora «Siguiente episodio» que se va llenando. Si se conocen los créditos, sale antes (HU-125). En una película o en el último episodio no sale nada.
+2. CA-80.2: Mientras se ven los controles, y en los últimos 5 segundos aunque no se vean, la píldora es una tarjeta con la foto, el número y el nombre del episodio, los segundos que faltan y «Ver créditos». Si se ocultan los controles antes de esos 5 segundos, vuelve a ser píldora. Durante los créditos conocidos es siempre tarjeta (CA-125.1). Sin controles está en la esquina, a 24 px de los bordes; con ellos sube a 24 px por encima de la banda. Durante los primeros 500 ms, un clic donde estaba la píldora cuenta como «Siguiente episodio», y ni la banda ni «Ver créditos» reciben clics.
 3. CA-80.3: Al terminar el vídeo se pasa al siguiente con las reglas de CA-78.3 y CA-78.4. Nunca antes: no se corta el final. En pausa la cuenta se detiene, y si se retrocede por encima de los 15 segundos el aviso se va. Solo se pasa si ya se encontró con qué seguir (CA-81.1) y el aviso llegó a salir; si no, la píldora no se llena ni cuenta y al terminar se ve la pantalla de CA-80.6. Nadie que no lo pidió ve la lista de fuentes ni un permiso.
 4. CA-80.4: Enter, el botón principal del mando o el aviso pasan ya. Espacio sigue pausando. Esc, «Atrás» del mando o «Ver créditos» quitan el aviso sin salir del reproductor, y ese episodio ya no salta solo. Con el panel de pistas abierto, las teclas son del panel.
 5. CA-80.5: Al pasar, la foto crece desde el aviso hasta llenar la pantalla en 460 ms y se funde con el primer fotograma. Si aún no lo hay, queda como la pantalla de apertura (HU-63).
@@ -929,7 +929,7 @@ Cubre: RF-17.1. Petición del usuario del 2026-12-23: que el siguiente episodio 
 
 **Criterios de aceptación.**
 
-1. CA-81.1: Cuando faltan 3 minutos se busca en segundo plano la fuente con la que seguiría HU-78. Al pasar, solo o a mano, no se vuelve a preguntar a los addons. Una dirección directa encontrada hace más de 10 minutos no se usa: se busca otra vez, también durante una pausa en los últimos 3 minutos.
+1. CA-81.1: Cuando faltan 3 minutos para el final, o para los créditos si se conocen (CA-125.7), se busca en segundo plano la fuente con la que seguiría HU-78. Al pasar, solo o a mano, no se vuelve a preguntar a los addons. Una dirección directa encontrada hace más de 10 minutos no se usa: se busca otra vez, también durante una pausa en los últimos 3 minutos.
 2. CA-81.2: Si sigue en el mismo torrent y el motor está encendido, se abre ese archivo y se descarga solo su principio. De otro torrent o de una fuente directa solo se prepara cuál es. Nunca enciende el motor ni pide permisos.
 3. CA-81.3: El episodio que se ve va primero: la preparación no empieza, o espera, mientras el reproductor se queda sin datos.
 4. CA-81.4: Si no hay fuente o algo falla no se avisa, y pasar de episodio funciona como en HU-78.

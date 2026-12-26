@@ -1617,13 +1617,14 @@ mod tests {
         assert_eq!(section(&catalog, cx), Section::About);
     }
 
-    /// La atribución que piden los términos de TMDB vive en «Acerca de» (CA-01.4, CA-123.7).
+    /// La atribución que piden los términos de TMDB y de TheIntroDB vive en «Acerca de» (CA-01.4,
+    /// CA-123.7, CA-125.6).
     #[gpui::test]
-    fn about_credits_tmdb_with_its_logo(cx: &mut TestAppContext) {
+    fn about_credits_its_data_services(cx: &mut TestAppContext) {
         let (_, cx) = cx.add_window_view(catalog(1));
         click("shell/settings", cx);
         click("settings/about", cx);
-        for selector in ["tmdb-logo", "tmdb-credit"] {
+        for selector in ["tmdb-logo", "tmdb-credit", "introdb-credit"] {
             assert!(cx.debug_bounds(selector).is_some(), "{selector}");
         }
     }

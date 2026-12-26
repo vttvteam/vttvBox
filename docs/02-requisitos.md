@@ -194,8 +194,8 @@ Fuente: hallazgo de la prueba del 2026-12-21.
 
 ### RF-32: Omitir intros
 
-La aplicación debe permitir omitir la intro de películas y episodios.
-Fuente: declaración del usuario (2026-12-24).
+La aplicación debe permitir omitir la intro de películas y episodios, y pasar al siguiente episodio desde que empiezan los créditos.
+Fuente: declaraciones del usuario (2026-12-24 y 2026-12-26).
 
 ### RF-33: Ver el vídeo con la mejor calidad del equipo
 

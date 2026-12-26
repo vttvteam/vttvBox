@@ -1,8 +1,8 @@
 //! Streams de una película (HU-03) o de un episodio (HU-06): puerto de los addons y caso de uso.
 
 use crate::{
-    AddonError, AddonStore, ConnectionMonitor, Intro, IntroFinder, MetadataError, MetadataProvider,
-    SourceTab,
+    AddonError, AddonStore, ConnectionMonitor, IntroFinder, MetadataError, MetadataProvider,
+    SourceTab, Timings,
 };
 use domain::{Addon, Episode, Language, Stream, StreamSource, Subtitle, Title, TitleKind, is_sdh};
 use std::cmp::Reverse;
@@ -694,31 +694,31 @@ impl ListStreams {
         self
     }
 
-    /// Añade el servicio que da los tiempos de las intros (AD-145).
+    /// Añade el servicio que da los tiempos de las intros y los créditos (AD-145).
     #[must_use]
     pub fn with_intros(mut self, finder: Arc<dyn IntroFinder>) -> Self {
         self.intros = Some(finder);
         self
     }
 
-    /// Intros de `title`, o de `episode` si es una serie, en un vídeo que dura `duration_secs`
+    /// Intros y créditos de `title`, o de `episode` si es una serie, en un vídeo que dura `duration_secs`
     /// (HU-101). Vacío si no hay servicio, no se conocen o el título no tiene id de IMDb.
     ///
     /// # Errors
     ///
     /// [`MetadataError`] si no se puede obtener el id de IMDb o falla el servicio.
-    pub fn intros(
+    pub fn timings(
         &self,
         title: &Title,
         episode: Option<&Episode>,
         duration_secs: f64,
-    ) -> Result<Vec<Intro>, MetadataError> {
+    ) -> Result<Timings, MetadataError> {
         let Some(finder) = &self.intros else {
-            return Ok(vec![]);
+            return Ok(Timings::default());
         };
         match self.target(title, episode)? {
             Some(target) => finder.find(&target, duration_secs),
-            None => Ok(vec![]),
+            None => Ok(Timings::default()),
         }
     }
 
@@ -1349,15 +1349,18 @@ mod tests {
     #[derive(Default)]
     struct FakeIntros(Mutex<Vec<(StreamTarget, f64)>>);
 
-    const INTRO: Intro = Intro {
+    const INTRO: crate::Intro = crate::Intro {
         start_secs: 10.,
         end_secs: 40.,
     };
 
     impl IntroFinder for FakeIntros {
-        fn find(&self, target: &StreamTarget, secs: f64) -> Result<Vec<Intro>, MetadataError> {
+        fn find(&self, target: &StreamTarget, secs: f64) -> Result<Timings, MetadataError> {
             self.0.lock().unwrap().push((target.clone(), secs));
-            Ok(vec![INTRO])
+            Ok(Timings {
+                intros: vec![INTRO],
+                credits: vec![],
+            })
         }
     }
 
@@ -1365,14 +1368,17 @@ mod tests {
     fn intros_are_asked_by_imdb_id_and_only_if_there_is_a_service_and_an_id() {
         let finder = Arc::new(FakeIntros::default());
         let (plain, _) = service(Some("tt1"), &[], FakeProvider::default());
-        assert_eq!(plain.intros(&movie(), None, 600.), Ok(vec![]));
+        assert_eq!(plain.timings(&movie(), None, 600.), Ok(Timings::default()));
         let (unknown, _) = service(None, &[], FakeProvider::default());
         let unknown = unknown.with_intros(finder.clone());
-        assert_eq!(unknown.intros(&movie(), None, 600.), Ok(vec![]));
+        assert_eq!(
+            unknown.timings(&movie(), None, 600.),
+            Ok(Timings::default())
+        );
         assert!(finder.0.lock().unwrap().is_empty());
 
         let known = plain.with_intros(finder.clone());
-        assert_eq!(known.intros(&movie(), None, 600.), Ok(vec![INTRO]));
+        assert_eq!(known.timings(&movie(), None, 600.).unwrap().intros, [INTRO]);
         let imdb_id = "tt1".into();
         let asked = [(StreamTarget::Movie { imdb_id }, 600.)];
         assert_eq!(*finder.0.lock().unwrap(), asked);

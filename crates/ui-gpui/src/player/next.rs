@@ -1,7 +1,7 @@
 //! Pasar solo al siguiente episodio (HU-80, AD-130): cuándo hay aviso y qué forma tiene, la foto
 //! que crece hasta llenar la ventana y la pantalla del final.
 
-use super::controls::{Command, Step};
+use super::controls::{Command, Step, clock};
 use super::loading;
 use super::view::{PlayerAction, PlayerView, REFRESH_INFO};
 use crate::input::{self, Spot};
@@ -22,8 +22,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// El aviso sale en los últimos segundos (CA-80.1).
-const NOTICE_SECS: f64 = 15.;
+/// Sin saber dónde empiezan los créditos, el aviso sale en los últimos segundos (CA-80.1).
+pub(super) const NOTICE_SECS: f64 = 15.;
 /// Un vídeo más corto que esto no es un episodio, sino a menudo un aviso del addon: saltar llevaría
 /// de uno a otro y los daría por vistos.
 const EPISODE_MIN: f64 = 60.;
@@ -232,9 +232,9 @@ pub(super) fn left(info: &PlaybackInfo) -> Option<f64> {
     Some((duration - position).max(0.))
 }
 
-/// Cuánto se ha llenado la píldora cuando faltan `left` segundos.
-pub(super) fn filled(left: f64) -> f32 {
-    (1. - left / NOTICE_SECS).clamp(0., 1.) as f32
+/// Cuánto se ha llenado la píldora cuando faltan `left` segundos de los `span` del aviso.
+pub(super) fn filled(left: f64, span: f64) -> f32 {
+    (1. - left / span).clamp(0., 1.) as f32
 }
 
 /// Lo que el reproductor anterior le pasa al nuevo para que la foto crezca.
@@ -256,6 +256,8 @@ pub(super) struct UpNext {
     pub episode: Option<NextUp>,
     /// Lo que falta, mientras es momento del aviso.
     left: Option<f64>,
+    /// Lo que dura el aviso si salió con los créditos: entonces es siempre tarjeta (CA-125.1).
+    credits: Option<f64>,
     /// Lo que faltaba en la lectura anterior y cuándo llegó la última: entre las dos el relleno
     /// corre seguido.
     before: f64,
@@ -281,12 +283,20 @@ impl UpNext {
     pub(super) fn restart(&mut self) -> bool {
         let ended = self.end_shown;
         self.left = None;
+        self.credits = None;
         self.seen = false;
         self.motion = Motion::default();
         self.guard = None;
         self.armed = false;
         self.end_shown = false;
         ended
+    }
+}
+
+impl UpNext {
+    /// Es tarjeta aunque no se vean los controles.
+    fn carded(&self) -> bool {
+        self.credits.is_some() || self.left.is_some_and(|left| left <= CARD_SECS)
     }
 }
 
@@ -331,12 +341,17 @@ impl PlayerView {
         let Some(left) = left(&self.info) else {
             return;
         };
-        if left > NOTICE_SECS {
+        let credits = self.credits_now();
+        if left > NOTICE_SECS && credits.is_none() {
             if self.upnext.left.is_some() {
                 self.upnext.restart();
                 cx.notify();
             }
             return;
+        }
+        // Ya fuera, el aviso no cambia de forma en los últimos segundos.
+        if self.upnext.left.is_none() || left > NOTICE_SECS {
+            self.upnext.credits = credits;
         }
         if self.upnext.left != Some(left) {
             self.upnext.before = self.upnext.left.unwrap_or(left);
@@ -382,8 +397,8 @@ impl PlayerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // En los últimos segundos era tarjeta, y en esa esquina estaba «Ver créditos».
-        let notice = self.noticing() && self.upnext.left.is_some_and(|left| left > CARD_SECS);
+        // Si era tarjeta, en esa esquina estaba «Ver créditos».
+        let notice = self.noticing() && !self.upnext.carded();
         self.upnext.armed = event.button == MouseButton::Left
             && self.upnext.guard.is_some()
             && (notice || self.intro_now().is_some())
@@ -415,6 +430,12 @@ impl PlayerView {
     /// Lo que el reproductor del siguiente episodio necesita para que la foto crezca desde donde
     /// está el aviso. `None` fuera de él: se pasa como siempre.
     pub(crate) fn depart(&mut self, window: &mut Window) -> Option<Departure> {
+        // Pasar durante los créditos es haberlo visto, aunque falte más del 10 % (CA-125.4).
+        if self.credits_now().is_some()
+            && let Some(progress) = &mut self.progress
+        {
+            progress.complete();
+        }
         if !(self.noticing() || self.ending()) {
             return None;
         }
@@ -612,7 +633,7 @@ impl PlayerView {
             return div().into_any_element();
         };
         let rem = window.rem_size();
-        let card = self.visible || left <= CARD_SECS;
+        let card = self.visible || self.upnext.carded();
         let target = if card {
             let view = window.viewport_size();
             let view = size(view.width / rem, view.height / rem);
@@ -690,17 +711,22 @@ impl PlayerView {
                             .child(next.name.clone()),
                     )
                     // Fuera del nombre accesible y sin región viva: no se anuncia cada segundo.
-                    .children(
-                        next.ready
-                            .then(|| div().flex_none().child(format!("{} s", left.ceil()))),
-                    ),
+                    .children(next.ready.then(|| {
+                        let left = left.ceil();
+                        div().flex_none().child(if left < 60. {
+                            format!("{left} s")
+                        } else {
+                            clock(Some(left))
+                        })
+                    })),
             );
 
         // Sin con qué seguir no hay cuenta: ni se llena ni dice cuánto falta.
         let done = if next.ready {
             let t = passed(self.upnext.read_at, REFRESH_INFO, window, cx);
-            let before = filled(self.upnext.before);
-            Some(before + (filled(left) - before) * t)
+            let span = self.upnext.credits.unwrap_or(NOTICE_SECS);
+            let before = filled(self.upnext.before, span);
+            Some(before + (filled(left, span) - before) * t)
         } else {
             None
         };
@@ -958,7 +984,7 @@ mod tests {
             assert_eq!(at(position, duration), None);
         }
         assert_eq!(
-            [filled(15.), filled(7.5), filled(0.)],
+            [(15., 15.), (45., 90.), (0., 90.)].map(|(left, span)| filled(left, span)),
             [0., 0.5, 1.],
             "se llena con el tiempo que queda"
         );

@@ -37,7 +37,7 @@ const TRACKS_SETTLE: Duration = Duration::from_secs(1);
 /// Cuánto se enseña la barra de volumen tras cambiarlo sin el ratón.
 const VOLUME_FLASH: Duration = Duration::from_millis(1500);
 pub(super) const REFRESH_INFO: Duration = Duration::from_millis(200);
-/// Cuánto antes del final se prepara el episodio siguiente (CA-81.1).
+/// Cuánto antes del final, o de los créditos si se conocen, se prepara el episodio siguiente (CA-81.1).
 const PREPARE_AHEAD_SECS: f64 = 180.;
 /// Mantener izquierda o derecha repite la acción cada 120 ms: con saltos de 10 s serían 80 s por
 /// segundo. Entre dos saltos de teclado o mando hace falta esta pausa; los botones no la usan.
@@ -132,7 +132,7 @@ pub(crate) struct PlayerView {
     pub(super) frame: Option<Arc<RenderImage>>,
     /// Último estado que dio el reproductor.
     pub(crate) info: PlaybackInfo,
-    progress: Option<PlaybackProgress>,
+    pub(super) progress: Option<PlaybackProgress>,
     waiting_for_source: bool,
     /// Ya llegó el primer fotograma del medio en curso.
     pub(super) started: bool,
@@ -441,7 +441,8 @@ impl PlayerView {
         }
         let ending = (self.info.duration_secs.zip(self.info.position_secs))
             .is_some_and(|(of, at)| of > 0. && of - at <= PREPARE_AHEAD_SECS);
-        let ending = ending && self.info.buffering.is_none();
+        let ending =
+            (ending || self.credits_near(PREPARE_AHEAD_SECS)) && self.info.buffering.is_none();
         // Un salto también dice que espera datos durante un instante: eso no es quedarse sin ellos.
         let starved = self.stall.shown;
         if playing && (ending || starved) {

@@ -33,7 +33,7 @@ pub use collections::{
 pub use details::{MetadataError, MetadataProvider};
 pub use home::{HomeCache, SavedHome};
 pub use images::{IMAGE_CHOICES_MB, ImageCache, ImageSpace};
-pub use intros::{Intro, IntroFinder};
+pub use intros::{Credits, Intro, IntroFinder, Timings};
 pub use library::{LibraryError, LibraryList, LibraryStore, ManageLibrary, SavedTitle};
 pub use link::{
     ConnectionMonitor, LinkProbe, MIN_SAMPLE_BYTES, SAMPLE_BYTES, SLOW_AT_OR_BELOW_MBPS,

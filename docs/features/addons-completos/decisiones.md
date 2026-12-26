@@ -1,5 +1,5 @@
 > Estado: aprobado (el usuario aprobó todos los documentos el 2026-12-24)
-> Última actualización: 2026-12-24
+> Última actualización: 2026-12-26
 > Modo: new-feature
 
 # Decisiones: addons completos
@@ -110,7 +110,7 @@ Configuración → Privacidad explica cuándo se consulta OpenSubtitles y qué d
 - La espera es de 15 s y no los 45 de AD-124, porque retrasa a OpenSubtitles.
 - Se activa solo el mejor para el perfil, con el orden de CA-60.3: medio, addons, OpenSubtitles.
 
-**Consecuencias.** El addon recibe la dirección IP y el título o episodio, como ya pasa al pedirle fuentes; «Acerca de» lo dice. Los subtítulos en otros idiomas que ofrezca un addon no salen.
+**Consecuencias.** El addon recibe la dirección IP y el título o episodio, como ya pasa al pedirle fuentes. «Acerca de» lo decía hasta el 2026-12-26, cuando el usuario pidió quitar esa frase. Los datos que se envían no cambian. Los subtítulos en otros idiomas que ofrezca un addon no salen.
 
 **Estado** Activa.
 

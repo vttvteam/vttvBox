@@ -216,8 +216,8 @@ pub fn skip_intros<V: 'static>(
             choose,
         ))
         .child(super::note(
-            "Botón para saltar la intro durante la reproducción. Consulta los tiempos en TheIntroDB \
-             (theintrodb.org) con el ID de IMDb del título.",
+            "Botón para saltar la intro y aviso del siguiente episodio al empezar los créditos. \
+             Consulta los tiempos en TheIntroDB (theintrodb.org) con el ID de IMDb del título.",
         ))
 }
 

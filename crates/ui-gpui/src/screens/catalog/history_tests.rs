@@ -9,7 +9,7 @@ use crate::screens::library::{ActiveLibrary, LibrarySession};
 use application::{
     AddonStore, ConnectionMonitor, FoundSubtitle, Intro, IntroFinder, LinkProbe, ManageAddons,
     ManageProfiles, ManageProgress, MetadataProvider, PlaybackInfo, PlaybackState, SavedTitle,
-    SpeedSample, StreamError, StreamProvider, StreamTarget, SubtitleFinder, Track,
+    SpeedSample, StreamError, StreamProvider, StreamTarget, SubtitleFinder, Timings, Track,
 };
 use domain::{Addon, Episode, Profile, ProfileId, Stream, StreamSource, Subtitle, TitleDetails};
 use gpui::{Modifiers, TestAppContext, VisualTestContext, size};
@@ -51,15 +51,18 @@ impl MetadataProvider for Sources {
 struct Intros(std::sync::Mutex<Vec<(StreamTarget, f64)>>);
 
 impl IntroFinder for Intros {
-    fn find(&self, target: &StreamTarget, duration: f64) -> Result<Vec<Intro>, MetadataError> {
+    fn find(&self, target: &StreamTarget, duration: f64) -> Result<Timings, MetadataError> {
         self.0.lock().unwrap().push((target.clone(), duration));
         if duration > 1000. {
             return Err(MetadataError::Unavailable("estado HTTP 500".into()));
         }
-        Ok(vec![Intro {
-            start_secs: 0.,
-            end_secs: 30.,
-        }])
+        Ok(Timings {
+            intros: vec![Intro {
+                start_secs: 0.,
+                end_secs: 30.,
+            }],
+            credits: vec![],
+        })
     }
 }
 

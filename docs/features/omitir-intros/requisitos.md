@@ -1,5 +1,5 @@
 > Estado: aprobado (el usuario aprobó todos los documentos el 2026-12-24)
-> Última actualización: 2026-12-24
+> Última actualización: 2026-12-26
 > Modo: new-feature
 
 # Requisitos: omitir intros
@@ -17,6 +17,18 @@ Fuente: declaración del usuario (2026-12-24): un sistema para omitir intros en 
 Refines: RF-32
 La persona debe poder apagarla en Configuración. Apagada, no se consulta el servicio.
 Fuente: propuesta del asistente del 2026-12-24, porque el servicio recibe qué título se ve. [inferido]
+
+### RF-32.3: Pasar de episodio al empezar los créditos
+
+Refines: RF-32
+Cuando se conoce dónde empiezan los créditos de un episodio, el aviso del siguiente debe salir en ese momento.
+Fuente: declaración del usuario (2026-12-26).
+
+### RF-32.4: Nombrar a TheIntroDB en «Acerca de»
+
+Refines: RF-32
+«Acerca de» debe nombrar a TheIntroDB, además del texto del interruptor.
+Fuente: declaración del usuario (2026-12-26).
 
 ## No funcionales
 

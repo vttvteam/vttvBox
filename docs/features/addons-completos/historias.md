@@ -1,5 +1,5 @@
 > Estado: aprobado (el usuario aprobó todos los documentos el 2026-12-24)
-> Última actualización: 2026-12-24
+> Última actualización: 2026-12-26
 > Modo: new-feature
 
 # Historias de usuario: addons completos
@@ -96,7 +96,7 @@ Cubre: RF-25.2, RF-07. Pedida por el usuario el 2026-12-21.
 2. CA-41.2: Si el addon o el video ya traen subtítulos, no se consulta el servicio.
 3. CA-41.3: Un fallo del servicio no retrasa ni detiene el video y no muestra ningún error.
 4. CA-41.4: Ningún subtítulo se activa solo: lo elige el usuario, como hoy. Con un idioma de subtítulos elegido en el perfil rige HU-60 (2026-12-24).
-5. CA-41.5: Configuración → Acerca de (HU-76) muestra «Se piden a tus addons que los ofrecen. Si aun así falta el idioma de tu perfil, vttvBox los busca en OpenSubtitles. Quien los sirve recibe tu dirección IP y el título o episodio.» (AD-74, AD-79).
+5. CA-41.5: Configuración → Acerca de (HU-76) muestra «Se piden a tus addons que los ofrecen. Si aun así falta el idioma de tu perfil, vttvBox los busca en OpenSubtitles.» (AD-74, AD-79). El 2026-12-26 el usuario pidió quitar la frase sobre los datos que recibe el servicio.
 
 **Estado.** en progreso (2026-12-21): implementada según AD-74, con pruebas automáticas. Falta la observación en la aplicación (ver `docs/04-calidad.md`).
 

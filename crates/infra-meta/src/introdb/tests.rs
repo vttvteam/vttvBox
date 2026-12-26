@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-async fn find(server: &MockServer, target: StreamTarget) -> Result<Vec<Intro>, Error> {
+async fn find(server: &MockServer, target: StreamTarget) -> Result<Timings, Error> {
     let media = format!("{}/v4/media", server.uri());
     tokio::task::spawn_blocking(move || {
         let mut client = IntroDbClient::new().unwrap();
@@ -66,24 +66,42 @@ async fn an_episode_is_asked_with_its_numbers_and_its_length() {
         start_secs: 314.499,
         end_secs: 331.126,
     };
-    assert_eq!(find(&server, target).await, Ok(vec![expected]));
+    let expected = Timings {
+        intros: vec![expected],
+        credits: vec![Credits {
+            start_secs: 2848.809,
+            end_secs: None,
+        }],
+    };
+    assert_eq!(find(&server, target).await, Ok(expected));
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_movie_goes_without_numbers_and_impossible_intros_are_dropped() {
+async fn a_movie_goes_without_numbers_and_impossible_times_are_dropped() {
     let server = answers(json_reply(json!({"type": "movie", "intro": [
         {"start_ms": null, "end_ms": 40000},
         {"start_ms": null, "end_ms": 0},
         {"start_ms": 1000, "end_ms": null},
         {"start_ms": 90000, "end_ms": 60000},
         {"start_ms": 0, "end_ms": 3600000},
+    ], "credits": [
+        {"start_ms": null, "end_ms": null},
+        {"start_ms": 90000, "end_ms": 60000},
+        {"start_ms": 90000, "end_ms": 95000},
     ]})))
     .await;
     let expected = Intro {
         start_secs: 0.,
         end_secs: 40.,
     };
-    assert_eq!(find(&server, movie()).await, Ok(vec![expected]));
+    let expected = Timings {
+        intros: vec![expected],
+        credits: vec![Credits {
+            start_secs: 90.,
+            end_secs: Some(95.),
+        }],
+    };
+    assert_eq!(find(&server, movie()).await, Ok(expected));
     let request = &server.received_requests().await.unwrap()[0];
     let names: Vec<_> = request.url.query_pairs().map(|(name, _)| name).collect();
     assert_eq!(names, ["imdb_id", "duration_ms"]);
@@ -94,7 +112,7 @@ async fn an_unknown_title_or_one_without_intro_is_not_an_error() {
     let missing = ResponseTemplate::new(404).set_body_json(json!({"code": "no_submissions"}));
     for reply in [missing, json_reply(json!({"type": "movie"}))] {
         let server = answers(reply).await;
-        assert_eq!(find(&server, movie()).await, Ok(Vec::new()));
+        assert_eq!(find(&server, movie()).await, Ok(Timings::default()));
         assert_eq!(server.received_requests().await.unwrap().len(), 1);
     }
 }
@@ -130,6 +148,7 @@ fn theintrodb_answers_for_a_movie_and_an_episode() {
         imdb_id: "tt0133093".into(),
     };
     for (target, duration) in [(episode, 2900.), (movie, 8178.)] {
-        assert!(!client.find(&target, duration).unwrap().is_empty());
+        let found = client.find(&target, duration).unwrap();
+        assert!(!found.intros.is_empty() && !found.credits.is_empty());
     }
 }

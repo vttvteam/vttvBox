@@ -30,6 +30,8 @@ pub(crate) struct PlaybackProgress {
     sample: Option<(f64, Option<f64>)>,
     saved: Option<(f64, Option<f64>)>,
     last_save: Instant,
+    /// Se dio por visto: la posición del reproductor ya no cuenta.
+    completed: bool,
 }
 
 impl PlaybackProgress {
@@ -60,6 +62,7 @@ impl PlaybackProgress {
             sample: None,
             saved: None,
             last_save: now,
+            completed: false,
         }
     }
 
@@ -93,6 +96,7 @@ impl PlaybackProgress {
     /// Guarda la última posición al terminar.
     pub fn finish(&mut self, info: Option<&PlaybackInfo>) {
         if let Some(info) = info
+            && !self.completed
             && self
                 .pending_seek
                 .as_ref()
@@ -101,6 +105,16 @@ impl PlaybackProgress {
             self.capture(info);
         }
         self.save();
+    }
+
+    /// Lo da por visto entero, si se sabe cuánto dura.
+    pub fn complete(&mut self) {
+        if let Some((_, Some(duration))) = self.sample {
+            self.sample = Some((duration, Some(duration)));
+            self.entry.position_secs = duration;
+            self.entry.watched = true;
+            self.completed = true;
+        }
     }
 
     /// Por dónde va, aunque aún no se haya llegado a saltar ahí.
@@ -116,6 +130,7 @@ impl PlaybackProgress {
         self.pending_seek = None;
         self.sample = None;
         self.saved = None;
+        self.completed = false;
         self.last_save = now;
     }
 

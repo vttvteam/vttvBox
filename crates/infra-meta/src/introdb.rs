@@ -1,4 +1,4 @@
-//! Tiempos de las intros en TheIntroDB (AD-145). Solo salen el identificador de IMDb, la
+//! Tiempos de las intros y de los créditos en TheIntroDB (AD-145). Solo salen el identificador de IMDb, la
 //! temporada, el episodio y la duración.
 
 use crate::{
@@ -6,7 +6,7 @@ use crate::{
     details::is_imdb_id,
     http::{Pause, RequestError, get_politely},
 };
-use application::{Intro, IntroFinder, MetadataError as Error, StreamTarget};
+use application::{Credits, Intro, IntroFinder, MetadataError as Error, StreamTarget, Timings};
 use reqwest::{Url, blocking::Client};
 use serde::Deserialize;
 use std::time::Duration;
@@ -33,12 +33,15 @@ pub struct IntroDbClient {
 struct Media {
     #[serde(default)]
     intro: Vec<Segment>,
+    #[serde(default)]
+    credits: Vec<Segment>,
 }
 
 #[derive(Deserialize)]
 struct Segment {
     /// `None` es el principio del vídeo.
     start_ms: Option<u64>,
+    /// `None` es el final, en unos créditos.
     end_ms: Option<u64>,
 }
 
@@ -48,6 +51,16 @@ impl Segment {
         LENGTH_MS.contains(&end.checked_sub(start)?).then(|| Intro {
             start_secs: Duration::from_millis(start).as_secs_f64(),
             end_secs: Duration::from_millis(end).as_secs_f64(),
+        })
+    }
+
+    fn credits(self) -> Option<Credits> {
+        let start = self.start_ms?;
+        self.end_ms.is_none_or(|end| end > start).then(|| Credits {
+            start_secs: Duration::from_millis(start).as_secs_f64(),
+            end_secs: self
+                .end_ms
+                .map(|end| Duration::from_millis(end).as_secs_f64()),
         })
     }
 }
@@ -74,7 +87,7 @@ impl IntroDbClient {
 }
 
 impl IntroFinder for IntroDbClient {
-    fn find(&self, target: &StreamTarget, duration_secs: f64) -> Result<Vec<Intro>, Error> {
+    fn find(&self, target: &StreamTarget, duration_secs: f64) -> Result<Timings, Error> {
         let invalid = || Error::InvalidResponse("datos de TheIntroDB inválidos".into());
         let (imdb_id, episode) = match target {
             StreamTarget::Movie { imdb_id } => (imdb_id, None),
@@ -85,7 +98,7 @@ impl IntroFinder for IntroDbClient {
             } => (imdb_id, Some((season, episode))),
         };
         if !is_imdb_id(imdb_id) {
-            return Ok(Vec::new());
+            return Ok(Timings::default());
         }
         let mut url = Url::parse(&self.media).map_err(|_| invalid())?;
         url.query_pairs_mut()
@@ -98,10 +111,15 @@ impl IntroFinder for IntroDbClient {
         }
         let body = match get_politely(&self.pause, || self.http.get(url.clone())) {
             // Nadie ha enviado los tiempos de este título.
-            Err(RequestError::NotFound(_)) => return Ok(Vec::new()),
+            Err(RequestError::NotFound(_)) => return Ok(Timings::default()),
             body => body?,
         };
         let media: Media = serde_json::from_slice(&body).map_err(|_| invalid())?;
-        Ok(media.intro.into_iter().filter_map(Segment::intro).collect())
+        Ok(Timings {
+            intros: media.intro.into_iter().filter_map(Segment::intro).collect(),
+            credits: (media.credits.into_iter())
+                .filter_map(Segment::credits)
+                .collect(),
+        })
     }
 }

@@ -49,7 +49,7 @@ Aprobado el 2026-12-24 y todavía sin hacer: medir y reducir lo que gasta dibuja
 
 - Aprobado y todavía sin hacer (2026-12-24): tráiler (RF-20), ajuste de subtítulos (RF-21), búsquedas recientes y búsqueda de personas (RF-22), cambio automático de modo (RF-23), reducir movimiento (RNF-12), preferencias de subtítulos por defecto (las de audio se aprobaron el 2026-12-22, HU-58 y HU-59; salvo el idioma de audio del perfil, HU-64) (HU-29 a HU-34).
 
-Corte `omitir-intros`, pedido y aprobado por el usuario el 2026-12-24: un botón para saltar la intro de películas y episodios, con los tiempos de TheIntroDB (RF-32, HU-101 y HU-102, `docs/features/omitir-intros/`).
+Corte `omitir-intros`, pedido y aprobado por el usuario el 2026-12-24: un botón para saltar la intro de películas y episodios, con los tiempos de TheIntroDB (RF-32, HU-101 y HU-102, `docs/features/omitir-intros/`). El 2026-12-26 el usuario añadió que el aviso del siguiente episodio salga al empezar los créditos (HU-125).
 
 ## Fuera del alcance
 
@@ -67,7 +67,7 @@ Corte `omitir-intros`, pedido y aprobado por el usuario el 2026-12-24: un botón
 - **Reproducir contenido o mostrar nombres de proveedores que el usuario no instaló.** Los nombres de addons de los mockups (Cine Norte, Luz Films, Archivo Sur) son de ejemplo y no se distribuyen (RNF-02).
 - **Ideas ofrecidas y no elegidas todavía** (fuera del primer corte, 2026-12-18): sincronización con Trakt, Chromecast o DLNA, biblioteca local y Jellyfin o Plex como proveedores.
 
-- **Omitir resúmenes y créditos, saltar la intro sin pulsar nada y enviar tiempos a TheIntroDB** (2026-12-24): no se pidieron en el corte `omitir-intros`.
+- **Omitir resúmenes, un botón para saltar los créditos de una película, saltar la intro sin pulsar nada y enviar tiempos a TheIntroDB** (2026-12-24, ajustado el 2026-12-26 por HU-125): no se pidieron en el corte `omitir-intros`.
 
 ## Supuestos
 

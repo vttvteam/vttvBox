@@ -1154,6 +1154,127 @@ fn ending_jumps_with_what_was_prepared_and_saves_the_episode(cx: &mut TestAppCon
     );
 }
 
+/// Dice dónde están los créditos de lo que se ve.
+fn know_credits(it: &mut Lookup, credits: &[(f64, Option<f64>)]) {
+    let credits = (credits.iter())
+        .map(|&(start_secs, end_secs)| application::Credits {
+            start_secs,
+            end_secs,
+        })
+        .collect();
+    let timings = application::Timings {
+        intros: vec![],
+        credits,
+    };
+    let view = it.page.read_with(it.cx, |page, cx| {
+        page.movie.read(cx).playback().unwrap().clone()
+    });
+    view.update(it.cx, |view, cx| view.offer_timings(timings, cx));
+}
+
+/// CA-125.1, CA-125.2 y CA-125.5: con los créditos salen los dos botones aunque no se vean los
+/// controles; una escena posterior queda libre, y unos tiempos imposibles no cuentan.
+#[gpui::test]
+fn both_buttons_come_out_with_the_credits(cx: &mut TestAppContext) {
+    let mut it = play_the_second_episode(cx, true);
+    it.on_screen();
+    let both = ["player-next-go", "player-next-stay"];
+    let mut check = |credits: &[(f64, Option<f64>)], cases: &[(f64, bool, bool)]| {
+        know_credits(&mut it, credits);
+        for &(at, go, stay) in cases {
+            it.reading(at, Some(1000.), None);
+            it.advance(5);
+            assert!(!it.painted("player-band"), "sin traer los controles");
+            let shown = both.map(|button| it.painted(button));
+            assert_eq!(shown, [go, stay], "{credits:?} en {at}");
+        }
+    };
+    // Hasta el final, también en los últimos segundos.
+    let on = (true, true);
+    check(
+        &[(900., None)],
+        &[(899., false, false), (900., on.0, on.1), (990., on.0, on.1)],
+    );
+    check(&[(900., Some(980.))], &[(985., on.0, on.1)]);
+    // Con una escena después: el aviso vuelve como píldora en los últimos 15 segundos.
+    check(
+        &[(800., Some(900.))],
+        &[
+            (850., true, true),
+            (950., false, false),
+            (988., true, false),
+            (850., true, true),
+        ],
+    );
+    check(
+        &[(100., Some(200.)), (1200., None)],
+        &[(150., false, false), (950., false, false)],
+    );
+    assert_eq!(it.loads(), 1, "nunca pasa solo antes del final");
+}
+
+/// CA-125.3 y CA-125.4: en los créditos se quita o se pasa ya, y entonces el episodio queda visto
+/// aunque faltara más del 10 %.
+#[gpui::test]
+fn going_on_during_the_credits_counts_as_watched(cx: &mut TestAppContext) {
+    let store = infra_store::SqliteStore::open(std::path::Path::new(":memory:")).unwrap();
+    let profile = application::ProfileStore::insert(&store, "Ana").unwrap().id;
+    let progress = ManageProgress::new(Arc::new(store));
+    let mut it = open(cx, &[(1, Some(2))]);
+    *it.fakes.grouped.lock().unwrap() = true;
+    let movie = it.page.read_with(it.cx, |page, _| page.movie.clone());
+    movie.update(it.cx, |movie, _| {
+        if let Watch::Movie(title) = &mut movie.watch {
+            title.kind = domain::TitleKind::Series;
+        }
+        movie.track_progress(Some((progress.clone(), profile)));
+    });
+    play_second(&mut it);
+    it.on_screen();
+    know_credits(&mut it, &[(700., None)]);
+    it.reading(710., Some(1000.), None);
+    it.press("enter");
+    assert_eq!((watching(&mut it), it.loads()), ((3, true), 2));
+    let kind = domain::TitleKind::Series;
+    let entries = progress.for_title(profile, kind, 1).unwrap();
+    let left = entries.iter().find(|e| e.episode == Some(2)).unwrap();
+    assert!(left.watched && left.is_watched());
+}
+
+/// CA-125.3: «Ver créditos» lo quita y ya no vuelve en ese episodio.
+#[gpui::test]
+fn watching_the_credits_keeps_the_notice_away(cx: &mut TestAppContext) {
+    let mut it = play_the_second_episode(cx, true);
+    it.on_screen();
+    know_credits(&mut it, &[(700., None)]);
+    it.reading(710., Some(1000.), None);
+    // El ratón saca los controles y la tarjeta sube sobre la banda.
+    it.cx
+        .simulate_mouse_move(gpui::point(px(10.), px(200.)), None, Modifiers::default());
+    it.advance(1);
+    it.settled();
+    let stay = it.row("player-next-stay").unwrap().center();
+    it.click(stay);
+    assert!(!it.painted("player-next-go"));
+    it.reading(990., Some(1000.), None);
+    assert!(!it.painted("player-next-go"));
+    it.end();
+    assert!(it.painted("player-end"));
+}
+
+/// CA-125.7: el siguiente se busca 3 minutos antes de los créditos.
+#[gpui::test]
+fn the_next_episode_is_prepared_before_the_credits(cx: &mut TestAppContext) {
+    let mut it = play_the_second_episode(cx, true);
+    show_band(&mut it);
+    let asked = it.asked().len();
+    know_credits(&mut it, &[(700., None)]);
+    it.reading(519., Some(1000.), None);
+    assert_eq!(it.asked().len(), asked);
+    it.reading(520., Some(1000.), None);
+    assert_eq!(it.asked().len(), asked + 1);
+}
+
 /// CA-80.5: la foto crece desde el aviso y el primer fotograma no la corta a medias.
 #[gpui::test]
 fn the_photo_grows_from_the_notice_and_then_gives_way(cx: &mut TestAppContext) {

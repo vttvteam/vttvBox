@@ -1033,6 +1033,7 @@ Windows carga el recurso 1 del ejecutable al crear la clase de ventana de GPUI. 
 - En el mismo torrent, lo que se pide por adelantado es un único valor para todas sus lecturas. Por eso se lee el principio del siguiente, se cierra esa lectura y queda solo el archivo listo para abrirse: así el episodio en curso recupera su margen.
 - El salto sin pulsar nada solo ocurre si ya hay con qué seguir. Así nunca aparecen la lista de fuentes ni un permiso ante alguien que no está mirando.
 - No hay ajuste para apagar el salto ni aviso de inactividad.
+- (Modificada por AD-172, 2026-12-26.) Si se conocen los créditos, el aviso sale al empezar y es la tarjeta. El salto solo sigue ocurriendo al final.
 - Detalles de HU-81 (2026-12-23):
   - El puerto del motor gana `prepare`: abre el archivo, lee sus primeros 16 MiB y su último MiB (donde MKV y MP4 pueden llevar el índice), cierra la lectura y conserva el torrent reservado. La primera lectura real abre el flujo.
   - Si el episodio que se ve se queda sin datos durante esa lectura, se deja y no se retoma: el archivo queda abierto con lo que haya.

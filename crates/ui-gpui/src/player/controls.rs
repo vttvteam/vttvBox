@@ -560,7 +560,7 @@ fn disabled(id: &'static str, data: &'static [u8], name: &'static str) -> Statef
     named(square(id, glyph(data, theme::text_disabled())), name, None)
 }
 
-fn clock(secs: Option<f64>) -> String {
+pub(super) fn clock(secs: Option<f64>) -> String {
     let Some(secs) = secs else {
         return "—".into();
     };

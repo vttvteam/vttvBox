@@ -154,7 +154,7 @@ La aplicación necesita conexión a internet.
 | --- | --- | --- |
 | TMDB (`api.themoviedb.org`, `image.tmdb.org`) | Catálogo, metadatos y carátulas | Siempre. Admite una clave propia. |
 | OpenSubtitles v3 (`opensubtitles-v3.strem.io`) | Subtítulos de respaldo | Encendido por defecto. |
-| [TheIntroDB](https://theintrodb.org) (`api.theintrodb.org`) | Tiempos para omitir intros | Al reproducir. Encendido por defecto; se apaga en Configuración. |
+| [TheIntroDB](https://theintrodb.org) (`api.theintrodb.org`) | Tiempos para omitir intros y avisar del siguiente episodio al empezar los créditos | Al reproducir. Encendido por defecto; se apaga en Configuración. |
 | Addons instalados por el usuario | Fuentes de vídeo y subtítulos | Solo los que el usuario añada. |
 | Red BitTorrent | Reproducción de fuentes torrent | Solo si el usuario activa el motor. |
 | GitHub (`flow-vid/flowvid-libmpv-desktop`) | Descarga de libmpv | Solo al compilar, si la biblioteca falta. |

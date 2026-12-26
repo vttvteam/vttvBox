@@ -363,7 +363,11 @@ pub fn screen<V: 'static>(
             .flex_col()
             .gap_6()
             .child(about::brand(cx))
-            .child(group("Subtítulos").child(note("Se piden a tus addons que los ofrecen. Si aun así falta el idioma de tu perfil, vttvBox los busca en OpenSubtitles. Quien los sirve recibe tu dirección IP y el título o episodio.")))
+            .child(group("Subtítulos").child(note("Se piden a tus addons que los ofrecen. Si aun así falta el idioma de tu perfil, vttvBox los busca en OpenSubtitles.")))
+            .child(group("Intros y créditos").child(
+                note("Tiempos de TheIntroDB (https://theintrodb.org).")
+                    .debug_selector(|| "introdb-credit".into()),
+            ))
             .child(
                 group("Metadatos e imágenes")
                     .child(about::tmdb_logo())

@@ -1,29 +1,57 @@
-//! El botón «Omitir intro» (HU-101).
+//! El botón «Omitir intro» (HU-101) y dónde empiezan los créditos (HU-125).
 
 use super::controls::Command;
-use super::next::{EDGE, Motion, Shape, go_button};
+use super::next::{EDGE, Motion, NOTICE_SECS, Shape, go_button};
 use super::view::PlayerView;
-use application::Intro;
+use application::{Intro, Timings};
 use gpui::{
     AnyElement, ClickEvent, Context, Window, accesskit::Role, deferred, div, prelude::*, rems,
 };
 
-/// Lo que se sabe de las intros del medio en curso.
+/// Lo que se sabe de las intros y los créditos del medio en curso.
 #[derive(Default)]
 pub(super) struct IntroSkip {
     /// Ya se avisó de cuánto dura, que es cuando se piden.
     pub asked: bool,
-    known: Vec<Intro>,
+    known: Timings,
     /// La persona quitó el botón: en este medio no vuelve.
     dismissed: bool,
     motion: Motion,
 }
 
 impl PlayerView {
-    /// Las intros de lo que se ve.
-    pub(crate) fn offer_intros(&mut self, intros: Vec<Intro>, cx: &mut Context<Self>) {
-        self.intro.known = intros;
+    /// Las intros y los créditos de lo que se ve.
+    pub(crate) fn offer_timings(&mut self, timings: Timings, cx: &mut Context<Self>) {
+        self.intro.known = timings;
         cx.notify();
+    }
+
+    /// Los créditos que sirven en este vídeo: dónde empiezan y dónde acaban.
+    fn credits(&self) -> impl Iterator<Item = (f64, f64)> {
+        let duration = self.duration().unwrap_or(0.);
+        (self.intro.known.credits.iter()).filter_map(move |credits| {
+            let start = credits.start_secs;
+            let end = (credits.end_secs)
+                // Si después no queda una escena, el aviso no se quita para volver enseguida.
+                .filter(|end| duration - end >= 2. * NOTICE_SECS)
+                .unwrap_or(duration);
+            // En la primera mitad son de otra versión del vídeo, o los del principio.
+            (start >= duration / 2. && start < end).then_some((start, end))
+        })
+    }
+
+    /// Lo que va del principio de los créditos que se ven al final del vídeo.
+    pub(super) fn credits_now(&self) -> Option<f64> {
+        let (at, duration) = (self.info.position_secs?, self.duration()?);
+        self.credits()
+            .find(|&(start, end)| start <= at && at < end)
+            .map(|(start, _)| duration - start)
+    }
+
+    /// Los créditos ya empezaron o faltan menos de `ahead` segundos.
+    pub(super) fn credits_near(&self, ahead: f64) -> bool {
+        (self.info.position_secs)
+            .is_some_and(|at| self.credits().any(|(start, _)| at >= start - ahead))
     }
 
     /// La intro que se puede omitir ahora; `None` si no toca enseñar el botón.
@@ -40,6 +68,7 @@ impl PlayerView {
         let (at, duration) = (self.info.position_secs?, self.duration()?);
         self.intro
             .known
+            .intros
             .iter()
             .find(|intro| (intro.start_secs..intro.end_secs).contains(&at))
             // De otra versión más larga: saltaría al final.

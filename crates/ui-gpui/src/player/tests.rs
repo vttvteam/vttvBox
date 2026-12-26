@@ -1327,7 +1327,13 @@ fn with_intro(
         start_secs: 10.,
         end_secs: 30.,
     };
-    view.update(cx, |view, cx| view.offer_intros(vec![intro], cx));
+    view.update(cx, |view, cx| {
+        let timings = application::Timings {
+            intros: vec![intro],
+            credits: vec![],
+        };
+        view.offer_timings(timings, cx)
+    });
     move_to(&player, at, cx);
     (view, player, cx)
 }
