@@ -1,5 +1,5 @@
 > Estado: aprobado (el usuario aprobó todos los documentos el 2026-12-24)
-> Última actualización: 2026-12-24
+> Última actualización: 2026-12-27
 > Modo: new-project
 
 # Calidad
@@ -915,3 +915,6 @@ Con «Ventana aparte» se observaron además salto, cambio de la pista de audio 
 | HU-125 | CA-125.5: Tiempos imposibles y títulos sin créditos. | blocked | 2026-12-26 | No observado: hace falta un episodio sin créditos conocidos. Con prueba automática. |
 | HU-125 | CA-125.6: TheIntroDB en «Acerca de». | pass | 2026-12-26 | Observado en la aplicación en Windows: «Intros y créditos», con «Tiempos de TheIntroDB (https://theintrodb.org).». |
 | HU-125 | CA-125.7: El siguiente se busca 3 minutos antes de los créditos. | blocked | 2026-12-26 | No observado en el registro de la aplicación. `the_next_episode_is_prepared_before_the_credits`. |
+| HU-90 | CA-90.1: Entradas no confiables. | pass | 2026-12-27 | En docs/threat-model.md se leyeron S1–S6, de addons a vídeo, incluidas las importaciones JSON. |
+| HU-90 | CA-90.2: Daños y controles. | pass | 2026-12-27 | Cada entrada identifica activos y operaciones. Se cotejaron las seis referencias a controles con el código de 9c8568a. No se evaluó su eficacia en ejecución. |
+| HU-90 | CA-90.3: Exclusiones. | pass | 2026-12-27 | N1 y N2 excluyen la administración de terceros y el compromiso previo del sistema por un administrador. |

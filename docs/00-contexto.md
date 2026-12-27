@@ -1,5 +1,5 @@
 > Estado: aprobado
-> Última actualización: 2026-12-24
+> Última actualización: 2026-12-27
 > Modo: new-project
 
 # Contexto
@@ -65,7 +65,7 @@ Se aplican a toda contribución (AD-134). Las reglas concretas de código, CI y 
 | Errores | [`thiserror`](https://docs.rs/thiserror) | Errores tipados en las bibliotecas. El detalle técnico va al registro y la persona ve un mensaje claro |
 | Concurrencia | Propia | La interfaz no espera a la red, al disco ni al reproductor. Un trabajo que ya no hace falta se cancela o se descarta su respuesta |
 | Pruebas | [The Rust Book, capítulo 11](https://doc.rust-lang.org/book/ch11-00-testing.html) | Unitarias, de contrato con `wiremock` y de propiedades con `proptest`. Cada error corregido trae su regresión. `#[ignore]` solo con motivo escrito |
-| Seguridad | [OWASP ASVS](https://owasp.org/www-project-application-security-verification-standard/) | Lista de consulta donde aplique a una aplicación de escritorio: entrada externa, red y secretos. Falta un modelo de amenazas |
+| Seguridad | [OWASP ASVS](https://owasp.org/www-project-application-security-verification-standard/) | Lista de consulta para entrada externa, red y secretos. Véase el [modelo de amenazas](threat-model.md). |
 | Dependencias | [RustSec](https://rustsec.org/) | `cargo audit` y `cargo deny`, `Cargo.lock` versionado y versiones fijadas. `vendor/` se revisa a mano (`vendor/README.md`) |
 | Rendimiento | ISO/IEC 25010 | Los umbrales están en `docs/02-requisitos.md`. Una mejora se afirma con una medición antes y después |
 | Accesibilidad | [WCAG 2.2](https://www.w3.org/TR/WCAG22/) | Guía de contraste, foco y tamaño. Todo se puede usar con teclado y mando, también en modo Televisión |

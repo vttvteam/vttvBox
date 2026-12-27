@@ -1,5 +1,5 @@
-> Estado: aprobado (el usuario aprobó todos los documentos el 2026-12-24)
-> Última actualización: 2026-12-24
+> Estado: borrador (HU-90 a HU-92 aprobadas el 2026-12-24)
+> Última actualización: 2026-12-27
 > Modo: new-feature
 
 # Historias de usuario: auditoría de seguridad
@@ -16,7 +16,7 @@ Cubre: RNF-17.
 2. CA-90.2: Cada entrada indica qué podría dañar y qué control existe hoy, con su ubicación en el código.
 3. CA-90.3: El documento nombra lo que queda fuera de la revisión.
 
-**Estado.** aprobada (2026-12-24), sin implementar.
+**Estado.** verificada el 2026-12-27. Los tres criterios se refieren al [modelo de amenazas](../../threat-model.md). La auditoría completa corresponde a HU-91.
 
 ## HU-91: Auditar antes de publicar
 
@@ -45,3 +45,18 @@ Cubre: RNF-17.
 3. CA-92.3: Los detalles que permitan explotar un fallo no se publican antes que su corrección.
 
 **Estado.** aprobada (2026-12-24), sin implementar.
+
+## HU-126: Conocer el alcance de un fallo de reproducción
+
+Cubre: RNF-17.1.
+
+**Historia.** Como responsable de la publicación, quiero conocer los permisos y los efectos de un fallo al procesar contenido externo en cada plataforma, para decidir qué aislamiento necesita cada una.
+
+**Criterios de aceptación.**
+
+1. CA-126.1: El informe privado cruza las seis entradas del modelo con Windows, Linux, macOS, Android y Android TV. Cada caso identifica la versión revisada, el componente, el proceso y los permisos o explica qué falta para observarlos.
+2. CA-126.2: El informe distingue los accesos observados a archivos señuelo, perfiles y credenciales ficticias, escritura fuera del área asignada, conexiones a destinos de prueba y creación de procesos. Cada resultado cita la evidencia o queda como `blocked` con la comprobación pendiente.
+3. CA-126.3: Para cada plataforma se registran los límites observados de memoria, CPU y disco, el estado de la interfaz tras interrumpir la reproducción y si se pudo abrir otro vídeo. Los datos de Android TV proceden de una comprobación propia.
+4. CA-126.4: Cada recomendación compara las tres alternativas de AD-173, identifica el riesgo residual y señala qué falta probar con HLS, MKV, MP4, subtítulos, torrents y aceleración gráfica. Las garantías sin observar quedan pendientes.
+
+**Estado.** propuesta, pendiente de aprobación.

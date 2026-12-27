@@ -1,5 +1,5 @@
 > Estado: aprobado
-> Última actualización: 2026-12-24
+> Última actualización: 2026-12-27
 > Modo: new-project
 
 # Requisitos
@@ -331,6 +331,12 @@ Característica ISO/IEC 25010: seguridad (confidencialidad).
 
 La aplicación solo persiste la clave de TMDB en el almacén seguro del sistema, la enmascara y la excluye de registros, errores y SQLite.
 Fuente: AD-81.
+
+### RNF-17: Sin vulnerabilidades graves conocidas al publicar
+
+Característica ISO/IEC 25010: seguridad (resistencia).
+Una versión no debe publicarse con vulnerabilidades confirmadas de gravedad alta o crítica sin corregir.
+Fuente: [auditoría de seguridad](features/auditoria-de-seguridad/requisitos.md), aprobada el 2026-12-24.
 
 ### RNF-18: Un servicio opcional caído no interrumpe la reproducción
 
