@@ -53,4 +53,4 @@ Cubre: RF-39.8.
 4. CA-139.4: Un episodio en curso se puede ver mientras se descarga, con el mismo aviso y los mismos límites que una película.
 5. CA-139.5: Si falta el archivo de un episodio, solo ese episodio lo dice y ofrece quitarse de la lista.
 
-**Estado.** implementada, sin verificar (2026-12-28): falta observar los criterios `blocked` de `docs/04-calidad.md`.
+**Estado.** verificada en la aplicación (2026-12-28), con todos sus criterios en `pass`. Falta que la CI ejecute las pruebas para cerrarla.

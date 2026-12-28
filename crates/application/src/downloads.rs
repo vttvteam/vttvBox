@@ -426,6 +426,28 @@ impl Queue {
     fn get(&mut self, id: i64) -> Option<&mut Download> {
         self.items.iter_mut().find(|download| download.id == id)
     }
+
+    /// Si ya está con el mismo destino. No cuenta lo que ya salió a una carpeta de la persona.
+    fn holds(&self, new: &NewDownload) -> bool {
+        let number = |of: &Option<DownloadedEpisode>| of.as_ref().map(|of| (of.season, of.number));
+        self.items.iter().any(|of| {
+            let gone = of.folder.is_some() && of.state == DownloadState::Done;
+            let same = of.imdb == new.imdb && number(&of.episode) == number(&new.episode);
+            same && of.folder == new.folder && !gone
+        })
+    }
+
+    fn pause(&mut self, id: i64) {
+        if let Some(download) = self.get(id)
+            && matches!(
+                download.state,
+                DownloadState::Active | DownloadState::Waiting
+            )
+        {
+            download.state = DownloadState::Paused(None);
+            self.halt(id);
+        }
+    }
 }
 
 struct Inner {
@@ -727,33 +749,7 @@ impl ManageDownloads {
         }
         result
     }
-}
 
-impl Queue {
-    /// Si ya está con el mismo destino. No cuenta lo que ya salió a una carpeta de la persona.
-    fn holds(&self, new: &NewDownload) -> bool {
-        let number = |of: &Option<DownloadedEpisode>| of.as_ref().map(|of| (of.season, of.number));
-        self.items.iter().any(|of| {
-            let gone = of.folder.is_some() && of.state == DownloadState::Done;
-            let same = of.imdb == new.imdb && number(&of.episode) == number(&new.episode);
-            same && of.folder == new.folder && !gone
-        })
-    }
-
-    fn pause(&mut self, id: i64) {
-        if let Some(download) = self.get(id)
-            && matches!(
-                download.state,
-                DownloadState::Active | DownloadState::Waiting
-            )
-        {
-            download.state = DownloadState::Paused(None);
-            self.halt(id);
-        }
-    }
-}
-
-impl ManageDownloads {
     /// Reanuda o reintenta: vuelve a la cola.
     ///
     /// # Errors
@@ -1091,6 +1087,9 @@ mod tests {
             Ok(Vec::new())
         }
         fn add(&self, new: &NewDownload) -> Result<Download, DownloadError> {
+            if new.title.name == "falla" {
+                return Err(DownloadError::Storage(String::new()));
+            }
             Ok(Download {
                 id: self.next.fetch_add(1, Ordering::SeqCst) as i64,
                 imdb: new.imdb.clone(),
@@ -1319,6 +1318,19 @@ mod tests {
         let refused = t.queue.add_episodes(&more);
         assert_eq!(refused, Err(DownloadError::NoSpace { missing }));
         assert_eq!(t.states().len(), 3);
+    }
+
+    /// CA-138.2: si falla el archivo de un episodio, los anteriores tampoco se quedan.
+    #[test]
+    fn a_series_that_fails_halfway_leaves_nothing() {
+        let t = bench();
+        t.queue.add(&film(7)).unwrap();
+        let mut broken = episode(3);
+        broken.title.name = "falla".into();
+        let added = t.queue.add_episodes(&[episode(1), episode(2), broken]);
+        assert!(matches!(added, Err(DownloadError::Storage(_))));
+        assert_eq!(t.states().len(), 1);
+        assert_eq!(*t.disk.discarded.lock().unwrap(), [1, 2]);
     }
 
     /// CA-138.5 y CA-138.6: parar o quitar la serie no deja empezar el episodio siguiente.

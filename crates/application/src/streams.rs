@@ -848,9 +848,9 @@ impl ListStreams {
         self.provider.subtitle(subtitle, connection.addon_wait())
     }
 
-    /// Los subtítulos externos que se ofrecerían al reproducir `stream`, de `title` o de `episode`, ya descargados y en su
-    /// orden, y cuántas peticiones fallaron (CA-135.3). Pregunta también al respaldo si ninguno es
-    /// del idioma `wanted`: aún no se sabe cuáles trae el vídeo. Bloquea.
+    /// Los subtítulos externos que se ofrecerían al reproducir `stream`, de `title` o de `episode`,
+    /// ya descargados y en su orden, y cuántas peticiones fallaron (CA-135.3). Pregunta también al
+    /// respaldo si ninguno es del idioma `wanted`: aún no se sabe cuáles trae el vídeo. Bloquea.
     pub fn external_subtitles(
         &self,
         title: &Title,

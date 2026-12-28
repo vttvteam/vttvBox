@@ -111,12 +111,19 @@ impl MovieView {
                     return;
                 }
             }
-            let plan = plan.await.unwrap_or_default();
+            let (plan, error) = match plan.await {
+                Ok(plan) => (plan, None),
+                // El hilo no llegó a empezar o se cayó.
+                Err(_) => {
+                    let why = "No se pudieron buscar las fuentes. Inténtalo de nuevo.";
+                    (SeriesPlan::default(), Some(why.into()))
+                }
+            };
             this.update(cx, |view, cx| {
                 let Some(planning) = view.planning_of(&stop) else {
                     return;
                 };
-                planning.step = Step::Ready(plan, None);
+                planning.step = Step::Ready(plan, error);
                 input::refocus("batch/submit", cx);
                 cx.notify();
             })
@@ -268,6 +275,8 @@ impl MovieView {
                 );
             }
         };
+        // shortcut: si se cierra la aplicación antes de acabar, los episodios que falten quedan sin
+        // subtítulos externos; guardar lo pendiente en la base de datos si llega a molestar.
         // Hilo propio: con una serie larga tarda minutos.
         let spawned = std::thread::Builder::new()
             .name("series-extras".into())
