@@ -10,10 +10,9 @@ use crate::screens::sources;
 use crate::theme;
 use crate::widgets::button::{button, ivory_button};
 use application::{
-    PlaybackInfo, PlaybackState, Player, PreferredAudio, Received, preferred_audio,
-    preferred_subtitle,
+    PlaybackInfo, PlaybackState, Player, PreferredAudio, Received, SubtitlePreference,
+    TrackPreferences,
 };
-use domain::Language;
 use futures::{StreamExt, channel::mpsc};
 use gpui::{
     Animation, AnimationExt, Bounds, ClickEvent, Context, DispatchPhase, Div, EventEmitter,
@@ -152,9 +151,9 @@ pub(crate) struct PlayerView {
     /// Avisos arriba a la derecha que no piden decidir nada; cada uno se quita solo.
     notices: Vec<(SharedString, Task<()>)>,
     /// Idioma del audio del perfil (HU-64).
-    language: Option<Language>,
+    track_preferences: TrackPreferences,
     /// Idioma de los subtítulos del perfil (HU-60); `None` es ninguno.
-    subtitles: Option<Language>,
+    subtitles: SubtitlePreference,
     auto_subtitles: AutoSubtitles,
     /// El audio de este medio ya se decidió, por el perfil o por la persona.
     audio_settled: bool,
@@ -253,8 +252,8 @@ impl PlayerView {
             frame: None,
             message: None,
             notices: Vec::new(),
-            language: None,
-            subtitles: None,
+            track_preferences: TrackPreferences::default(),
+            subtitles: SubtitlePreference::default(),
             auto_subtitles: AutoSubtitles::default(),
             audio_settled: false,
             lacks_language: false,
@@ -479,14 +478,10 @@ impl PlayerView {
         }
     }
 
-    /// Idioma de audio que se elige solo.
-    pub(crate) fn prefer_language(&mut self, language: Option<Language>) {
-        self.language = language;
-    }
-
-    /// Idioma de subtítulos que se activa solo.
-    pub(crate) fn prefer_subtitles(&mut self, language: Option<Language>) {
-        self.subtitles = language;
+    /// Prioridades de pistas que se aplican al abrir el medio.
+    pub(crate) fn prefer_tracks(&mut self, preferences: TrackPreferences) {
+        self.subtitles = preferences.select(&[]).1;
+        self.track_preferences = preferences;
     }
 
     /// Ya no van a llegar más subtítulos de este medio (CA-60.4).
@@ -501,7 +496,7 @@ impl PlayerView {
             self.info.state,
             PlaybackState::Playing | PlaybackState::Paused
         );
-        let Some(language) = self.subtitles.filter(|_| playing) else {
+        let Some(language) = self.subtitles.primary().filter(|_| playing) else {
             return;
         };
         let now = cx.background_executor().now();
@@ -513,15 +508,22 @@ impl PlayerView {
             return;
         }
         let past = |at: Option<Instant>, wait| at.is_some_and(|at| now - at >= wait);
-        match preferred_subtitle(&self.info.subtitle_tracks, language) {
+        match self.subtitles.select(&self.info.subtitle_tracks) {
             Some(id) => {
                 let early = !self.info.subtitle_shown && !past(auto.since, UPGRADE_WINDOW);
                 if auto.chosen != Some(id) && (auto.chosen.is_none() || early) {
                     auto.chosen = Some(id);
                     // Sin `pick_subtitle`, que es la elección de la persona.
-                    self.player.select_subtitle(Some(id));
-                    tracks::mark_selected(&mut self.info.subtitle_tracks, Some(id));
-                    cx.notify();
+                    if !self
+                        .info
+                        .subtitle_tracks
+                        .iter()
+                        .any(|track| track.id == id && track.selected)
+                    {
+                        self.player.select_subtitle(Some(id));
+                        tracks::mark_selected(&mut self.info.subtitle_tracks, Some(id));
+                        cx.notify();
+                    }
                 }
             }
             None => {
@@ -550,14 +552,15 @@ impl PlayerView {
             self.info.state,
             PlaybackState::Playing | PlaybackState::Paused
         );
-        let Some(language) = self.language.filter(|_| !self.audio_settled && playing) else {
-            return;
-        };
-        if self.info.audio_tracks.is_empty() {
+        if self.audio_settled || !playing || self.info.audio_tracks.is_empty() {
             return;
         }
         self.audio_settled = true;
-        if preferred_audio(&self.info.audio_tracks, language) == PreferredAudio::Unavailable {
+        let (audio, subtitles) = self.track_preferences.select(&self.info.audio_tracks);
+        self.subtitles = subtitles;
+        if audio == PreferredAudio::Unavailable
+            && let Some(language) = self.track_preferences.first_audio()
+        {
             self.lacks_language = true;
             self.notify(
                 format!(
@@ -580,6 +583,7 @@ impl PlayerView {
         self.message = None;
         self.notices.clear();
         self.audio_settled = false;
+        self.subtitles = self.track_preferences.select(&[]).1;
         self.auto_subtitles = AutoSubtitles::default();
         self.lacks_language = false;
         self.heard = false;

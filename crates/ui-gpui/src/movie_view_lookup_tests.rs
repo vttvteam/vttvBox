@@ -385,9 +385,12 @@ fn choosing_early_cancels_the_rest_and_going_back_asks_again(cx: &mut TestAppCon
 /// CA-36.1, 36.2 y 36.4: los de un addon se añaden con su nombre y evitan el respaldo.
 #[gpui::test]
 fn subtitles_come_from_the_addons_before_the_fallback(cx: &mut TestAppContext) {
+    // ListStreams entrega las respuestas de los addons desde sus propios hilos.
+    cx.executor().allow_parking();
     let wants = domain::Preferences {
         audio: None,
         subtitles: Some(Language::SpanishLatam),
+        ..Default::default()
     };
     let mut it = open_as(cx, &[(0, Some(1))], wants, None);
     let english = application::Track {
@@ -425,6 +428,35 @@ fn subtitles_come_from_the_addons_before_the_fallback(cx: &mut TestAppContext) {
     }
 }
 
+/// CA-134.2: se puede usar la alternativa integrada mientras se busca la primera opción.
+#[gpui::test]
+fn the_alternative_does_not_stop_searching_for_the_primary_subtitle(cx: &mut TestAppContext) {
+    use domain::{AudioPreference, AudioPriority, Preferences};
+
+    let wants = Preferences {
+        audio: Some(AudioPreference::Language(Language::SpanishLatam)),
+        additional: vec![AudioPriority {
+            audio: AudioPreference::Language(Language::English),
+            subtitles: Some(Language::SpanishLatam),
+            alternative: Some(Language::SpanishSpain),
+        }],
+        ..Default::default()
+    };
+    let mut it = open_as(cx, &[(0, Some(1))], wants, None);
+    click("sources/row/0-0", it.cx);
+    {
+        let mut info = it.player.info.lock().unwrap();
+        info.state = PlaybackState::Playing;
+        info.position_secs = Some(1.);
+        info.audio_tracks = vec![audio_track(1, "eng", true)];
+        info.subtitle_tracks = vec![audio_track(2, "es-ES", true)];
+    }
+    for _ in 0..4 {
+        it.advance(1);
+    }
+    assert_eq!(*it.fakes.fallback.lock().unwrap(), 1);
+}
+
 #[gpui::test]
 fn closing_the_dialog_cancels_and_a_new_search_ignores_the_old_one(cx: &mut TestAppContext) {
     let mut it = open(cx, &[(1, Some(1)), (10, Some(1))]);
@@ -456,6 +488,7 @@ fn original_audio() -> domain::Preferences {
     domain::Preferences {
         audio: Some(domain::AudioPreference::Original),
         subtitles: None,
+        ..Default::default()
     }
 }
 

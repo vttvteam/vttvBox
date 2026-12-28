@@ -130,7 +130,7 @@ impl ActiveLibrary {
     pub(crate) fn preferences(cx: &App) -> Preferences {
         Self::session(cx)
             .filter(|_| Languages::on(cx))
-            .map_or_else(Preferences::default, |session| session.preferences)
+            .map_or_else(Preferences::default, |session| session.preferences.clone())
     }
 
     /// Ajustes del perfil al abrir un vídeo.

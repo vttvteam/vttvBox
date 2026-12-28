@@ -592,6 +592,8 @@ mod tests {
                      ALTER TABLE profiles DROP COLUMN subtitles;
                      ALTER TABLE profiles DROP COLUMN source_prefs;
                      ALTER TABLE profiles DROP COLUMN playback_settings;
+                     ALTER TABLE profiles DROP COLUMN subtitle_alternative;
+                     ALTER TABLE profiles DROP COLUMN audio_priorities;
                      DROP TABLE source_languages;
                      PRAGMA user_version = 2;",
                 )

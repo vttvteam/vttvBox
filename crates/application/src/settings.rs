@@ -968,10 +968,12 @@ pub(crate) mod tests {
             Preferences {
                 audio: Some(AudioPreference::Original),
                 subtitles: None,
+                ..Default::default()
             },
             Preferences {
                 audio: None,
                 subtitles: Some(Language::English),
+                ..Default::default()
             },
         ] {
             assert_eq!(settings.never_chose(&profile(1, preferences)), Ok(false));

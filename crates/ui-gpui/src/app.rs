@@ -150,7 +150,7 @@ impl AppRoot {
         input::reset(cx);
         cx.set_global(ActiveLibrary(Some(LibrarySession {
             profile: profile.id,
-            preferences: profile.preferences,
+            preferences: profile.preferences.clone(),
             service: self.library.clone(),
             collections: self
                 .services
@@ -825,6 +825,7 @@ mod tests {
         let chosen = domain::Preferences {
             audio: Some(domain::AudioPreference::Original),
             subtitles: None,
+            ..Default::default()
         };
         profiles.set_preferences(luis, chosen).unwrap();
         let (app, cx) = open(services, cx);
@@ -837,7 +838,7 @@ mod tests {
 
         cx.simulate_keystrokes("enter");
         assert!(asked(cx));
-        focused("profiles/audio/latino", cx);
+        focused("profiles/priorities/add", cx);
         cx.simulate_keystrokes("escape");
         assert!(!asked(cx));
         focused("profiles/tile/1", cx);

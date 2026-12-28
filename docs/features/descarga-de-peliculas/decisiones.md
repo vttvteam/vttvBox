@@ -39,7 +39,7 @@ Status: active
 Date: 2026-12-27
 Context: la descarga debe sobrevivir al cierre. El enlace directo hace falta para continuar y puede contener claves.
 Alternatives considered:
-- A) Una tabla `downloads` en SQLite (migración 17), sin perfil, con IMDb, título, año, tamaños, destino, estado y fuente. El vídeo, el póster y los subtítulos van en `download/<IMDb>/`.
+- A) Una tabla `downloads` en SQLite (migración 18; la 17 es de los idiomas por perfil, AD-181), sin perfil, con IMDb, título, año, tamaños, destino, estado y fuente. El vídeo, el póster y los subtítulos van en `download/<IMDb>/`.
 - B) Un archivo JSON en cada carpeta. Sobrevive a perder la base de datos, pero deja el enlace a la vista en una carpeta que la persona puede copiar o compartir.
 Decision: A.
 - La fuente se borra de la tabla al terminar o cancelar, y nunca se escribe en el registro.
@@ -47,7 +47,7 @@ Decision: A.
 - La extensión final se decide por el contenido del archivo: ni el torrent ni el servidor la aseguran.
 - El archivo se llama `.part` hasta estar completo, y entonces se renombra.
 - `download` va en la carpeta de datos, no en la de temporales. En Linux y macOS tampoco va en la caché, que el sistema puede limpiar.
-- Junto al vídeo van `poster.jpg` y `subtitulos.json`, que lleva el texto, el idioma y el origen de cada subtítulo externo. Se piden al añadir la descarga, cuando hay conexión, y no se reintentan. Lo que va a una carpeta elegida no los lleva.
+- Junto al vídeo van `poster.jpg` y `subtitulos.json`, que lleva el texto, el idioma y el origen de cada subtítulo externo. Se piden al añadir la descarga, cuando hay conexión, y no se reintentan. Se pregunta al servicio de respaldo si falta el idioma de subtítulos de cualquiera de los audios del perfil (AD-181): hasta reproducir no se sabe qué audio trae el vídeo. Lo que va a una carpeta elegida no los lleva.
 - «Borrar descarga» quita la carpeta entera. Si el vídeo ya no está en ella, solo se quitan el póster, los subtítulos y la fila: puede que la persona lo haya renombrado ahí mismo.
 - Al borrar solo se admite una carpeta con forma de identificador de IMDb (`tt` y cifras) directamente dentro de `download`.
 - Al cambiar el modo portable no se mueven las películas, que pueden ocupar cientos de GB: se buscan en la carpeta en uso y, si no están, en la del otro modo.

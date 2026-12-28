@@ -50,8 +50,9 @@ pub use link::{
 };
 pub use player::{
     Adjustment, Aspect, AudioInfo, ExternalSubtitle, FALLBACK_ORIGIN, MediaMenu, MediaSource,
-    PlaybackInfo, PlaybackState, Player, PlayerError, PreferredAudio, Track, Transfer,
-    TransferStats, VideoFrame, VideoStats, preferred_audio, preferred_subtitle,
+    PlaybackInfo, PlaybackState, Player, PlayerError, PreferredAudio, SubtitlePreference, Track,
+    TrackPreferences, Transfer, TransferStats, VideoFrame, VideoStats, preferred_audio,
+    preferred_subtitle,
 };
 pub use profiles::{MAX_PROFILES, ManageProfiles, ProfileError, ProfileStore};
 pub use progress::{ManageProgress, ProgressEntry, ProgressError, ProgressStore};

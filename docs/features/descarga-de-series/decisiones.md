@@ -25,7 +25,7 @@ Status: active
 Date: 2026-12-27
 Context: la cola, la pausa, la reanudación y la lectura mientras se descarga ya existen para las películas.
 Alternatives considered:
-- A) Cada episodio es una fila de `downloads` con temporada, número y nombre (migración 18). La serie es solo una forma de agruparlas al enseñarlas.
+- A) Cada episodio es una fila de `downloads` con temporada, número y nombre (migración 19). La serie es solo una forma de agruparlas al enseñarlas.
 - B) Una descarga por serie con varios archivos. Obliga a rehacer la cola, el progreso y la lectura.
 Decision: A.
 - Los archivos se llaman `Título (año) S01E02`, que ordena bien y reconocen otros reproductores. Los subtítulos de cada episodio van en `subtitulos-S01E02.json` y el póster es común.

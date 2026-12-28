@@ -234,7 +234,7 @@ impl MovieView {
         let (title, catalog, wanted) = (
             self.watch.title().clone(),
             self.catalog.clone(),
-            self.subtitles,
+            self.track_preferences().subtitles(),
         );
         let service = self.service.clone();
         let work = move || {
@@ -263,7 +263,7 @@ impl MovieView {
                 };
                 let episode = Some(&of.episode);
                 let (subtitles, failed) =
-                    service.external_subtitles(&title, episode, &of.stream, wanted, connection);
+                    service.external_subtitles(&title, episode, &of.stream, &wanted, connection);
                 let saved = subtitles.len();
                 tracing::info!(saved, failed, "subtítulos de un episodio descargado");
                 keep(

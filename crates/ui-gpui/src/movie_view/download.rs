@@ -306,8 +306,11 @@ impl MovieView {
             _ => Default::default(),
         };
         let (stream, title) = (saving.stream.clone(), self.watch.title().clone());
-        let (service, catalog, wanted) =
-            (self.service.clone(), self.catalog.clone(), self.subtitles);
+        let (service, catalog, wanted) = (
+            self.service.clone(),
+            self.catalog.clone(),
+            self.track_preferences().subtitles(),
+        );
         cx.background_executor()
             .spawn(async move {
                 let poster = (catalog.zip(title.poster.as_ref()))
@@ -326,7 +329,7 @@ impl MovieView {
                     return;
                 };
                 let (subtitles, failed) =
-                    service.external_subtitles(&title, None, &stream, wanted, connection);
+                    service.external_subtitles(&title, None, &stream, &wanted, connection);
                 tracing::info!(
                     saved = subtitles.len(),
                     failed,
@@ -359,7 +362,7 @@ impl MovieView {
         // Los idiomas del perfil.
         self.reset_sources(cx);
         player.defaults(ActiveLibrary::playback_defaults(cx));
-        player.prefer_audio(self.language);
+        player.prefer_tracks(self.track_preferences());
         let playback = self.started(None, &player, window, cx);
         playback.update(cx, |view, cx| view.wait_for_source(cx));
         let play_id = self.play_id;

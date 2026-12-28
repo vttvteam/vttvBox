@@ -2,7 +2,7 @@
 
 use crate::{
     AddonError, AddonStore, ConnectionMonitor, ExternalSubtitle, IntroFinder, MetadataError,
-    MetadataProvider, SourceTab, Timings,
+    MetadataProvider, SourceTab, SubtitlePreference, Timings,
 };
 use domain::{Addon, Episode, Language, Stream, StreamSource, Subtitle, Title, TitleKind, is_sdh};
 use std::cmp::Reverse;
@@ -850,21 +850,22 @@ impl ListStreams {
 
     /// Los subtítulos externos que se ofrecerían al reproducir `stream`, de `title` o de `episode`,
     /// ya descargados y en su orden, y cuántas peticiones fallaron (CA-135.3). Pregunta también al
-    /// respaldo si ninguno es del idioma `wanted`: aún no se sabe cuáles trae el vídeo. Bloquea.
+    /// respaldo si falta alguno de `wanted`: aún no se sabe cuáles trae el vídeo. Bloquea.
     pub fn external_subtitles(
         &self,
         title: &Title,
         episode: Option<&Episode>,
         stream: &Stream,
-        wanted: Option<Language>,
+        wanted: &[SubtitlePreference],
         connection: Connection,
     ) -> (Vec<ExternalSubtitle>, usize) {
+        let first = wanted.first().and_then(|of| of.primary());
         let release = format!("{} {}", stream.name, stream.description);
         let mut failed = 0;
         let own = stream.subtitles.iter().cloned();
         let mut found: Vec<_> = own.map(|subtitle| (None, subtitle)).collect();
         let (sender, replies) = std::sync::mpsc::channel();
-        let asked = self.addon_subtitles(title, episode, &release, wanted, |reply| {
+        let asked = self.addon_subtitles(title, episode, &release, first, |reply| {
             // El receptor vive más que la llamada.
             let _ = sender.send(reply);
         });
@@ -878,14 +879,11 @@ impl ListStreams {
                 Err(_) => failed += 1,
             }
         }
-        let helps = |(_, subtitle): &(Option<String>, Subtitle)| {
-            wanted.is_none_or(|wanted| {
-                let spoken = Language::of_track(Some(&subtitle.lang), None);
-                wanted.distance(spoken.as_slice()) < 3
-            })
+        let covered = |of: &SubtitlePreference| {
+            (found.iter()).any(|(_, subtitle)| of.accepts_primary(&subtitle.lang))
         };
-        if !found.iter().any(helps) {
-            match self.fallback_subtitles(title, episode, &release, wanted, connection) {
+        if found.is_empty() || !wanted.iter().all(covered) {
+            match self.fallback_subtitles(title, episode, &release, first, connection) {
                 Ok(list) => {
                     let origin = Some(crate::FALLBACK_ORIGIN.to_owned());
                     found.extend(list.into_iter().map(|of| (origin.clone(), of)));
@@ -1046,7 +1044,7 @@ impl ListStreams {
 mod tests {
     use super::*;
     use crate::{LinkProbe, SAMPLE_BYTES, SpeedSample};
-    use domain::TitleDetails;
+    use domain::{AudioPreference, AudioPriority, Preferences, TitleDetails};
     use std::collections::HashMap;
     use std::sync::Mutex;
 
@@ -1985,6 +1983,20 @@ mod tests {
     /// CA-135.3: primero los de la fuente, sin repetidos, y el respaldo solo si ninguno sirve.
     #[test]
     fn a_download_takes_the_subtitles_it_would_offer_online() {
+        let latam_then = |second| {
+            let additional = AudioPriority {
+                audio: AudioPreference::Language(Language::Japanese),
+                subtitles: second,
+                alternative: None,
+            };
+            let preferences = Preferences {
+                audio: Some(AudioPreference::Language(Language::English)),
+                subtitles: Some(Language::SpanishLatam),
+                alternative: None,
+                additional: vec![additional],
+            };
+            crate::TrackPreferences::new(&preferences, None).subtitles()
+        };
         let addons = ["sub-a", "sub-caido"];
         let finder = Arc::new(FakeFinder::default());
         let (service, _) = service(Some("tt1"), &addons, FakeProvider::default());
@@ -1998,7 +2010,7 @@ mod tests {
             &movie(),
             None,
             &film,
-            Some(Language::SpanishLatam),
+            &latam_then(None),
             Connection::Stable,
         );
         let texts: Vec<_> = (kept.iter())
@@ -2007,11 +2019,15 @@ mod tests {
         assert_eq!(texts, [("comun|45", None), ("sub-a|45", Some("sub-a"))]);
         assert_eq!(failed, 1);
         assert!(finder.0.lock().unwrap().is_empty());
+        // Falta el inglés que pide el segundo audio del perfil.
+        let wanted = latam_then(Some(Language::English));
+        service.external_subtitles(&movie(), None, &film, &wanted, Connection::Stable);
+        assert_eq!(finder.0.lock().unwrap().len(), 1);
         film.subtitles.clear();
         let (service, _) = super::tests::service(Some("tt1"), &[], FakeProvider::default());
         let service = service.with_fallback_subtitles(finder.clone());
         let (kept, failed) =
-            service.external_subtitles(&movie(), None, &film, None, Connection::Stable);
+            service.external_subtitles(&movie(), None, &film, &[], Connection::Stable);
         assert_eq!((kept.len(), failed), (4, 0));
         assert_eq!(kept[0].title.as_deref(), Some(crate::FALLBACK_ORIGIN));
     }

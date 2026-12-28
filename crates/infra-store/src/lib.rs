@@ -220,7 +220,7 @@ mod tests {
     fn new_database_has_the_current_version_and_no_profiles() {
         with_temp_db("profile-schema", |path| {
             let store = Arc::new(SqliteStore::open(path).unwrap());
-            assert_eq!(schema_version(&store.conn().unwrap()), 18);
+            assert_eq!(schema_version(&store.conn().unwrap()), 19);
             assert!(ManageProfiles::new(store).list().unwrap().is_empty());
         });
     }
@@ -240,7 +240,7 @@ mod tests {
 
             for _ in 0..2 {
                 let store = SqliteStore::open(path).unwrap();
-                assert_eq!(schema_version(&store.conn().unwrap()), 18);
+                assert_eq!(schema_version(&store.conn().unwrap()), 19);
                 assert_eq!(
                     store.list().unwrap(),
                     [
@@ -259,15 +259,15 @@ mod tests {
             store
                 .conn()
                 .unwrap()
-                .pragma_update(None, "user_version", 19)
+                .pragma_update(None, "user_version", 20)
                 .unwrap();
             drop(store);
 
             assert!(matches!(
                 SqliteStore::open(path),
-                Err(AddonError::NewerDatabase(18))
+                Err(AddonError::NewerDatabase(20))
             ));
-            assert_eq!(schema_version(&Connection::open(path).unwrap()), 19);
+            assert_eq!(schema_version(&Connection::open(path).unwrap()), 20);
         });
     }
 
@@ -320,6 +320,98 @@ mod tests {
     }
 
     #[test]
+    fn audio_priorities_persist_in_order_after_reopening() {
+        use domain::{AudioPreference::Language as Audio, AudioPriority, Language, Preferences};
+
+        with_temp_db("profile-priorities", |path| {
+            let manage = ManageProfiles::new(Arc::new(SqliteStore::open(path).unwrap()));
+            let ana = manage.create("Ana").unwrap();
+            let luis = manage.create("Luis").unwrap();
+            let preferences = Preferences {
+                audio: Some(Audio(Language::SpanishLatam)),
+                subtitles: Some(Language::English),
+                alternative: Some(Language::SpanishSpain),
+                additional: vec![
+                    AudioPriority {
+                        audio: Audio(Language::English),
+                        subtitles: Some(Language::SpanishLatam),
+                        alternative: Some(Language::SpanishSpain),
+                    },
+                    AudioPriority {
+                        audio: Audio(Language::Japanese),
+                        subtitles: None,
+                        alternative: None,
+                    },
+                ],
+            };
+            manage.set_preferences(ana.id, preferences.clone()).unwrap();
+            drop(manage);
+
+            let manage = ManageProfiles::new(Arc::new(SqliteStore::open(path).unwrap()));
+            assert_eq!(manage.choose(ana.id).unwrap().preferences, preferences);
+            assert_eq!(
+                manage.rename(ana.id, "Zoé").unwrap().preferences,
+                preferences
+            );
+            assert_eq!(manage.choose(luis.id).unwrap(), luis);
+
+            let mut reordered = preferences;
+            reordered.additional.reverse();
+            reordered.alternative = None;
+            manage.set_preferences(ana.id, reordered.clone()).unwrap();
+            drop(manage);
+
+            let manage = ManageProfiles::new(Arc::new(SqliteStore::open(path).unwrap()));
+            assert_eq!(manage.choose(ana.id).unwrap().preferences, reordered);
+        });
+    }
+
+    #[test]
+    fn a_failed_form_save_rolls_back_profile_creation_and_edits() {
+        use domain::{AudioPreference, Language, Preferences};
+
+        with_temp_db("profile-form-rollback", |path| {
+            let store = Arc::new(SqliteStore::open(path).unwrap());
+            let manage = ManageProfiles::new(store.clone());
+            let initial = Preferences {
+                audio: Some(AudioPreference::Original),
+                subtitles: Some(Language::English),
+                ..Preferences::default()
+            };
+            let ana = manage.save_form(None, "  Ana ", initial.clone()).unwrap();
+            assert_eq!(ana.name, "Ana");
+            assert_eq!(ana.preferences, initial);
+            store
+                .conn()
+                .unwrap()
+                .execute_batch(
+                    "CREATE TEMP TRIGGER refuse_profile_update AFTER UPDATE ON profiles
+                     BEGIN SELECT RAISE(ABORT, 'fallo al actualizar'); END;
+                     CREATE TEMP TRIGGER refuse_profile_insert AFTER INSERT ON profiles
+                     BEGIN SELECT RAISE(ABORT, 'fallo al crear'); END;",
+                )
+                .unwrap();
+            let replacement = Preferences {
+                audio: Some(AudioPreference::Language(Language::SpanishLatam)),
+                ..Preferences::default()
+            };
+            assert!(matches!(
+                manage.save_form(Some(ana.id), "Zoé", replacement.clone()),
+                Err(ProfileError::Storage(_))
+            ));
+            assert!(matches!(
+                manage.save_form(None, "Luis", replacement),
+                Err(ProfileError::Storage(_))
+            ));
+            drop(manage);
+            drop(store);
+
+            let manage = ManageProfiles::new(Arc::new(SqliteStore::open(path).unwrap()));
+            assert_eq!(manage.list().unwrap(), [ana]);
+        });
+    }
+
+    #[test]
     fn the_profile_languages_persist_and_an_unknown_value_reads_as_none() {
         use domain::{AudioPreference, Language, Preferences};
 
@@ -329,8 +421,9 @@ mod tests {
             let chosen = Preferences {
                 audio: Some(AudioPreference::Original),
                 subtitles: Some(Language::SpanishLatam),
+                ..Preferences::default()
             };
-            let saved = manage.set_preferences(ana.id, chosen).unwrap();
+            let saved = manage.set_preferences(ana.id, chosen.clone()).unwrap();
             assert_eq!(saved.preferences, chosen);
             drop(manage);
 
@@ -339,7 +432,7 @@ mod tests {
             assert_eq!(manage.choose(ana.id).unwrap().preferences, chosen);
             assert_eq!(manage.rename(ana.id, "Zoé").unwrap().preferences, chosen);
             // Lo que no se conoce, o no se ofrece en ese ajuste, es sin preferencia.
-            for (audio, subtitles) in [("xx", "xx"), ("sv", "ja"), ("other", "es")] {
+            for (audio, subtitles) in [("xx", "xx"), ("zzz", "zzz"), ("other", "es")] {
                 store
                     .conn()
                     .unwrap()
