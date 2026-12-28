@@ -594,7 +594,7 @@ mod tests {
                      ALTER TABLE profiles DROP COLUMN playback_settings;
                      ALTER TABLE profiles DROP COLUMN subtitle_alternative;
                      ALTER TABLE profiles DROP COLUMN audio_priorities;
-                     DROP TABLE source_languages;
+                     DROP TABLE source_languages; DROP TABLE downloads;
                      PRAGMA user_version = 2;",
                 )
                 .unwrap();
@@ -602,7 +602,7 @@ mod tests {
             drop(store);
 
             let store = Arc::new(SqliteStore::open(path).unwrap());
-            assert_eq!(schema_version(&store.conn().unwrap()), 17);
+            assert_eq!(schema_version(&store.conn().unwrap()), 19);
             assert_eq!(
                 ManageProfiles::new(store.clone()).list().unwrap(),
                 expected_profiles
