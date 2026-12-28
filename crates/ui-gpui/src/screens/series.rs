@@ -14,7 +14,7 @@ use crate::torrent_panel::TorrentPanel;
 use crate::widgets::add_to_panel::AddToPanel;
 use crate::widgets::button::{dropdown, primary_blocks, primary_button};
 use crate::widgets::continue_row::{self, Resume};
-use crate::widgets::icon::{self, glyph};
+
 use crate::widgets::row::scroll_row;
 use crate::widgets::selectable::selectable;
 use crate::widgets::side_panel::{SidePanel, fading_list};
@@ -744,15 +744,14 @@ impl SeriesView {
                     .absolute()
                     .top_2()
                     .right_2()
-                    .size_8()
-                    .rounded_full()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
                     .bg(theme::video_glass())
-                    .border_1()
-                    .border_color(theme::text())
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(glyph(icon::CHECK, theme::text()))
+                    .text_sm()
+                    .text_color(theme::text())
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child("Visto")
             }))
             .children(
                 saved

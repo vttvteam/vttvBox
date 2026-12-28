@@ -162,8 +162,6 @@ pub(crate) struct PlayerView {
     pub(super) focus: FocusHandle,
     /// Botón «Pistas»: recibe el foco al cerrar el panel que abrió.
     pub(super) tracks_focus: FocusHandle,
-    /// Botón «Monitor de recursos».
-    pub(super) monitor_focus: FocusHandle,
     /// Botón de la banda elegido con el mando; `None` es la línea de tiempo (AD-162).
     pub(super) chosen: Option<&'static str>,
     /// Lo que enseña el monitor de recursos (HU-119).
@@ -258,7 +256,6 @@ impl PlayerView {
             heard: false,
             focus,
             tracks_focus: cx.focus_handle(),
-            monitor_focus: cx.focus_handle(),
             chosen: None,
             readings: Readings::default(),
             tracks_from_button: false,
@@ -423,6 +420,9 @@ impl PlayerView {
             if self.visible || offered || self.intro_now().is_some() {
                 cx.notify();
             }
+        }
+        if self.tracks.open && self.tracks.refresh_due(cx.background_executor().now()) {
+            cx.notify();
         }
         self.settle_audio(cx);
         self.settle_subtitles(cx);
@@ -792,6 +792,7 @@ impl PlayerView {
         // Mientras se elige una pista, las flechas y el botón principal recorren el diálogo.
         if self.tracks.open {
             match command {
+                Command::Back if self.tracks.back(cx) => cx.notify(),
                 Command::Back | Command::Tracks => self.close_tracks(window, cx),
                 _ => cx.propagate(),
             }
@@ -818,6 +819,8 @@ impl PlayerView {
             Command::Tracks if self.has_tracks() && !self.loading() && !self.ending() => {
                 self.tracks_from_button = self.tracks_focus.is_focused(window);
                 self.tracks.open = true;
+                self.tracks.reset();
+                self.player.watch_menu(true);
                 input::open_dialog(controls::TRACKS_DIALOG, cx);
             }
             Command::Tracks => {}
@@ -901,7 +904,7 @@ impl PlayerView {
             .map(|stop| stop.command)
     }
 
-    fn toggle_pause(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn toggle_pause(&mut self, cx: &mut Context<Self>) {
         match self.info.state {
             PlaybackState::Ended => cx.emit(PlayerAction::Replay),
             PlaybackState::Playing | PlaybackState::Paused => {
@@ -920,6 +923,7 @@ impl PlayerView {
     pub(super) fn close_tracks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.tracks.open {
             self.tracks.open = false;
+            self.player.watch_menu(false);
             input::close_dialog(controls::TRACKS_DIALOG, cx);
             // Vuelve a quien lo abrió: el botón si fue él, el reproductor si fue el atajo o el mando.
             window.focus(
@@ -950,7 +954,9 @@ impl PlayerView {
 
     pub(super) fn has_tracks(&self) -> bool {
         // Una sola pista de audio y sin subtítulos también abre el panel: dice que no hay más.
-        !self.info.audio_tracks.is_empty() || !self.info.subtitle_tracks.is_empty()
+        self.can_seek()
+            || !self.info.audio_tracks.is_empty()
+            || !self.info.subtitle_tracks.is_empty()
     }
 
     pub(super) fn duration(&self) -> Option<f64> {
@@ -1138,9 +1144,7 @@ impl Render for PlayerView {
             self.chosen = None;
         }
         // Si la banda se oculta con el botón enfocado, el foco vuelve al reproductor.
-        if !self.visible
-            && (self.tracks_focus.is_focused(window) || self.monitor_focus.is_focused(window))
-        {
+        if !self.visible && self.tracks_focus.is_focused(window) {
             window.focus(&self.focus, cx);
         }
         let area = window
@@ -1177,8 +1181,6 @@ impl Render for PlayerView {
                     command
                 } else if this.tracks_focus.is_focused(w) && !from_pad {
                     Command::Tracks
-                } else if this.monitor_focus.is_focused(w) && !from_pad {
-                    Command::Monitor
                 } else if this.noticing() {
                     Command::Episode(Step::Next)
                 } else if this.intro_now().is_some() {

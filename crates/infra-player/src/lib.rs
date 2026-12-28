@@ -172,6 +172,8 @@ enum Command {
     },
     /// Cambia el volumen, de 0 a 100.
     Volume(f64),
+    /// Ajuste del menú de reproducción.
+    Adjust(application::Adjustment),
     /// Quita o devuelve el sonido.
     Mute(bool),
     /// Cambia el tamaño de la superficie de vídeo.
@@ -196,6 +198,16 @@ struct Signal {
 /// Lo que comparten el hilo de mpv y la interfaz.
 #[derive(Default)]
 struct Shared {
+    /// Preferencias del perfil y aplicación pendiente tras cargar un medio.
+    defaults: Mutex<application::PlaybackDefaults>,
+    /// Evita volver a aplicar los ajustes al cambiar de variante HLS.
+    apply_defaults: AtomicBool,
+    /// Solicita datos técnicos mientras se muestra el menú.
+    menu_open: AtomicBool,
+    /// Última lectura de las propiedades del medio.
+    menu: Mutex<application::MediaMenu>,
+    /// Control de transferencia de la fuente activa.
+    transfer: Mutex<Option<Arc<dyn application::Transfer>>>,
     /// Trabajo pendiente.
     signal: Mutex<Signal>,
     /// Despierta al hilo cuando hay trabajo.
@@ -347,6 +359,12 @@ fn check_url(url: &str) -> Result<(), PlayerError> {
 impl MpvPlayer {
     /// Borra lo que se mostraba del medio anterior y manda cargar el nuevo.
     fn start_loading(&self, command: Command) {
+        self.shared.apply_defaults.store(true, Ordering::Release);
+        *lock(&self.shared.menu) = Default::default();
+        *lock(&self.shared.transfer) = match &command {
+            Command::LoadSource(s) => s.transfer(),
+            _ => None,
+        };
         *lock(&self.shared.frame) = None;
         {
             let mut info = lock(&self.shared.info);
@@ -361,6 +379,9 @@ impl MpvPlayer {
 }
 
 impl Player for MpvPlayer {
+    fn defaults(&self, prefs: application::PlaybackDefaults) {
+        *lock(&self.shared.defaults) = prefs;
+    }
     fn load(&self, url: &str) -> Result<(), PlayerError> {
         check_url(url)?;
         self.start_loading(Command::Load(url.to_owned()));
@@ -433,7 +454,21 @@ impl Player for MpvPlayer {
             .send(|s| s.commands.push_back(Command::Mute(muted)));
     }
 
+    fn menu(&self) -> application::MediaMenu {
+        lock(&self.shared.menu).clone()
+    }
+    fn watch_menu(&self, on: bool) {
+        self.shared.menu_open.store(on, Ordering::Release)
+    }
+    fn transfer(&self) -> Option<Arc<dyn application::Transfer>> {
+        lock(&self.shared.transfer).clone()
+    }
+    fn adjust(&self, a: application::Adjustment) {
+        self.shared
+            .send(|s| s.commands.push_back(Command::Adjust(a)));
+    }
     fn stop(&self) {
+        *lock(&self.shared.transfer) = None;
         *lock(&self.shared.frame) = None;
         self.shared.set_state(PlaybackState::Idle);
         self.shared.send(|s| s.commands.push_back(Command::Stop));
@@ -650,6 +685,7 @@ fn run(
     let mut last_count = Instant::now();
     let mut last_poll = Instant::now();
     let mut last_stats = Instant::now();
+    let mut last_menu = None;
     // Subtítulos que llegaron antes de que el medio terminara de cargar, que mpv solo acepta
     // una vez cargado.
     let mut subtitles = SubtitleQueue::default();
@@ -712,6 +748,42 @@ fn run(
             let seen = drain_events(&core, &shared, preferred);
             if seen.loaded {
                 subtitles.media_loaded(&core);
+                if shared.apply_defaults.swap(false, Ordering::AcqRel) {
+                    use application::Adjustment::*;
+                    let prefs = *lock(&shared.defaults);
+                    for a in [
+                        Speed(f64::from(prefs.speed) / 100.),
+                        Aspect(prefs.aspect),
+                        SubtitleScale(f64::from(prefs.scale) / 100.),
+                        SubtitleDelay(f64::from(prefs.delay) / 1000.),
+                    ] {
+                        apply(&core, &shared, Command::Adjust(a), &mut subtitles);
+                    }
+                    if let Some(t) = lock(&shared.transfer).as_ref() {
+                        for (i, n) in prefs.limits.into_iter().enumerate() {
+                            if let Some(n) = std::num::NonZeroU32::new(n) {
+                                t.limit(i == 1, Some(n));
+                            }
+                        }
+                    }
+                    if prefs.height > 0 {
+                        let menu = read_menu(|k| core.property(k));
+                        if let Some((id, _)) = menu
+                            .variants
+                            .iter()
+                            .find(|(_, h)| *h == prefs.height)
+                            .copied()
+                        {
+                            *lock(&shared.menu) = menu;
+                            apply(
+                                &core,
+                                &shared,
+                                Command::Adjust(Video(Some(id))),
+                                &mut subtitles,
+                            );
+                        }
+                    }
+                }
             }
             if seen.shown
                 && let Some(surface) = surface.as_mut().filter(|s| s.clear_at.is_none())
@@ -738,6 +810,13 @@ fn run(
                 let decoder = core.property("hwdec-current").unwrap_or_default();
                 tracing::info!(lost, late, decoder, "vídeo");
             }
+        }
+        if !shared.menu_open.load(Ordering::Acquire) {
+            last_menu = None;
+        } else if last_menu.is_none_or(|t: Instant| t.elapsed() >= Duration::from_millis(400)) {
+            last_menu = Some(Instant::now());
+            let menu = read_menu(|key| core.property(key));
+            *lock(&shared.menu) = menu;
         }
         if shared.watching.load(Ordering::Acquire) && last_stats.elapsed() >= STATS {
             last_stats = Instant::now();
@@ -787,6 +866,38 @@ fn apply(core: &Core, shared: &Shared, command: Command, subtitles: &mut Subtitl
             };
             return warn_control_error(core.command(&["seek", &seconds.to_string(), flags]));
         }
+        Command::Adjust(choice) => {
+            use application::{Adjustment::*, Aspect as Ratio};
+            let (key, value) = match choice {
+                Speed(n) if (0.5..=2.).contains(&n) => ("speed", n.to_string()),
+                SubtitleDelay(n) if n.is_finite() => ("sub-delay", n.to_string()),
+                SubtitleScale(n) if (0.5..=2.).contains(&n) => ("sub-scale", n.to_string()),
+                Video(id) => (
+                    if lock(&shared.menu).editions {
+                        "edition"
+                    } else {
+                        "vid"
+                    },
+                    id.map_or_else(|| "auto".into(), |n| n.to_string()),
+                ),
+                Aspect(a) => {
+                    warn_control_error(
+                        core.set_property("panscan", if a == Ratio::Fill { "1" } else { "0" }),
+                    );
+                    (
+                        "video-aspect-override",
+                        match a {
+                            Ratio::Wide => "16:9",
+                            Ratio::Standard => "4:3",
+                            _ => "-1",
+                        }
+                        .into(),
+                    )
+                }
+                _ => return,
+            };
+            return warn_control_error(core.set_property(key, &value));
+        }
         Command::Volume(percent) => {
             return warn_control_error(core.set_property("volume", &percent.to_string()));
         }
@@ -822,7 +933,13 @@ fn warn_control_error(result: Result<(), String>) {
 fn load(core: &Core, subtitles: &mut SubtitleQueue, url: &str) -> Result<(), String> {
     subtitles.reset();
     // Cada medio empieza reproduciendo, con la pista de audio que toque y sin subtítulos.
-    for (name, value) in [("aid", "auto"), ("sid", "no"), ("pause", "no")] {
+    for (name, value) in [
+        ("edition", "auto"),
+        ("vid", "auto"),
+        ("aid", "auto"),
+        ("sid", "no"),
+        ("pause", "no"),
+    ] {
         if let Err(why) = core.set_property(name, value) {
             tracing::warn!(%why, name, "no se pudo restablecer el ajuste para la carga");
         }
@@ -1010,7 +1127,127 @@ fn refresh_info(core: &Core, shared: &Shared) {
     info.subtitle_shown |= shown;
 }
 
-/// Lo que mpv sabe del vídeo en curso; `None` si no hay.
+#[test]
+fn menu_reads_only_real_hls_tracks_and_finite_numbers() {
+    let editions = read_menu(|key| {
+        Some(
+            match key {
+                "file-format" => "hls",
+                "edition-list/count" => "3",
+                "edition-list/0/id" => "0",
+                "edition-list/0/title" => "640x360 24 fps",
+                "edition-list/1/id" => "1",
+                "edition-list/1/title" => "320x180 24 fps",
+                "edition-list/2/id" => "2",
+                "edition-list/2/title" => "invalid",
+                _ => return None,
+            }
+            .into(),
+        )
+    });
+    assert!(editions.editions);
+    assert_eq!(editions.variants, [(0, 360), (1, 180)]);
+    let menu = read_menu(|key| {
+        Some(
+            match key {
+                "file-format" => "hls",
+                "track-list/count" => "2",
+                "track-list/0/type" => "video",
+                "track-list/0/id" => "2",
+                "track-list/0/demux-h" => "720",
+                "track-list/1/type" => "audio",
+                "speed" => "NaN",
+                "video-params/gamma" => "hlg",
+                _ => return None,
+            }
+            .into(),
+        )
+    });
+    assert_eq!(menu.variants, vec![(2, 720)]);
+    assert_eq!(menu.hdr.as_deref(), Some("HLG"));
+    assert!(menu.speed.is_none());
+    assert!(read_menu(|_| None).variants.is_empty());
+}
+/// Lee las propiedades opcionales del menú sin activar el monitor.
+fn read_menu(get: impl Fn(&str) -> Option<String>) -> application::MediaMenu {
+    use application::Aspect;
+    let num = |key: &str| get(key)?.parse::<f64>().ok().filter(|n| n.is_finite());
+    let aspect = match num("video-aspect-override") {
+        Some(x) if (x - 16. / 9.).abs() < 0.01 => Aspect::Wide,
+        Some(x) if (x - 4. / 3.).abs() < 0.01 => Aspect::Standard,
+        _ if num("panscan") == Some(1.) => Aspect::Fill,
+        _ => Aspect::Fit,
+    };
+    let mut variants = Vec::new();
+    let mut editions = false;
+    if get("file-format").is_some_and(|s| s.contains("hls")) {
+        for i in 0..get("track-list/count")
+            .and_then(|s| s.parse::<usize>().ok())
+            .unwrap_or(0)
+            .min(MAX_TRACK_ENTRIES)
+        {
+            let field = |k| get(&format!("track-list/{i}/{k}"));
+            if field("type").as_deref() == Some("video")
+                && let (Some(id), Some(h)) = (
+                    field("id").and_then(|s| s.parse().ok()),
+                    field("demux-h").and_then(|s| s.parse().ok()),
+                )
+            {
+                variants.push((id, h));
+            }
+        }
+        if variants.len() < 2 {
+            let count = get("edition-list/count")
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or_default()
+                .min(MAX_TRACK_ENTRIES);
+            if count > 1 {
+                variants.clear();
+                editions = true;
+                for i in 0..count {
+                    let field = |k| get(&format!("edition-list/{i}/{k}"));
+                    let Some(id) = field("id").and_then(|v| v.parse().ok()) else {
+                        continue;
+                    };
+                    let height = field("title").and_then(|title| {
+                        title.split_ascii_whitespace().find_map(|word| {
+                            let (w, h) = word.split_once('x')?;
+                            let width = w.parse::<u32>().ok()?;
+                            let height = h.parse::<u32>().ok()?;
+                            (width > 0 && height > 0).then_some(height)
+                        })
+                    });
+                    if let Some(h) = height {
+                        variants.push((id, h))
+                    }
+                }
+            }
+        }
+    }
+    application::MediaMenu {
+        video: read_stats(&get),
+        speed: num("speed"),
+        buffer: num("demuxer-cache-duration"),
+        aspect,
+        variants,
+        editions,
+        selected: get(if editions { "edition" } else { "vid" }).and_then(|s| s.parse().ok()),
+        delay: num("sub-delay"),
+        scale: num("sub-scale"),
+        hdr: match get("video-params/gamma").as_deref() {
+            Some("pq") => Some("HDR PQ".into()),
+            Some("hlg") => Some("HLG".into()),
+            _ => None,
+        },
+        bitrate: num("video-bitrate").filter(|n| *n > 0.),
+        audio: get("audio-codec-name").map(|a| match get("audio-params/channels") {
+            Some(c) => format!("{a} · {c}"),
+            None => a,
+        }),
+    }
+}
+
+/// Información de vídeo y fotogramas perdidos.
 fn read_stats(get: impl Fn(&str) -> Option<String>) -> Option<VideoStats> {
     let size = |name| get(name).and_then(|value| value.parse::<u32>().ok());
     let count = |name| get(name).and_then(|value| value.parse::<u64>().ok());

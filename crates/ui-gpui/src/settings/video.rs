@@ -151,14 +151,18 @@ fn option(
         .px_2()
         .rounded_md()
         .cursor_pointer()
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .when(on, |row| {
+            row.bg(theme::hover())
+                .border_color(gpui::Rgba {
+                    a: 0.4,
+                    ..theme::ivory()
+                })
+                .text_color(theme::ivory())
+        })
         .child(super::label(name, detail))
         .children(state.map(|state| div().flex_none().text_sm().child(state)))
-        .child(
-            div()
-                .flex_none()
-                .size_5()
-                .children(on.then(|| glyph(icon::CHECK, theme::ivory()))),
-        )
 }
 
 const IN_USE: &str = "En uso";

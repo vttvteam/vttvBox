@@ -129,3 +129,15 @@ Consequences:
 - GitHub no entrega los secretos a los pull requests de forks. Esas compilaciones salen sin clave.
 - Si cambia la clave, se actualizan el secreto y el `.env` local.
 Status: active
+
+## AD-174: Skills de diseño de interfaces
+
+Date: 2026-12-27
+Context: Al revisar el menú del reproductor, el usuario pidió una regla común para el diseño de interfaces.
+Alternatives considered:
+- A) Mantener únicamente la regla de redacción de AD-160.
+- B) Usar `product-design-rules` y todas las skills `better-*` aplicables a cada caso.
+Decision: B, por indicación del usuario.
+Consequences:
+- La regla se aplica desde la maqueta hasta la revisión de la interfaz. AD-160 sigue vigente para los textos.
+Status: active

@@ -448,6 +448,23 @@ fn volume_stops_at_zero_and_one_hundred(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn pause_button_keeps_the_menu_open(cx: &mut TestAppContext) {
+    let (view, player, cx) = open(cx);
+    with_tracks(&player);
+    cx.executor().advance_clock(REFRESH_INFO);
+    cx.simulate_keystrokes("t");
+    for _ in 0..2 {
+        let pause = cx.debug_bounds("player-pause").unwrap();
+        cx.simulate_click(pause.center(), Modifiers::default());
+        assert!(view.read_with(cx, |v, _| v.tracks.open));
+    }
+    assert_eq!(
+        *player.calls.lock().unwrap(),
+        [Call::Pause(true), Call::Pause(false)]
+    );
+}
+
+#[gpui::test]
 fn track_panel_stays_above_a_band_that_wraps_into_two_rows(cx: &mut TestAppContext) {
     let (_, player, cx) = open(cx);
     with_tracks(&player);
@@ -460,7 +477,7 @@ fn track_panel_stays_above_a_band_that_wraps_into_two_rows(cx: &mut TestAppConte
         assert!(tracks.left() >= px(0.) && tracks.right() <= px(width));
         let panel = cx.debug_bounds("player-tracks-panel").unwrap();
         assert!(
-            panel.bottom() <= band.top(),
+            panel.bottom() + px(12.) <= band.top(),
             "{width}: {panel:?} sobre {band:?}"
         );
         cx.simulate_keystrokes("escape");
@@ -506,8 +523,9 @@ fn gamepad_pauses_seeks_and_navigates_the_track_dialog(cx: &mut TestAppContext) 
     );
     player.calls.lock().unwrap().clear();
     cx.simulate_keystrokes("t");
-    send(Pad::Right, cx); // con el diálogo abierto no salta
     send(Pad::Down, cx);
+    assert!(cx.update(|w, cx| input::is_focused("player/menu/Audio", w, cx)));
+    send(Pad::Activate, cx); // Audio
     send(Pad::Activate, cx); // elige una pista, no pausa ni salta
     assert_eq!(*player.calls.lock().unwrap(), [Call::Audio(1)]);
     assert!(view.read_with(cx, |view, _| view.tracks.open));
@@ -602,6 +620,7 @@ fn track_panel_lists_marks_switches_and_closes_without_pausing(cx: &mut TestAppC
     cx.simulate_keystrokes("t");
     cx.run_until_parked();
     assert!(cx.debug_bounds("player-tracks-panel").is_some());
+    cx.simulate_keystrokes("down enter");
     // Un solo botón de cerrar, y el foco en la pista que suena.
     assert!(cx.update(|window, cx| input::is_focused("player/audio/1", window, cx)));
     cx.update(|window, cx| input::focus_for_test("player/tracks/close", window, cx));
@@ -626,8 +645,8 @@ fn track_panel_lists_marks_switches_and_closes_without_pausing(cx: &mut TestAppC
     assert_eq!(marked(cx), (vec![1], vec![11]));
     assert!(player.calls.lock().unwrap().is_empty());
     cx.simulate_keystrokes("enter");
-    cx.simulate_keystrokes("down enter"); // «Desactivados»
-    cx.simulate_keystrokes("down enter");
+    cx.simulate_keystrokes("down enter up up enter"); // «Desactivados»
+    cx.simulate_keystrokes("enter down enter");
     assert_eq!(
         *player.calls.lock().unwrap(),
         [
@@ -707,7 +726,7 @@ fn space_picks_a_row_and_the_player_shows_no_help(cx: &mut TestAppContext) {
     let (view, player, cx) = open(cx);
     with_tracks(&player);
     cx.executor().advance_clock(REFRESH_INFO);
-    cx.simulate_keystrokes("t down space");
+    cx.simulate_keystrokes("t down enter down space");
     assert_eq!(*player.calls.lock().unwrap(), [Call::Audio(2)]);
     cx.simulate_keystrokes("escape");
     assert!(!view.read_with(cx, |v, _| v.tracks.open));
@@ -1032,20 +1051,21 @@ fn a_focused_icon_button_shows_its_name(cx: &mut TestAppContext) {
     cx.executor().advance_clock(REFRESH_INFO);
     let button = cx.debug_bounds("player-tracks").unwrap();
     cx.simulate_click(button.center(), Modifiers::default());
-    assert!(cx.debug_bounds("hint-Audio y subtítulos").is_none());
+    assert!(cx.debug_bounds("hint-Ajustes de reproducción").is_none());
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
-    assert!(cx.debug_bounds("hint-Audio y subtítulos").is_some());
+    assert!(cx.debug_bounds("hint-Ajustes de reproducción").is_some());
 }
 
 /// CA-19.2: la pista en uso se marca además del color.
 #[gpui::test]
-fn the_active_track_has_a_check_mark(cx: &mut TestAppContext) {
+fn the_active_track_is_highlighted_without_a_check_mark(cx: &mut TestAppContext) {
     let (_, player, cx) = open(cx);
     with_tracks(&player);
     cx.executor().advance_clock(REFRESH_INFO);
-    cx.simulate_keystrokes("t");
-    assert!(cx.debug_bounds("check").is_some());
+    cx.simulate_keystrokes("t down enter");
+    assert!(cx.debug_bounds("selected-label").is_some());
+    assert!(cx.debug_bounds("check").is_none());
 }
 
 /// CA-18.12: el centro pausa con un clic y cada lado salta con dos.
@@ -1489,8 +1509,9 @@ fn the_resource_monitor_opens_from_every_input(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("player-monitor-panel").is_none());
 
-    let button = cx.debug_bounds("player-monitor").expect("el botón");
+    let button = cx.debug_bounds("player-tracks").expect("el engranaje");
     cx.simulate_click(button.center(), Modifiers::default());
+    cx.simulate_keystrokes("down down down down down enter enter escape escape");
     let panel = cx.debug_bounds("player-monitor-panel").expect("el panel");
     assert!(cx.debug_bounds("player-monitor-strip").is_some());
     assert!(panel.bottom() < button.top());
@@ -1502,11 +1523,8 @@ fn the_resource_monitor_opens_from_every_input(cx: &mut TestAppContext) {
     send(crate::input::gamepad::Command::Monitor, cx);
     assert!(shown(cx));
 
-    // Enter pulsa el botón enfocado en lugar de pausar.
-    view.update_in(cx, |view, window, cx| {
-        window.focus(&view.monitor_focus, cx);
-    });
-    cx.simulate_keystrokes("enter");
+    cx.simulate_keystrokes("t down down down down down enter enter");
+    assert!(view.read_with(cx, |v, _| v.tracks.open));
     assert!(!shown(cx));
     assert!(player.calls.lock().unwrap().is_empty());
 }

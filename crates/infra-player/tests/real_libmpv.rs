@@ -428,3 +428,119 @@ fn reads_forced_subtitles_and_shown_text() {
     assert!(!player.info().subtitle_shown);
     player.stop();
 }
+
+/// HU-129: vídeo sintético SDR de 640 × 360 con audio, de al menos 30 segundos.
+#[test]
+#[ignore = "necesita libmpv y VTTVBOX_TEST_MEDIA_FILE"]
+fn menu_applies_video_settings_without_monitor() {
+    use application::{Adjustment, Aspect};
+    let player = MpvPlayer::open_default().unwrap();
+    let file = std::fs::File::open(std::env::var("VTTVBOX_TEST_MEDIA_FILE").unwrap()).unwrap();
+    player.load_source(Box::new(FileSource(file))).unwrap();
+    player.watch_menu(true);
+    wait_for(&player, "resumen", |i| {
+        i.state == PlaybackState::Playing && player.menu().video.is_some()
+    });
+    let m = player.menu();
+    let v = m.video.unwrap();
+    assert_eq!((v.width, v.height), (640, 360));
+    assert!(m.hdr.is_none() && m.variants.is_empty() && player.stats().is_none());
+    for (n, a) in [
+        (0.5, Aspect::Fill),
+        (1., Aspect::Wide),
+        (1.25, Aspect::Standard),
+        (1.5, Aspect::Fit),
+        (2., Aspect::Fit),
+    ] {
+        player.adjust(Adjustment::Speed(n));
+        player.adjust(Adjustment::Aspect(a));
+        wait_for(&player, "velocidad y encuadre", |_| {
+            let m = player.menu();
+            m.speed == Some(n) && m.aspect == a
+        });
+        let before = player.info().position_secs.unwrap();
+        let start = Instant::now();
+        std::thread::sleep(Duration::from_millis(1200));
+        let elapsed = start.elapsed().as_secs_f64();
+        let delta = player.info().position_secs.unwrap() - before;
+        eprintln!("{n}× {a:?}: {delta:.2} s en {elapsed:.2} s");
+        assert!((delta - n * elapsed).abs() < 0.35);
+    }
+    player.stop();
+}
+
+/// HU-129: lista maestra de prueba con variantes de 360 y 180 líneas.
+#[test]
+#[ignore = "necesita libmpv y VTTVBOX_TEST_HLS_MENU"]
+fn menu_changes_hls_variant() {
+    let player = MpvPlayer::open_default().unwrap();
+    player
+        .load(&std::env::var("VTTVBOX_TEST_HLS_MENU").unwrap())
+        .unwrap();
+    player.watch_menu(true);
+    wait_for(&player, "vídeo HLS", |_| player.menu().video.is_some());
+    let m = player.menu();
+    eprintln!("variantes {:?}, selección {:?}", m.variants, m.selected);
+    for height in [180, 360] {
+        let id = m.variants.iter().find(|(_, h)| *h == height).unwrap().0;
+        player.adjust(application::Adjustment::Video(Some(id)));
+        wait_for(&player, "cambio de variante", |_| {
+            player.menu().video.is_some_and(|v| v.height == height)
+        });
+    }
+    player.adjust(application::Adjustment::Video(None));
+    wait_for(&player, "selección automática", |_| {
+        player.menu().selected.is_none()
+    });
+    for (height, expected) in [(180, Some(180)), (1080, None)] {
+        player.defaults(application::PlaybackDefaults {
+            height,
+            ..Default::default()
+        });
+        player
+            .load(&std::env::var("VTTVBOX_TEST_HLS_MENU").unwrap())
+            .unwrap();
+        wait_for(&player, "calidad del perfil", |info| {
+            let menu = player.menu();
+            info.state == PlaybackState::Playing
+                && menu
+                    .video
+                    .is_some_and(|v| expected.map_or(menu.selected.is_none(), |h| v.height == h))
+        });
+    }
+    player.stop();
+}
+
+/// HU-131: cada apertura recupera los valores del perfil aunque se haya usado el menú.
+#[test]
+#[ignore = "necesita libmpv y VTTVBOX_TEST_MEDIA_FILE"]
+fn profile_defaults_apply_again_after_a_temporary_change() {
+    use application::{Adjustment, Aspect, PlaybackDefaults};
+    let p = MpvPlayer::open_default().unwrap();
+    p.watch_menu(true);
+    let prefs = PlaybackDefaults {
+        speed: 125,
+        scale: 150,
+        delay: -250,
+        aspect: Aspect::Wide,
+        ..Default::default()
+    };
+    for defaults in [prefs, prefs, PlaybackDefaults::default()] {
+        p.defaults(defaults);
+        p.load_source(Box::new(FileSource(
+            std::fs::File::open(std::env::var("VTTVBOX_TEST_MEDIA_FILE").unwrap()).unwrap(),
+        )))
+        .unwrap();
+        wait_for(&p, "ajustes de perfil", |info| {
+            let m = p.menu();
+            info.state == PlaybackState::Playing
+                && m.speed == Some(f64::from(defaults.speed) / 100.)
+                && m.aspect == defaults.aspect
+                && m.scale == Some(f64::from(defaults.scale) / 100.)
+                && m.delay == Some(f64::from(defaults.delay) / 1000.)
+        });
+        p.adjust(Adjustment::Speed(2.));
+        wait_for(&p, "cambio temporal", |_| p.menu().speed == Some(2.));
+    }
+    p.stop();
+}

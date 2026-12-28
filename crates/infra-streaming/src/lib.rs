@@ -555,7 +555,70 @@ trait ReadSeek: AsyncRead + AsyncSeek + Unpin + Send {}
 impl<T: AsyncRead + AsyncSeek + Unpin + Send> ReadSeek for T {}
 
 /// Flujo de un archivo, su tamaño y la señal de una parte omitida.
-type Opened = (Box<dyn ReadSeek>, u64, Arc<AtomicBool>);
+type Opened = (
+    Box<dyn ReadSeek>,
+    u64,
+    Arc<AtomicBool>,
+    Option<Arc<TransferControl>>,
+);
+/// Control del torrent que comparte la vida de la reproducción.
+struct TransferControl {
+    /// Límites anteriores al primer cambio.
+    original: std::sync::OnceLock<librqbit::limits::LimitsConfig>,
+    /// Acceso a las métricas del torrent activo.
+    handle: Arc<ManagedTorrent>,
+    /// Ventana reservada para este archivo.
+    ring: Arc<cache::Ring>,
+}
+impl Drop for TransferControl {
+    fn drop(&mut self) {
+        if let Some(original) = self.original.get()
+            && let Some(live) = self.handle.live()
+        {
+            let limits = live.transfer_limits();
+            limits.set_download_bps(original.download_bps);
+            limits.set_upload_bps(original.upload_bps);
+        }
+    }
+}
+impl application::Transfer for TransferControl {
+    fn snapshot(&self) -> application::TransferStats {
+        let rates = self.handle.stats().live.map(|s| {
+            (
+                s.download_speed.as_bytes() as f64 / 1e6,
+                s.upload_speed.as_bytes() as f64 / 1e6,
+                s.snapshot.peer_stats.live,
+            )
+        });
+        let limits = self
+            .handle
+            .live()
+            .map(|s| {
+                let l = s.transfer_limits();
+                [
+                    l.get_download_bps().map(|v| v.get()),
+                    l.get_upload_bps().map(|v| v.get()),
+                ]
+            })
+            .unwrap_or_default();
+        application::TransferStats {
+            rates,
+            limits,
+            cache: self.ring.usage(),
+        }
+    }
+    fn limit(&self, upload: bool, bytes: Option<std::num::NonZeroU32>) {
+        if let Some(s) = self.handle.live() {
+            let l = s.transfer_limits();
+            self.original.get_or_init(|| l.get_config());
+            if upload {
+                l.set_upload_bps(bytes)
+            } else {
+                l.set_download_bps(bytes)
+            }
+        }
+    }
+}
 
 /// Lo que una apertura necesita del motor para su ventana de caché.
 struct Request {
@@ -624,7 +687,7 @@ async fn open_probe(
         .await
         .map_err(|e| open(&format!("{e:#}")))?;
     let size = stream.len();
-    Ok((Box::new(stream), size, Arc::default()))
+    Ok((Box::new(stream), size, Arc::default(), None))
 }
 
 /// Un torrent ya añadido e inicializado, del que aún no se ha pedido ninguna pieza.
@@ -738,7 +801,16 @@ async fn read_from(added: &Added, wait: Duration, keep_edges: u64) -> Result<Ope
         skip_to: 0,
         timer: None,
     };
-    Ok((Box::new(stream), size, damaged))
+    Ok((
+        Box::new(stream),
+        size,
+        damaged,
+        Some(Arc::new(TransferControl {
+            original: Default::default(),
+            handle: handle.clone(),
+            ring: ring.clone(),
+        })),
+    ))
 }
 
 /// Señal que hace terminar las lecturas de un archivo.
@@ -870,6 +942,8 @@ impl Drop for Lease {
 ///
 /// Se usa desde hilos que no son del runtime (el de mpv), así que `block_on` es válido.
 struct TorrentSource {
+    /// Control del menú independiente del cursor de lectura.
+    transfer: Option<Arc<TransferControl>>,
     /// Donde se ejecutan las lecturas.
     runtime: Handle,
     /// Flujo del archivo.
@@ -905,7 +979,7 @@ impl TorrentSource {
     ) -> Result<Self, TorrentError> {
         // La reserva vive fuera de block_on. Si falla la apertura, su destructor
         // puede entrar en el runtime para quitar el torrent sin anidar block_on.
-        let (stream, size, damaged) = runtime.block_on(async {
+        let (stream, size, damaged, transfer) = runtime.block_on(async {
             tokio::select! {
                 biased;
                 _ = stopped.changed() => Err(TorrentError::Off),
@@ -919,6 +993,7 @@ impl TorrentSource {
             closed: None,
             size,
             damaged,
+            transfer,
             stopped,
             cancel: Arc::default(),
             _lease: lease,
@@ -972,6 +1047,11 @@ impl TorrentSource {
 }
 
 impl MediaSource for TorrentSource {
+    fn transfer(&self) -> Option<Arc<dyn application::Transfer>> {
+        self.transfer
+            .clone()
+            .map(|t| t as Arc<dyn application::Transfer>)
+    }
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         self.usable()?;
         self.reopen()?;
@@ -1085,6 +1165,7 @@ mod tests {
                     Box::new(Waiting(started)) as Box<dyn ReadSeek>,
                     1,
                     Arc::default(),
+                    None,
                 ))
             },
         )
@@ -1120,6 +1201,7 @@ mod tests {
                         Box::new(Waiting(started)) as Box<dyn ReadSeek>,
                         1,
                         Arc::default(),
+                        None,
                     ))
                 },
             )
@@ -1212,6 +1294,7 @@ mod tests {
                         Box::new(io::Cursor::new([42u8])) as Box<dyn ReadSeek>,
                         1,
                         Arc::default(),
+                        None,
                     ))
                 },
             )
@@ -1422,7 +1505,7 @@ mod tests {
             "solo-video",
             &files,
             |_| (),
-            async |(mut stream, size, damaged)| {
+            async |(mut stream, size, damaged, _)| {
                 assert_eq!(size, 200_000);
                 let mut read = Vec::new();
                 stream.read_to_end(&mut read).await.unwrap();
@@ -1455,7 +1538,7 @@ mod tests {
                 file.seek(io::SeekFrom::Start(PIECE.into())).unwrap();
                 file.write_all(&[0xAA; 1000]).unwrap();
             },
-            async |(mut stream, _, damaged)| {
+            async |(mut stream, _, damaged, _)| {
                 let mut read = vec![1; piece * 2];
                 stream.read_exact(&mut read).await.unwrap();
                 (read, damaged.load(Ordering::Relaxed))

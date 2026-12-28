@@ -212,6 +212,18 @@ Fuente: petición del usuario (2026-12-24): «lograr poner todo configurable». 
 La aplicación debe poder probar las primeras fuentes de la lista y separar las que no entregan nada, si la persona lo activa. La persona debe poder elegir si van al final de toda la lista o tras las probadas.
 Fuente: petición del usuario (2026-12-24 y 2026-12-26).
 
+### RF-36: Menú de reproducción
+
+Durante la reproducción se debe poder consultar la información técnica y las estadísticas disponibles, elegir pistas y ajustar velocidad, proporción de imagen y calidad cuando la fuente lo permita desde un único menú.
+
+### RF-37: Transferencia durante la reproducción
+
+Al reproducir por torrent se debe poder consultar la transferencia, el búfer y la caché y limitar por separado la subida y la descarga.
+
+### RF-38: Reproducción por perfil
+
+Cada perfil conserva sus ajustes para todos sus vídeos. Los cambios en el reproductor solo afectan al medio actual. Se admiten límites de transferencia personalizados.
+
 ## No funcionales
 
 Cada requisito no funcional indica su característica de ISO/IEC 25010:2023, como exige `AGENTS.md`. La clasificación la propuso el asistente y la aprobó el usuario el 2026-12-18.

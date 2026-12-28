@@ -7,6 +7,7 @@ pub mod addons;
 pub mod general;
 pub mod metadata;
 pub mod performance;
+pub mod playback;
 pub mod storage;
 pub mod video;
 
@@ -48,6 +49,8 @@ pub enum Section {
     Storage,
     /// Cómo se muestra el vídeo.
     Video,
+    /// Valores iniciales del perfil activo.
+    Playback,
     /// Lo que se puede apagar para que el equipo trabaje menos.
     Performance,
     /// Versión y avisos.
@@ -56,8 +59,9 @@ pub enum Section {
 
 impl Section {
     /// En el orden del menú: lo que se toca para ver algo va arriba (AD-92).
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::General,
+        Self::Playback,
         Self::Metadata,
         Self::Sources,
         Self::Storage,
@@ -81,6 +85,7 @@ impl Section {
             Self::Metadata => icon::LAYOUT_GRID,
             Self::Storage => icon::HARD_DRIVE,
             Self::Video => icon::VIDEO,
+            Self::Playback => icon::PLAY,
             Self::Performance => icon::GAUGE,
             Self::About => icon::INFO,
         }
@@ -94,6 +99,7 @@ impl Section {
             Self::Metadata => "Catálogo",
             Self::Storage => "Almacenamiento",
             Self::Video => "Vídeo",
+            Self::Playback => "Reproducción",
             Self::Performance => "Rendimiento",
             Self::About => "Acerca de",
         }
@@ -108,6 +114,7 @@ impl Section {
             Self::Metadata => "metadata",
             Self::Storage => "storage",
             Self::Video => "video",
+            Self::Playback => "playback",
             Self::Performance => "performance",
             Self::About => "about",
         }
@@ -313,7 +320,7 @@ fn legal(title: &'static str) -> Div {
 /// `switch_profile` lleva a la gestión de perfiles de HU-23.
 pub fn screen<V: 'static>(
     section: Section,
-    (general, video, performance): (Div, Div, Div),
+    (general, video, performance, playback): (Div, Div, Div, Div),
     (addons, metadata): (&Entity<AddonsPanel>, &Entity<metadata::MetadataPanel>),
     (torrents, storage): (&Entity<TorrentPanel>, &Entity<storage::StoragePanel>),
     cx: &mut Context<V>,
@@ -357,6 +364,7 @@ pub fn screen<V: 'static>(
         Section::Metadata => div().w_full().child(metadata.clone()),
         Section::Storage => div().w_full().child(storage.clone()),
         Section::Video => video,
+ Section::Playback=>playback,
         Section::Performance => performance,
         Section::About => div()
             .flex()
@@ -463,7 +471,7 @@ mod tests {
             );
             let screen = screen(
                 self.section,
-                (general, div(), div()),
+                (general, div(), div(), div()),
                 (&self.addons, &self.metadata),
                 (&self.torrents, &self.storage),
                 cx,

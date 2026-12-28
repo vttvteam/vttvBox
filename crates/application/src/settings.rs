@@ -128,6 +128,24 @@ pub enum SettingsError {
 /// Puerto de almacenamiento de las preferencias. Devuelve lo guardado tal cual; los valores por
 /// defecto los pone [`ManageSettings`].
 pub trait SettingsStore: Send + Sync {
+    /// Lee los valores del perfil.
+    ///
+    /// # Errors
+    /// Si falla la lectura.
+    fn playback(&self, _id: ProfileId) -> Result<crate::PlaybackDefaults, SettingsError> {
+        Ok(Default::default())
+    }
+    /// Guarda los valores del perfil.
+    ///
+    /// # Errors
+    /// Si falla la escritura.
+    fn save_playback(
+        &self,
+        _id: ProfileId,
+        _value: crate::PlaybackDefaults,
+    ) -> Result<(), SettingsError> {
+        Err(SettingsError::Storage("Sin almacenamiento".into()))
+    }
     /// `None` si no hay preferencia guardada o su valor no se reconoce.
     ///
     /// # Errors
@@ -316,6 +334,24 @@ pub trait SettingsStore: Send + Sync {
 pub struct ManageSettings(Arc<dyn SettingsStore>);
 
 impl ManageSettings {
+    /// Lee los valores del perfil.
+    ///
+    /// # Errors
+    /// Si falla la lectura.
+    pub fn playback(&self, _id: ProfileId) -> Result<crate::PlaybackDefaults, SettingsError> {
+        self.0.playback(_id)
+    }
+    /// Guarda los valores del perfil.
+    ///
+    /// # Errors
+    /// Si falla la escritura.
+    pub fn save_playback(
+        &self,
+        _id: ProfileId,
+        _value: crate::PlaybackDefaults,
+    ) -> Result<(), SettingsError> {
+        self.0.save_playback(_id, _value)
+    }
     /// Crea el caso de uso sobre `store`.
     pub fn new(store: Arc<dyn SettingsStore>) -> Self {
         Self(store)

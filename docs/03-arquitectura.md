@@ -234,4 +234,10 @@ Según ISO/IEC/IEEE 42010. La lista la propuso el asistente a partir de `00-cont
 - [AD-171](features/interfaz-adaptativa/decisiones.md#ad-171-cada-parte-de-la-ficha-y-de-inicio-tiene-su-sitio-desde-la-espera) Cada parte de la ficha y de Inicio tiene su sitio desde la espera
 - [AD-172](features/omitir-intros/decisiones.md#ad-172-el-aviso-del-siguiente-episodio-sale-con-los-créditos) El aviso del siguiente episodio sale con los créditos
 - [AD-173](features/auditoria-de-seguridad/decisiones.md#ad-173-evaluar-el-aislamiento-de-la-reproducción-por-plataforma) Evaluar el aislamiento de la reproducción por plataforma (propuesta)
+- [AD-174](features/gobierno-del-repositorio/decisiones.md#ad-174-skills-de-diseño-de-interfaces) Skills de diseño de interfaces
+- [AD-175](features/menu-de-reproduccion/decisiones.md#ad-175-centralizar-el-monitor-en-estadísticas) Centralizar el monitor en Estadísticas
+- [AD-176](features/menu-de-reproduccion/decisiones.md#ad-176-ajustes-del-medio-activo-mediante-player) Ajustes del medio activo mediante Player
+- [AD-177](features/menu-de-reproduccion/decisiones.md#ad-177-control-de-transferencia-por-reproducción) Control de transferencia por reproducción
+- [AD-178](features/interfaz-adaptativa/decisiones.md#ad-178-resaltar-las-opciones-sin-marca-de-verificación) Resaltar las opciones sin marca de verificación
+- [AD-179](features/menu-de-reproduccion/decisiones.md#ad-179-valores-de-reproducción-del-perfil) Valores de reproducción del perfil
 - [AD-180](features/auditoria-de-seguridad/decisiones.md#ad-180-limitar-la-excepción-de-zbus-a-30-días) Limitar la excepción de zbus a 30 días

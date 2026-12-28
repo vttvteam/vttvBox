@@ -736,6 +736,28 @@ fn the_bytes_received_by_an_open_torrent_are_reported() {
     local.finish();
 }
 
+#[test]
+fn menu_limits_are_independent_and_restored_when_the_source_closes() {
+    let _guard = watchdog(Duration::from_secs(120));
+    let local = Local::new("limites", 4 * MIB, 64 * 1024, DEFAULT_CACHE_LIMIT);
+    let player = local.engine.open(&local.wanted).unwrap();
+    let second = local.engine.open(&local.wanted).unwrap();
+    let monitor = second.transfer().unwrap();
+    let control = player.transfer().unwrap();
+    let initial = control.snapshot().limits;
+    control.limit(false, std::num::NonZeroU32::new(2_000_000));
+    control.limit(true, std::num::NonZeroU32::new(500_000));
+    assert_eq!(control.snapshot().limits, [Some(2_000_000), Some(500_000)]);
+    control.limit(true, None);
+    assert_eq!(control.snapshot().limits, [Some(2_000_000), None]);
+    drop(control);
+    drop(player);
+    assert_eq!(monitor.snapshot().limits, initial);
+    drop(monitor);
+    drop(second);
+    local.finish();
+}
+
 fn mkv_torrent(name: &str) -> Local {
     Local::with(name, 64 * 1024, 16 * MIB, |video| {
         std::fs::write(video, fixtures::mkv(&noise(32 * MIB))).unwrap();

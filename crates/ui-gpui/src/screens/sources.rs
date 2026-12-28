@@ -846,7 +846,7 @@ impl Panel<'_> {
             };
             let selector = key.clone();
             input::clickable(
-                marked(SharedString::from(key.clone()), label, on, true)
+                marked(SharedString::from(key.clone()), label, on)
                     .flex_shrink_0()
                     .debug_selector(move || selector.clone()),
                 Spot::new(key)
@@ -1359,12 +1359,7 @@ fn row(source: &Source, engine_on: bool) -> gpui::Stateful<Div> {
                 .debug_selector(move || format!("source-seeds-{addon}-{n}"))
         }))
         .children(source.link_note(false).map(|note| {
-            let data = if matches!(source.link, Some(Link::Alive(_))) {
-                icon::CHECK
-            } else {
-                icon::GAUGE
-            };
-            fact(data, note).debug_selector(move || format!("source-link-{addon}-{n}"))
+            fact(icon::GAUGE, note).debug_selector(move || format!("source-link-{addon}-{n}"))
         }))
         .children(source.audio.as_ref().map(|audio| {
             let data = if audio.dubbed {

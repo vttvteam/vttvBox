@@ -30,6 +30,73 @@ fn error(e: impl std::fmt::Display) -> SettingsError {
 }
 
 impl SettingsStore for SqliteStore {
+    fn playback(&self, id: ProfileId) -> Result<application::PlaybackDefaults, SettingsError> {
+        use application::{Aspect, PlaybackDefaults};
+        let raw: Option<String> = self
+            .conn()
+            .map_err(error)?
+            .query_row(
+                "SELECT playback_settings FROM profiles WHERE id=?1",
+                [id.0],
+                |r| r.get(0),
+            )
+            .map_err(error)?;
+        let Some((height, speed, aspect, scale, delay, limits)) = raw
+            .and_then(|s| serde_json::from_str::<(u32, u32, String, u32, i32, [u32; 2])>(&s).ok())
+        else {
+            return Ok(Default::default());
+        };
+        let aspect = match aspect.as_str() {
+            "wide" => Aspect::Wide,
+            "standard" => Aspect::Standard,
+            "fill" => Aspect::Fill,
+            _ => Aspect::Fit,
+        };
+        if limits
+            .iter()
+            .any(|n| *n != 0 && !(16384..=1000000000).contains(n))
+            || !(50..=200).contains(&speed)
+            || !(50..=200).contains(&scale)
+            || !(-2000..=2000).contains(&delay)
+        {
+            return Ok(Default::default());
+        }
+        Ok(PlaybackDefaults {
+            height,
+            speed,
+            aspect,
+            scale,
+            delay,
+            limits,
+        })
+    }
+    fn save_playback(
+        &self,
+        id: ProfileId,
+        v: application::PlaybackDefaults,
+    ) -> Result<(), SettingsError> {
+        use application::Aspect;
+        let aspect = match v.aspect {
+            Aspect::Wide => "wide",
+            Aspect::Standard => "standard",
+            Aspect::Fill => "fill",
+            Aspect::Fit => "fit",
+        };
+        let data = json!([v.height, v.speed, aspect, v.scale, v.delay, v.limits]);
+        let rows = self
+            .conn()
+            .map_err(error)?
+            .execute(
+                "UPDATE profiles SET playback_settings=?1 WHERE id=?2",
+                (data.to_string(), id.0),
+            )
+            .map_err(error)?;
+        if rows == 0 {
+            return Err(error("El perfil no existe"));
+        }
+        Ok(())
+    }
+
     fn display_mode(&self) -> Result<Option<DisplayMode>, SettingsError> {
         Ok(match self.text(DISPLAY_MODE)?.as_deref() {
             Some("desktop") => Some(DisplayMode::Desktop),
@@ -354,6 +421,29 @@ mod tests {
     }
 
     #[test]
+    fn playback_defaults_are_local_to_each_profile() {
+        with_temp_db("playback-settings", |path| {
+            let store = Arc::new(SqliteStore::open(path).unwrap());
+            let profiles = ManageProfiles::new(store.clone());
+            let a = profiles.create("A").unwrap().id;
+            let b = profiles.create("B").unwrap().id;
+            let value = application::PlaybackDefaults {
+                height: 720,
+                speed: 125,
+                aspect: application::Aspect::Wide,
+                scale: 150,
+                delay: -250,
+                limits: [3750000, 0],
+            };
+            store.save_playback(a, value).unwrap();
+            drop(profiles);
+            drop(store);
+            let store = SqliteStore::open(path).unwrap();
+            assert_eq!(store.playback(a).unwrap(), value);
+            assert_eq!(store.playback(b).unwrap(), Default::default());
+        });
+    }
+    #[test]
     fn the_source_tab_is_of_each_profile_and_survives_reopening() {
         with_temp_db("settings-source-tab", |path| {
             let store = Arc::new(SqliteStore::open(path).unwrap());
@@ -501,6 +591,7 @@ mod tests {
                      ALTER TABLE profiles DROP COLUMN language;
                      ALTER TABLE profiles DROP COLUMN subtitles;
                      ALTER TABLE profiles DROP COLUMN source_prefs;
+                     ALTER TABLE profiles DROP COLUMN playback_settings;
                      DROP TABLE source_languages;
                      PRAGMA user_version = 2;",
                 )
@@ -509,7 +600,7 @@ mod tests {
             drop(store);
 
             let store = Arc::new(SqliteStore::open(path).unwrap());
-            assert_eq!(schema_version(&store.conn().unwrap()), 15);
+            assert_eq!(schema_version(&store.conn().unwrap()), 16);
             assert_eq!(
                 ManageProfiles::new(store.clone()).list().unwrap(),
                 expected_profiles

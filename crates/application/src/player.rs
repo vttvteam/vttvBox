@@ -203,6 +203,10 @@ pub struct VideoStats {
 /// Medio que se lee por partes desde la propia aplicación, sin dirección de red: por ejemplo,
 /// el archivo de un torrent (AD-34). Los métodos pueden bloquear mientras faltan datos.
 pub trait MediaSource: Send {
+    /// Control opcional de la transferencia del medio.
+    fn transfer(&self) -> Option<std::sync::Arc<dyn Transfer>> {
+        None
+    }
     /// Lee hasta `buf.len()` bytes desde la posición actual; `0` es el final.
     ///
     /// # Errors
@@ -227,6 +231,20 @@ pub trait MediaSource: Send {
 
 /// Reproductor de un stream a la vez. Los métodos no bloquean.
 pub trait Player: Send + Sync {
+    /// Preferencias para el próximo medio.
+    fn defaults(&self, _prefs: crate::PlaybackDefaults) {}
+    /// Últimos datos técnicos y ajustes efectivos.
+    fn menu(&self) -> MediaMenu {
+        MediaMenu::default()
+    }
+    /// Activa la consulta de propiedades mientras se ve el menú.
+    fn watch_menu(&self, _open: bool) {}
+    /// Solicita un cambio en la reproducción actual.
+    fn adjust(&self, _choice: Adjustment) {}
+    /// Control opcional de la transferencia del medio.
+    fn transfer(&self) -> Option<std::sync::Arc<dyn Transfer>> {
+        None
+    }
     /// Empieza a reproducir `url` (`http` o `https`), reemplazando lo que hubiera. Ningún
     /// subtítulo se muestra hasta que `select_subtitle` lo pida.
     ///
@@ -288,6 +306,79 @@ pub trait Player: Send + Sync {
     /// reproductor y debe ser rápido; el dibujo se sincroniza con él, no con un
     /// temporizador (AD-11).
     fn on_frame(&self, notify: Box<dyn Fn() + Send + Sync>);
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Proporción del vídeo.
+pub enum Aspect {
+    #[default]
+    /// Ajusta sin recortar.
+    Fit,
+    /// Cubre la superficie.
+    Fill,
+    /// Fuerza 16:9.
+    Wide,
+    /// Fuerza 4:3.
+    Standard,
+}
+#[derive(Clone, Copy, Debug)]
+/// Cambio solicitado al reproductor.
+pub enum Adjustment {
+    /// Factor de velocidad.
+    Speed(f64),
+    /// Encuadre.
+    Aspect(Aspect),
+    /// Identificador de pista o selección automática.
+    Video(Option<u32>),
+    /// Desfase en segundos.
+    SubtitleDelay(f64),
+    /// Factor de tamaño.
+    SubtitleScale(f64),
+}
+#[derive(Clone, Default)]
+/// Propiedades disponibles al abrir el menú.
+pub struct MediaMenu {
+    /// Formato y resolución.
+    pub video: Option<VideoStats>,
+    /// Transferencia de alto rango dinámico.
+    pub hdr: Option<String>,
+    /// Bits de vídeo por segundo.
+    pub bitrate: Option<f64>,
+    /// Formato y canales.
+    pub audio: Option<String>,
+    /// Factor de reproducción.
+    pub speed: Option<f64>,
+    /// Encuadre efectivo.
+    pub aspect: Aspect,
+    /// Segundos disponibles por delante.
+    pub buffer: Option<f64>,
+    /// Identificador y altura de cada variante.
+    pub variants: Vec<(u32, u32)>,
+    /// Las variantes corresponden a ediciones completas del medio.
+    pub editions: bool,
+    /// Pista de vídeo seleccionada.
+    pub selected: Option<u32>,
+    /// Desfase de subtítulos en segundos.
+    pub delay: Option<f64>,
+    /// Escala de subtítulos.
+    pub scale: Option<f64>,
+}
+#[derive(Default)]
+/// Estado del torrent en reproducción.
+pub struct TransferStats {
+    /// Descarga y subida en MB/s y pares activos.
+    pub rates: Option<(f64, f64, u32)>,
+    /// Bytes ocupados y capacidad.
+    pub cache: Option<(u64, u64)>,
+    /// Descarga y subida en bytes por segundo.
+    pub limits: [Option<u32>; 2],
+}
+/// Acceso independiente de las lecturas de vídeo.
+pub trait Transfer: Send + Sync {
+    /// Consulta las métricas disponibles.
+    fn snapshot(&self) -> TransferStats;
+    /// Cambia un límite en bytes por segundo o lo elimina.
+    fn limit(&self, upload: bool, bytes: Option<std::num::NonZeroU32>);
 }
 
 #[cfg(test)]

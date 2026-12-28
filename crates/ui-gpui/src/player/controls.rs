@@ -1,4 +1,3 @@
-use super::monitor::Monitor;
 use super::view::PlayerView;
 use crate::input::actions::Activate;
 use crate::theme;
@@ -8,11 +7,8 @@ use crate::widgets::icon::{self, glyph};
 use application::PlaybackState;
 use gpui::{
     Animation, AnimationExt, App, ClickEvent, Context, Div, FontWeight, KeyBinding, MouseButton,
-    Pixels, SharedString, Stateful, Window,
-    accesskit::{Role, Toggled},
-    actions, canvas, deferred, div,
-    prelude::*,
-    px, relative, rems,
+    Pixels, SharedString, Stateful, Window, accesskit::Role, actions, canvas, deferred, div,
+    prelude::*, px, relative, rems,
 };
 use std::{cell::Cell, rc::Rc, time::Duration};
 
@@ -87,7 +83,7 @@ pub(super) struct Stop {
 }
 
 /// Los botones que se pueden pulsar ahora, de izquierda a derecha como en la banda.
-pub(super) fn stops(view: &PlayerView, window: &Window, cx: &App) -> Vec<Stop> {
+pub(super) fn stops(view: &PlayerView, window: &Window, _cx: &App) -> Vec<Stop> {
     let seek = view.can_seek();
     let there = |step| view.episodes.is_some_and(|episodes| episodes.has(step));
     let (_, pause) = pause_face(view);
@@ -125,15 +121,9 @@ pub(super) fn stops(view: &PlayerView, window: &Window, cx: &App) -> Vec<Stop> {
             Command::Episode(Step::Next),
         ),
         (
-            Monitor::offered(cx) && view.status().is_none(),
-            "player-monitor",
-            "Monitor de recursos",
-            Command::Monitor,
-        ),
-        (
             view.has_tracks(),
             "player-tracks",
-            "Audio y subtítulos",
+            "Ajustes de reproducción",
             Command::Tracks,
         ),
         (true, "player-fullscreen", fullscreen, Command::Fullscreen),
@@ -190,7 +180,12 @@ fn control(
 ) -> Stateful<Div> {
     el.debug_selector(|| id.to_owned()).on_click(cx.listener(
         move |view, _: &ClickEvent, window, cx| {
-            view.perform(command, window, cx);
+            if view.tracks.open && matches!(command, Command::Pause) {
+                view.toggle_pause(cx);
+                cx.notify();
+            } else {
+                view.perform(command, window, cx);
+            }
         },
     ))
 }
@@ -459,31 +454,12 @@ pub(super) fn band(view: &PlayerView, window: &Window, cx: &mut Context<PlayerVi
                         .justify_end()
                         .items_center()
                         .gap_2()
-                        .when(Monitor::offered(cx) && view.status().is_none(), |row| {
-                            let name = "Monitor de recursos";
-                            let open = Monitor::open(cx);
-                            let focus = view.monitor_focus.clone();
-                            let tint = if open { theme::ivory() } else { theme::text() };
-                            let face = icon_button("player-monitor", icon::GAUGE, name, None, tint)
-                                .aria_toggled(if open { Toggled::True } else { Toggled::False })
-                                .when(open, |face| face.bg(theme::surface_2()));
-                            let button = control(face, "player-monitor", Command::Monitor, cx)
-                                .track_focus(&view.monitor_focus)
-                                .child(hint_while(
-                                    move |window, _| focus.is_focused(window),
-                                    name.into(),
-                                    None,
-                                ));
-                            let shown = crate::input::ring_now(cx);
-                            let button = crate::input::focus_ring(button, shown);
-                            row.child(chosen(button, "player-monitor"))
-                        })
                         .when(view.has_tracks(), |row| {
-                            let name = "Audio y subtítulos";
+                            let name = "Ajustes de reproducción";
                             let focus = view.tracks_focus.clone();
                             let button = icon_control(
                                 "player-tracks",
-                                icon::CAPTIONS,
+                                icon::GEAR,
                                 name,
                                 Command::Tracks,
                                 cx,
@@ -533,6 +509,7 @@ pub(super) fn band(view: &PlayerView, window: &Window, cx: &mut Context<PlayerVi
         .w_full()
         .flex()
         .flex_col()
+        .gap(px(12.))
         .when(view.tracks.open, |dock| {
             dock.child(super::tracks::tracks_panel(view, window, cx))
         })

@@ -10,7 +10,9 @@ mod images;
 mod intros;
 mod library;
 mod link;
+mod playback_defaults;
 mod player;
+pub use playback_defaults::{PlaybackDefaults, format_limit, parse_limit};
 mod profiles;
 mod progress;
 mod search;
@@ -40,9 +42,9 @@ pub use link::{
     SpeedSample,
 };
 pub use player::{
-    AudioInfo, ExternalSubtitle, FALLBACK_ORIGIN, MediaSource, PlaybackInfo, PlaybackState, Player,
-    PlayerError, PreferredAudio, Track, VideoFrame, VideoStats, preferred_audio,
-    preferred_subtitle,
+    Adjustment, Aspect, AudioInfo, ExternalSubtitle, FALLBACK_ORIGIN, MediaMenu, MediaSource,
+    PlaybackInfo, PlaybackState, Player, PlayerError, PreferredAudio, Track, Transfer,
+    TransferStats, VideoFrame, VideoStats, preferred_audio, preferred_subtitle,
 };
 pub use profiles::{MAX_PROFILES, ManageProfiles, ProfileError, ProfileStore};
 pub use progress::{ManageProgress, ProgressEntry, ProgressError, ProgressStore};

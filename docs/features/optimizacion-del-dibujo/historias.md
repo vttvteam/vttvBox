@@ -89,7 +89,7 @@ Cubre: RF-34.
 **Criterios de aceptación.**
 
 1. CA-119.1: Rendimiento tiene el interruptor «Mostrar el monitor de recursos en el reproductor», apagado por defecto. Se conserva al reiniciar. Apagado, el reproductor no cambia y no se mide nada.
-2. CA-119.2: Encendido, junto a «Audio y subtítulos» hay un botón, «Monitor de recursos», que abre y cierra un panel arriba a la izquierda. El botón muestra si está abierto. Se alcanza con ratón, teclado y mando.
+2. CA-119.2: Con el monitor activado, «Estadísticas» en el engranaje abre y cierra el panel superior izquierdo e indica si está abierto. Se alcanza con ratón, teclado y mando (AD-175).
 3. CA-119.3: El panel dice cuántos fotogramas del vídeo se perdieron en el último minuto y cuándo, la resolución y los fotogramas por segundo, y cuánto usa la aplicación de procesador, gráfica y memoria.
 4. CA-119.4: «Decodificación» da el nombre exacto del componente que decodifica, por ejemplo «NVIDIA GeForce GTX 1650 Ti» o «Intel Core i5-10300H». «Tecnologías» dice el códec, el método y las mejoras que de verdad están actuando. Un nombre largo se ve entero, en dos líneas si hace falta.
 5. CA-119.5: Se actualiza una vez por segundo, sin animaciones, y sube el CPU de la reproducción menos de 1 punto, medido con la herramienta de HU-110. [inferido: el límite es del asistente]

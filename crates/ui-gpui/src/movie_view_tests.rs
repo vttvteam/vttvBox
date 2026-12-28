@@ -1285,7 +1285,7 @@ fn tracks_of<'a>(
     playing(&player, vec![audio_track(1, lang, true)], cx);
     let view = movie.read_with(cx, |movie, _| movie.playback().unwrap().clone());
     frame(&view, &player, cx);
-    cx.simulate_keystrokes("t");
+    cx.simulate_keystrokes("t down enter");
     cx.run_until_parked();
     assert!(cx.debug_bounds("player-tracks-panel").is_some());
     (page, cx, player)
@@ -1294,6 +1294,11 @@ fn tracks_of<'a>(
 /// CA-64.7: la última acción del panel de pistas vuelve a la lista sin salir del título.
 fn choose_another_returns_to_the_list(cx: &mut TestAppContext, from_library: bool) {
     let (page, cx, player) = tracks_of(cx, from_library, "spa");
+    let back = cx.debug_bounds("menu-back").unwrap();
+    let title = cx.debug_bounds("menu-title").unwrap();
+    let source = cx.debug_bounds("player-other-source").unwrap();
+    assert!(back.right() <= title.left());
+    assert!(source.top() > title.bottom());
     click("player/tracks/other", cx);
     cx.run_until_parked();
     let movie = page.read_with(cx, |page, _| page.movie.clone());

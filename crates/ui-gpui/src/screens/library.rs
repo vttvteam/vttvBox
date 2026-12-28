@@ -131,7 +131,13 @@ impl ActiveLibrary {
             .map_or_else(Preferences::default, |session| session.preferences)
     }
 
-    /// Si no se puede leer, rige el audio del perfil.
+    /// Ajustes del perfil al abrir un vídeo.
+    pub(crate) fn playback_defaults(cx: &App) -> application::PlaybackDefaults {
+        Self::session(cx)
+            .and_then(|s| s.settings.as_ref()?.playback(s.profile).ok())
+            .unwrap_or_default()
+    }
+    /// Pestaña guardada en el perfil activo.
     pub(crate) fn source_prefs(cx: &App) -> SourcePrefs {
         let saved = Self::session(cx).and_then(|session| {
             let settings = session.settings.as_ref()?;

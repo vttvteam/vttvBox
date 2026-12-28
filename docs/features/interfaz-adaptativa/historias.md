@@ -669,6 +669,7 @@ Cubre: RNF-06.1. Revisión de disposición de toda la aplicación, aprobada por 
 11. CA-57.11: El selector de perfiles mide lo mismo al abrir la aplicación que al llegar desde Configuración.
 12. CA-57.12: En los filtros de género, los de Buscar y las pestañas de Biblioteca, el elegido lleva el relleno marfil de la navegación, sin marca de verificación. Elegir otro no mueve los demás.
 13. CA-57.13: En Escritorio, Buscar no muestra el teclado en pantalla y los resultados ocupan todo el ancho; aparece solo si se está usando un mando. En Televisión se ve siempre.
+14. CA-57.14: Las opciones del reproductor, idiomas de fuentes y modo de vídeo distinguen la selección por fondo, borde y tipografía, sin desplazar el texto ni confundirlo con el foco. Los episodios vistos dicen «Visto» y las fuentes probadas muestran el tiempo junto al indicador de rendimiento. Las casillas mantienen la marca.
 
 **Estado.** implementada (2026-12-22), revisada; pendiente de los criterios `blocked` de `docs/04-calidad.md`. Decisión [AD-97](decisiones.md#ad-97-posición-fija-de-la-navegación-y-tamaño-mínimo).
 

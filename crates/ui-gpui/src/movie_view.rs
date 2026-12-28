@@ -921,6 +921,7 @@ impl MovieView {
         let player = player.clone();
         self.message = None;
         // Siempre, también sin preferencia: el reproductor se comparte entre perfiles.
+        player.defaults(ActiveLibrary::playback_defaults(cx));
         player.prefer_audio(self.language);
         match &stream.source {
             StreamSource::Url(url) => match player.load(url) {

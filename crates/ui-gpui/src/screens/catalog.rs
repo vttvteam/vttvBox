@@ -59,6 +59,7 @@ impl EventEmitter<SwitchProfile> for CatalogView {}
 /// Aplicación de un perfil: la navegación y la pantalla que se está viendo.
 pub struct CatalogView {
     profile: Profile,
+    playback_settings: Entity<settings::playback::Panel>,
     service: Option<BrowseCatalog>,
     state: State,
     pub(super) posters: HashMap<String, Arc<Image>>,
@@ -146,6 +147,16 @@ impl CatalogView {
             player,
             torrents,
         } = services;
+        let playback_settings = cx.new(|cx| {
+            settings::playback::Panel::new(
+                &profile,
+                store
+                    .as_ref()
+                    .ok()
+                    .map(|s| (s.settings.clone(), s.profiles.clone())),
+                cx,
+            )
+        });
         let setup = store.as_ref().ok().and_then(|s| s.setup.clone());
         let storage = store.as_ref().ok().and_then(|store| store.storage.clone());
         let images = setup.as_ref().and_then(|setup| setup.images.clone());
@@ -193,6 +204,7 @@ impl CatalogView {
             search: Search::new(search, cx),
             add_to: AddToPanel::default(),
             profile,
+            playback_settings,
             service,
             state,
             posters: HashMap::new(),
@@ -755,6 +767,7 @@ impl Render for CatalogView {
                                 cx,
                                 Self::set_resource_monitor,
                             )),
+                        div().w_full().child(self.playback_settings.clone()),
                     ),
                     (&self.addons, &self.metadata),
                     (&self.torrents, &self.storage),
@@ -1591,7 +1604,9 @@ mod tests {
             });
         }
         assert_eq!(section(&catalog, cx), Section::General);
-
+        click("settings/playback", cx);
+        assert_eq!(section(&catalog, cx), Section::Playback);
+        cx.update(|_, cx| assert!(input::is_painted_for_test("prefs/Velocidad/2", cx)));
         click("settings/sources", cx);
         assert_eq!(section(&catalog, cx), Section::Sources);
         cx.update(|_, cx| assert!(input::is_painted_for_test("addons/add", cx)));
@@ -1609,7 +1624,10 @@ mod tests {
             focused(&format!("settings/{}", s.key()), cx);
             assert_eq!(section(&catalog, cx), s);
         }
-        let between = Section::shown().count() - 2;
+        let between = Section::shown()
+            .skip_while(|s| *s != Section::Metadata)
+            .count()
+            - 1;
         cx.simulate_keystrokes(&format!("{}enter", "up ".repeat(between)));
         assert_eq!(section(&catalog, cx), Section::Metadata);
         cx.update(|_, cx| assert!(input::is_painted_for_test("settings/change-key", cx)));

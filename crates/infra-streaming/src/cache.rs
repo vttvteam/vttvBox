@@ -161,6 +161,15 @@ fn write_at(file: &File, offset: u64, buf: &[u8]) -> io::Result<()> {
 }
 
 impl Ring {
+    /// Ocupación y capacidad en bytes sin esperar al disco.
+    pub(crate) fn usage(&self) -> Option<(u64, u64)> {
+        let state = self.state.try_lock().ok()?;
+        Some((
+            state.slots.len() as u64 * self.piece,
+            state.capacity * self.piece,
+        ))
+    }
+
     /// `files` son los tamaños de los archivos del torrent, en su orden.
     pub(crate) fn new(
         path: PathBuf,

@@ -1138,3 +1138,15 @@ Windows carga el recurso 1 del ejecutable al crear la clase de ventana de GPUI. 
 **Consecuencias.** Amplía AD-93. Una línea de datos que no cabe termina en puntos suspensivos y puede ocultar el último género; antes pasaba a un segundo renglón. Una sinopsis corta en Inicio, o en una ficha abierta desde Biblioteca, deja un hueco debajo. En Inicio, un título de dos líneas crece hacia arriba respecto a su bloque, sin mover lo demás. Si no hay reparto, bajo la ficha de una película sale directamente «Más como esta» donde estaban sus bloques.
 
 **Estado** Activa.
+
+## AD-178: Resaltar las opciones sin marca de verificación
+
+Date: 2026-12-27
+Context: En Audio la marca desplazaba el texto y repetía el resaltado de AD-118.
+Alternatives considered:
+- A) Conservar la marca en las listas.
+- B) Resaltar la fila y reservar la marca para casillas.
+Decision: B, aprobada por el usuario. Sustituye la marca de AD-118 en las filas de selección.
+Consequences:
+- Se conserva el estado accesible y el anillo de foco. Los episodios muestran «Visto» y las fuentes usan el indicador de rendimiento con el tiempo de respuesta.
+Status: active
