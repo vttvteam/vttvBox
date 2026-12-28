@@ -371,7 +371,7 @@ impl CatalogView {
             .child(clear);
         let chips = bar().ml(px(-RING_ROOM)).children(chips);
         let keys = keys_shown.then(|| {
-            osk(search.digits, cx, |this, key, _, cx| {
+            osk(Some(search.digits), None, cx, |this, key, _, cx| {
                 Search::press(this, key, cx)
             })
         });

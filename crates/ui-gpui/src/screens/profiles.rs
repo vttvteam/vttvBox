@@ -1458,8 +1458,14 @@ mod tests {
             assert!(painted(&format!("profiles/languages/{code}"), cx));
             cx.simulate_keystrokes("ctrl-a backspace");
         }
+        let still = bounds("profiles-language-picker", cx);
         cx.simulate_input("coreano");
         assert!(painted("profiles/languages/ko", cx));
+        assert_eq!(
+            bounds("profiles-language-picker", cx),
+            still,
+            "las teclas no se mueven"
+        );
         assert!(!painted("profiles/languages/en", cx));
         cx.simulate_keystrokes("enter");
         click("profiles/priority/apply", cx);
@@ -1514,7 +1520,7 @@ mod tests {
         assert!(focused("profiles/languages/keyboard", cx));
         send(Command::Activate, cx);
         send(Command::Down, cx);
-        let key = "profiles/languages/key/";
+        let key = "osk/";
         let letter = "ABCDEFGHIJKLMNÑOPQRSTUVWXYZ"
             .chars()
             .find(|c| focused(&format!("{key}{c}"), cx))

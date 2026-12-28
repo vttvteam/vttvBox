@@ -21,4 +21,5 @@ Consequences:
 - El primer perfil sigue siendo la pantalla inicial obligatoria (CA-23.1). Cancelar o volver se ofrece cuando existe una pantalla anterior.
 - Revisión de HU-133 con la captura del usuario. La fila reutiliza los botones de icono del historial, con lápiz, flechas y papelera. Solo se ofrecen movimientos posibles. El nombre del idioma tiene mayor peso que los subtítulos.
 - HU-133. Subtítulos y alternativa ocupan filas con etiquetas alineadas. Añadir idioma es una acción secundaria de la lista. Crear y entrar cierra el formulario a la derecha.
+- HU-133, a petición del usuario el 2026-12-28. La búsqueda de idiomas usa el teclado en pantalla de Buscar (AD-66), sin «123», en lugar de uno propio. La lista tiene alto fijo: si el diálogo encogiera al filtrar, las teclas se moverían bajo el puntero.
 Status: active

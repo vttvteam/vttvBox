@@ -7,6 +7,7 @@ use crate::widgets::{
     button::{button, confirm_button, icon_button, icon_text_button},
     collection_name::{actions, card},
     icon, language_flag,
+    osk::{self, Key, osk},
     text_field::{Submit, TextField},
 };
 use domain::{AudioPreference, AudioPriority, Language, Preferences};
@@ -747,7 +748,8 @@ impl ProfilesView {
             .flex()
             .flex_col()
             .min_h_0()
-            .max_h(rems(16.))
+            // Fijo: si el diálogo encogiera al filtrar, las teclas se moverían bajo el puntero.
+            .h(rems(16.))
             .children(options)
             .when(empty, |list| {
                 list.child(
@@ -760,7 +762,8 @@ impl ProfilesView {
             });
         card()
             .debug_selector(|| "profiles-language-picker".into())
-            .max_w(rems(33.))
+            // El teclado y el relleno de la tarjeta.
+            .max_w(rems(osk::WIDTH + 2.5))
             .max_h(relative(1.))
             .child(
                 div()
@@ -784,42 +787,14 @@ impl ProfilesView {
 
     /// Permite filtrar la lista con los mismos controles direccionales que seleccionan un idioma.
     fn priority_keyboard(&self, cx: &mut Context<Self>) -> Div {
-        let keys = "ABCDEFGHIJKLMNÑOPQRSTUVWXYZ".chars().map(|letter| {
-            let key = format!("profiles/languages/key/{letter}");
-            let button = button(key.clone(), letter.to_string(), theme::surface_2()).px_2();
-            input::clickable(button, picker_spot(key), cx, move |view, _, _, cx| {
-                view.priorities
-                    .query
-                    .update(cx, |field, cx| field.insert(&letter.to_string(), cx));
-            })
-        });
-        let keys = keys.collect::<Vec<_>>();
-        let erase = input::clickable(
-            button("profiles/languages/erase", "Borrar", theme::surface_2()),
-            picker_spot("profiles/languages/erase"),
-            cx,
-            |view, _, _, cx| {
-                view.priorities
-                    .query
-                    .update(cx, |field, cx| field.backspace(cx));
-            },
-        );
-        let space = input::clickable(
-            button("profiles/languages/space", "Espacio", theme::surface_2()),
-            picker_spot("profiles/languages/space"),
-            cx,
-            |view, _, _, cx| {
-                view.priorities
-                    .query
-                    .update(cx, |field, cx| field.insert(" ", cx));
-            },
-        );
-        div()
-            .flex()
-            .flex_none()
-            .flex_wrap()
-            .children(keys)
-            .child(space)
-            .child(erase)
+        osk(None, Some(PICKER), cx, |view, key, _, cx| {
+            view.priorities.query.update(cx, |field, cx| match key {
+                Key::Char(letter) => field.insert(&letter.to_lowercase().to_string(), cx),
+                Key::Space => field.insert(" ", cx),
+                Key::Backspace => field.backspace(cx),
+                Key::Layout => {}
+            });
+        })
+        .flex_none()
     }
 }
