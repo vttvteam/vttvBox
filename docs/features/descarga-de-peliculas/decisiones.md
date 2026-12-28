@@ -51,7 +51,7 @@ Decision: A.
 - «Borrar descarga» quita la carpeta entera. Si el vídeo ya no está en ella, solo se quitan el póster, los subtítulos y la fila: puede que la persona lo haya renombrado ahí mismo.
 - Al borrar solo se admite una carpeta con forma de identificador de IMDb (`tt` y cifras) directamente dentro de `download`.
 - Al cambiar el modo portable no se mueven las películas, que pueden ocupar cientos de GB: se buscan en la carpeta en uso y, si no están, en la del otro modo.
-Consequences: si se pierde la base de datos, los archivos quedan en el disco pero no aparecen en «Descargas». Lo mismo pasa con «Borrar todos los datos» (HU-136) si no se marca borrar también las descargas (AD-184). «Espacio en disco» (HU-137) aún no cuenta esa carpeta como de vttvBox. En un equipo distinto, el modo portable solo ve las películas que están junto a la aplicación.
+Consequences: si se pierde la base de datos, los archivos quedan en el disco pero no aparecen en «Descargas». Lo mismo pasa con «Borrar todos los datos» (HU-136) si no se marca borrar también las descargas (AD-184). «Espacio en disco» la cuenta en «Descargas» (CA-137.8), y las que no terminaron se borran siempre (CA-136.10). En un equipo distinto, el modo portable solo ve las películas que están junto a la aplicación.
 Status: active
 
 ## AD-194: El reproductor lee los archivos locales a través de la aplicación

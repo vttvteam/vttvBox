@@ -6,7 +6,7 @@ use application::{
     Extras, MediaSource, NewDownload, SavedTitle,
 };
 use domain::{StreamSource, TitleKind, TorrentFile};
-use rusqlite::{Error, OptionalExtension, Row, types::Type};
+use rusqlite::{Connection, Error, OptionalExtension, Row, types::Type};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom};
@@ -410,6 +410,72 @@ impl DownloadStore for DiskDownloads {
         fs4::available_space(dir)
             .inspect_err(|error| tracing::warn!(%error, "no se pudo saber el espacio libre"))
             .ok()
+    }
+}
+
+/// Las descargas sin terminar que había en la lista antes de borrar todos los datos.
+pub(crate) struct Unfinished(Vec<UnfinishedFile>);
+
+struct UnfinishedFile {
+    imdb: String,
+    /// Carpeta que eligió la persona.
+    folder: Option<PathBuf>,
+    file: String,
+}
+
+impl Unfinished {
+    /// Sin poder leerla, o en una base anterior a las descargas, es como si estuviera vacía.
+    pub(crate) fn read(conn: &Connection) -> Self {
+        let read = || -> rusqlite::Result<Vec<UnfinishedFile>> {
+            let mut stmt =
+                conn.prepare("SELECT imdb, folder, file FROM downloads WHERE source IS NOT NULL")?;
+            let rows = stmt.query_map([], |row| {
+                Ok(UnfinishedFile {
+                    imdb: row.get(0)?,
+                    folder: row.get::<_, Option<String>>(1)?.map(PathBuf::from),
+                    file: row.get(2)?,
+                })
+            })?;
+            rows.collect()
+        };
+        Self(read().unwrap_or_default())
+    }
+
+    /// Borra sus archivos, en la carpeta elegida o dentro de `films`. Devuelve qué pasó con cada
+    /// uno.
+    pub(crate) fn remove(&self, films: &Path) -> Vec<(PathBuf, io::Result<()>)> {
+        let mut gone = Vec::new();
+        let plain = |file: &str| Path::new(file).file_name() == Some(file.as_ref());
+        for of in self.0.iter().filter(|of| plain(&of.file)) {
+            let ours = checked(&of.imdb).ok().map(|imdb| films.join(imdb));
+            let Some(dir) = of.folder.as_ref().or(ours.as_ref()) else {
+                continue;
+            };
+            let path = dir.join(partial_name(&of.file));
+            let done = fs::remove_file(&path);
+            gone.push((path, done));
+            if of.folder.is_none() {
+                drop_extras(dir);
+            }
+        }
+        gone
+    }
+}
+
+/// Si en `dir` solo queda lo que se guarda junto a un vídeo, lo borra con la carpeta.
+fn drop_extras(dir: &Path) {
+    let extra =
+        |name: &str| name == POSTER || (name.starts_with("subtitulos") && name.ends_with(".json"));
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let names: Vec<_> = entries.flatten().map(|entry| entry.file_name()).collect();
+    if names.iter().all(|name| name.to_str().is_some_and(extra)) {
+        for name in names {
+            let _ = fs::remove_file(dir.join(name));
+        }
+        // Solo si quedó vacía.
+        let _ = fs::remove_dir(dir);
     }
 }
 

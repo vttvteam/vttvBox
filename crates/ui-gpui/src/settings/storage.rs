@@ -329,7 +329,7 @@ impl StoragePanel {
                     WIPE,
                     "Borrar también las descargas",
                     Some(
-                        "Sin marcar, solo salen de «Descargas». Las guardadas en otra carpeta no se borran.",
+                        "Sin marcar, las terminadas siguen ocupando espacio, pero ya no salen en «Descargas». Las guardadas en otra carpeta no se borran.",
                     ),
                     self.wipe_films,
                     cx,
@@ -530,7 +530,7 @@ struct Part {
 }
 
 /// Las partes, siempre en el mismo orden y con el mismo color. `image_mb` es el límite elegido.
-fn parts(usage: &Usage, image_mb: Option<u32>) -> [Part; 4] {
+fn parts(usage: &Usage, image_mb: Option<u32>) -> [Part; 5] {
     [
         Part {
             name: "Aplicación",
@@ -552,6 +552,12 @@ fn parts(usage: &Usage, image_mb: Option<u32>) -> [Part; 4] {
             detail: "Se borra al terminar la reproducción.".into(),
             color: theme::Chart::Orange,
             size: usage.video,
+        },
+        Part {
+            name: "Descargas",
+            detail: "Películas y series. No incluye las guardadas en otra carpeta.".into(),
+            color: theme::Chart::Violet,
+            size: usage.films,
         },
         Part {
             name: "Datos",

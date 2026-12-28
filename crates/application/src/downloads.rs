@@ -456,6 +456,9 @@ struct Inner {
     /// Se conoce después de abrir los datos.
     torrents: OnceLock<Torrents>,
     queue: Mutex<Queue>,
+    /// Se están creando archivos: dos pulsaciones seguidas no añaden lo mismo dos veces. Va aparte
+    /// de la cola, y siempre antes, para que la interfaz pueda leerla mientras tanto.
+    adding: Mutex<()>,
 }
 
 /// Dice qué parte del vídeo se recibió, de 0 a 1.
@@ -629,6 +632,7 @@ impl ManageDownloads {
             links,
             torrents: OnceLock::new(),
             queue: Mutex::new(queue),
+            adding: Mutex::default(),
         })))
     }
 
@@ -667,15 +671,15 @@ impl ManageDownloads {
     /// [`DownloadError::Duplicate`] si ya está en ese destino, [`DownloadError::NoSpace`] si no
     /// cabe y [`DownloadError::Storage`] si no se puede escribir.
     pub fn add(&self, new: &NewDownload) -> Result<i64, DownloadError> {
-        // Con el candado hasta el final: dos pulsaciones seguidas no la añaden dos veces.
-        let mut queue = lock(&self.0.queue);
-        if queue.holds(new) {
+        let _adding = lock(&self.0.adding);
+        if lock(&self.0.queue).holds(new) {
             return Err(DownloadError::Duplicate);
         }
         self.0.room(new.folder.as_deref(), new.size, 0)?;
         let mut download = self.0.store.add(new)?;
         download.state = DownloadState::Waiting;
         let id = download.id;
+        let mut queue = lock(&self.0.queue);
         queue.items.push(download);
         self.work(queue)?;
         Ok(id)
@@ -689,15 +693,23 @@ impl ManageDownloads {
     /// [`DownloadError::NoSpace`] si no caben junto a lo que falta de la cola y
     /// [`DownloadError::Storage`] si no se puede escribir.
     pub fn add_episodes(&self, all: &[NewDownload]) -> Result<Vec<Option<i64>>, DownloadError> {
-        let mut queue = lock(&self.0.queue);
-        let pending = (queue.items.iter())
-            .filter(|of| of.folder.is_none() && of.state != DownloadState::Done)
-            .map(|of| of.size.unwrap_or(0).saturating_sub(of.received));
-        let new = (all.iter().filter(|new| !queue.holds(new))).map(|new| new.size.unwrap_or(0));
-        self.0.room(None, Some(pending.chain(new).sum()), 0)?;
+        let _adding = lock(&self.0.adding);
+        let (needed, held) = {
+            let queue = lock(&self.0.queue);
+            let held: Vec<bool> = all.iter().map(|new| queue.holds(new)).collect();
+            let pending = (queue.items.iter())
+                .filter(|of| of.folder.is_none() && of.state != DownloadState::Done)
+                .map(|of| of.size.unwrap_or(0).saturating_sub(of.received));
+            let new = (all.iter().zip(&held).filter(|(_, held)| !**held))
+                .map(|(new, _)| new.size.unwrap_or(0));
+            (pending.chain(new).sum(), held)
+        };
+        self.0.room(None, Some(needed), 0)?;
+        // Aparte hasta tenerlos todos: nada empieza si alguno falla.
+        let mut fresh = Queue::default();
         let mut added = Vec::new();
-        for new in all {
-            if queue.holds(new) {
+        for (new, held) in all.iter().zip(held) {
+            if held || fresh.holds(new) {
                 added.push(None);
                 continue;
             }
@@ -705,18 +717,18 @@ impl ManageDownloads {
                 Ok(mut download) => {
                     download.state = DownloadState::Waiting;
                     added.push(Some(download.id));
-                    queue.items.push(download);
+                    fresh.items.push(download);
                 }
                 Err(error) => {
                     // Se acaban de crear, vacíos. Uno que no se pueda quitar sigue en la lista.
-                    queue.items.retain(|of| {
-                        let new = added.contains(&Some(of.id));
-                        !new || self.0.store.discard(of).is_err()
-                    });
+                    (fresh.items).retain(|of| self.0.store.discard(of).is_err());
+                    lock(&self.0.queue).items.append(&mut fresh.items);
                     return Err(error);
                 }
             }
         }
+        let mut queue = lock(&self.0.queue);
+        queue.items.append(&mut fresh.items);
         self.work(queue)?;
         Ok(added)
     }
@@ -1080,6 +1092,8 @@ mod tests {
         next: AtomicU64,
         discarded: Mutex<Vec<i64>>,
         deleted: Mutex<Vec<i64>>,
+        /// Lo que tarda en crear el archivo de «lenta»: avisa y espera a que la prueba siga.
+        slow: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
     }
 
     impl DownloadStore for Disk {
@@ -1089,6 +1103,10 @@ mod tests {
         fn add(&self, new: &NewDownload) -> Result<Download, DownloadError> {
             if new.title.name == "falla" {
                 return Err(DownloadError::Storage(String::new()));
+            }
+            if let Some((reached, go)) = self.slow.lock().unwrap().take() {
+                reached.send(()).unwrap();
+                go.recv_timeout(Duration::from_secs(5)).unwrap();
             }
             Ok(Download {
                 id: self.next.fetch_add(1, Ordering::SeqCst) as i64,
@@ -1174,6 +1192,7 @@ mod tests {
             next: AtomicU64::new(0),
             discarded: Mutex::default(),
             deleted: Mutex::default(),
+            slow: Mutex::default(),
         });
         let (started_tx, started) = mpsc::channel();
         let (end, ends) = mpsc::channel();
@@ -1226,6 +1245,26 @@ mod tests {
             }
             panic!("se esperaba {states:?} y hay {:?}", self.states());
         }
+    }
+
+    /// Regresión: crear los archivos de muchos episodios paraba a quien leía la lista.
+    #[test]
+    fn the_list_can_be_read_while_files_are_created() {
+        let t = bench();
+        let (reached_tx, reached) = mpsc::channel();
+        let (go, go_rx) = mpsc::channel();
+        *t.disk.slow.lock().unwrap() = Some((reached_tx, go_rx));
+        let queue = t.queue.clone();
+        let adding = std::thread::spawn(move || queue.add_episodes(&[film(0), film(0), film(1)]));
+        reached.recv_timeout(Duration::from_secs(5)).unwrap();
+        let queue = t.queue.clone();
+        let (read_tx, read) = mpsc::channel();
+        std::thread::spawn(move || read_tx.send(queue.list().len()));
+        assert_eq!(read.recv_timeout(Duration::from_secs(2)), Ok(0));
+        go.send(()).unwrap();
+        assert_eq!(adding.join().unwrap(), Ok(vec![Some(0), None, Some(1)]));
+        t.starts("0");
+        t.until(&[DownloadState::Active, DownloadState::Waiting]);
     }
 
     /// CA-141.6: una a la vez y en orden.

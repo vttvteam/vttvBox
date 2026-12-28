@@ -49,6 +49,8 @@ pub struct Usage {
     pub images: Option<u64>,
     /// El vídeo temporal de los torrents.
     pub video: Option<u64>,
+    /// Las películas y series descargadas dentro de la aplicación, también sin terminar.
+    pub films: Option<u64>,
     /// La base de datos, sus copias y el último Inicio.
     pub data: Option<u64>,
     /// Qué hay en la base de datos.

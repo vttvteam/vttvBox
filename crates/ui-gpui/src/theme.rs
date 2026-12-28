@@ -430,6 +430,8 @@ pub enum Chart {
     /// Segunda parte.
     Orange,
     /// Tercera parte.
+    Violet,
+    /// Cuarta parte.
     Teal,
 }
 
@@ -440,6 +442,7 @@ impl Chart {
             Self::Neutral => 0x808080,
             Self::Blue => 0x338CED,
             Self::Orange => 0xE76624,
+            Self::Violet => 0xA97BEA,
             Self::Teal => 0x00A888,
         })
     }
@@ -532,7 +535,13 @@ mod tests {
 
     #[test]
     fn every_part_of_a_chart_is_told_apart_from_its_card() {
-        for part in [Chart::Neutral, Chart::Blue, Chart::Orange, Chart::Teal] {
+        for part in [
+            Chart::Neutral,
+            Chart::Blue,
+            Chart::Orange,
+            Chart::Violet,
+            Chart::Teal,
+        ] {
             assert!(contrast(part.fill(), surface_color()) >= 3., "{part:?}");
         }
     }

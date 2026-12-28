@@ -35,6 +35,7 @@ Consequences:
 - La base de datos se borra primero. Si no se puede, no se toca nada más.
 - Se borran solo los nombres de archivo y carpeta que crea la aplicación. Los que no se dejen borrar se nombran en Almacenamiento, porque sus rutas ya no constan en ningún sitio para reintentarlo.
 - En Linux y macOS otra ventana abierta no impide borrar: lo que esa ventana guarde después se pierde.
+- Revisión del 2026-12-28, pedida por el usuario: la lista de descargas sin terminar se lee antes de borrar la base de datos, y sus archivos se borran siempre. Lo terminado solo se borra si se marca la casilla.
 - Un cambio de modo pedido y sin aplicar se cancela.
 - La clave de TMDB se quita al confirmar, antes de reiniciar. Es una sola por cuenta del sistema: también deja de estar para otra copia de vttvBox del mismo equipo.
 - Lo descargado en un disco que no está conectado se queda en él, y el diálogo lo dice.
@@ -57,6 +58,7 @@ Consequences:
 - Se mide recorriendo el disco al entrar, no de forma continua.
 - Los tamaños usan 1 MB = 1024 KB, como el límite de imágenes.
 - Cambia lo que el plan dejaba fuera: «Mostrar cuánto ocupa cada carpeta».
+- Revisión del 2026-12-28, pedida por el usuario: desde RF-41 la aplicación sí guarda películas y series, y «Descargas» es una quinta parte. Suma las carpetas con identificador de IMDb de los dos modos, porque la lista enseña las de ambos.
 Status: active
 
 ## AD-186: Cada disco se lee con fs4 y se distingue por el sistema

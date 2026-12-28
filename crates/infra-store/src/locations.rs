@@ -1,6 +1,6 @@
 //! Dónde guarda la aplicación cada cosa: la única fuente de sus rutas (AD-141 a AD-144).
 
-use crate::downloads::checked;
+use crate::downloads::{Unfinished, checked};
 use crate::{DiskDownloads, SqliteStore, profiles};
 use application::{Disk, Places, Stalled, StorageError, StoragePlaces, Unwiped, Usage};
 use rusqlite::{Connection, OpenFlags};
@@ -214,6 +214,7 @@ impl Locations {
         let used = saved(WIPE_KEY)?;
         let (chosen, torrents) = (saved(DOWNLOADS_KEY), saved(TORRENTS_KEY));
         let films = saved(WIPE_FILMS_KEY).is_some();
+        let unfinished = Unfinished::read(&conn);
         drop(conn);
         if let Err(error) = set_aside(&db, &session.data.join(format!("{DB_FILE}.tmp"))) {
             tracing::error!(%error, "no se pudieron borrar los datos");
@@ -249,6 +250,10 @@ impl Locations {
                 let done = fs::remove_dir_all(&path);
                 check(path, done);
             }
+        }
+        // Sin la lista, lo que quedó a medias no se puede continuar ni ver.
+        for (path, done) in unfinished.remove(&session.data.join(FILMS)) {
+            check(path, done);
         }
         if films {
             let dir = session.data.join(FILMS);
@@ -291,6 +296,15 @@ impl Locations {
         };
         let known = [&self.cache, &self.portable];
         known.into_iter().flatten().any(|known| known == dir) || is_downloads(dir)
+    }
+}
+
+/// La carpeta de datos del modo que no usa `session`.
+fn other_dir<'a>(locations: &'a Locations, session: &Session) -> Option<&'a PathBuf> {
+    if session.portable {
+        locations.data.as_ref()
+    } else {
+        locations.portable.as_ref()
     }
 }
 
@@ -482,6 +496,22 @@ impl DiskPlaces {
             .collect()
     }
 
+    /// La carpeta de lo descargado en el otro modo: al cambiarlo, las películas no se mueven.
+    fn other_films(&self) -> Option<PathBuf> {
+        let other = other_dir(&self.locations, &self.session)?;
+        Some(other.join(FILMS))
+    }
+
+    /// Lo que pesan las películas descargadas de cada modo. Lo ajeno no cuenta.
+    fn film_sizes(&self) -> io::Result<Vec<(PathBuf, u64)>> {
+        let dirs = [Some(self.session.data.join(FILMS)), self.other_films()];
+        let titles =
+            (dirs.iter().flatten()).flat_map(|dir| entries_in(dir, |name| checked(name).is_ok()));
+        titles
+            .map(|dir| weigh_all(&dir).map(|size| (dir, size)))
+            .collect()
+    }
+
     /// Lo que pesa cada archivo del programa.
     fn app_sizes(&self) -> io::Result<Vec<(PathBuf, u64)>> {
         if self.app.is_empty() {
@@ -505,15 +535,10 @@ impl DiskPlaces {
 
     /// Las películas descargadas: las de este modo y, si no están ahí, las del otro.
     pub fn films(&self) -> DiskDownloads {
-        let other = if self.session.portable {
-            &self.locations.data
-        } else {
-            &self.locations.portable
-        };
         DiskDownloads::new(
             self.store.clone(),
             self.session.data.join(FILMS),
-            other.as_ref().map(|dir| dir.join(FILMS)),
+            self.other_films(),
         )
     }
 
@@ -687,15 +712,17 @@ impl StoragePlaces for DiskPlaces {
             measured(self.app_sizes()),
             measured(whole(self.images())),
             measured(whole(self.torrents())),
+            measured(self.film_sizes()),
             measured(self.data_sizes()),
         ];
-        let [app, images, video, data] = parts
+        let [app, images, video, films, data] = parts
             .each_ref()
             .map(|part| Some(part.as_ref()?.iter().map(|(_, size)| size).sum()));
         Usage {
             app,
             images,
             video,
+            films,
             data,
             contents: measured(self.store.contents()),
             disks: disks(parts.into_iter().flatten().flatten()),
@@ -1291,6 +1318,16 @@ mod tests {
         fill(&data);
         fs::create_dir_all(places.torrents().join("a")).unwrap();
         fs::write(places.torrents().join("a").join("b"), [0; 100]).unwrap();
+        // CA-137.8: las descargas de los dos modos, y nada ajeno.
+        for (dir, name, size) in [
+            (&data, "tt1", 300),
+            (&machine.portable(), "tt2", 70),
+            (&data, "Mis vídeos", 9),
+        ] {
+            let dir = dir.join(FILMS).join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("vídeo.mkv"), vec![0; size]).unwrap();
+        }
         // Lo que quedó en la carpeta del otro modo también ocupa.
         fs::create_dir_all(machine.portable()).unwrap();
         fs::write(machine.portable().join(DB_FILE), [0; 1000]).unwrap();
@@ -1320,6 +1357,7 @@ mod tests {
         let usage = places.usage();
         assert_eq!(usage.app, Some(50));
         assert_eq!((usage.images, usage.video), (Some(1), Some(101)));
+        assert_eq!(usage.films, Some(370));
         // Cinco archivos sueltos de un byte, la base en uso y la del otro modo; los ajenos, no.
         let db = fs::metadata(data.join(DB_FILE)).unwrap().len();
         assert_eq!(usage.data, Some(db + 5 + 1000));
@@ -1334,7 +1372,7 @@ mod tests {
         let [disk] = &usage.disks[..] else {
             panic!("{:?}", usage.disks);
         };
-        assert_eq!(disk.ours, 50 + 1 + 101 + db + 5 + 1000);
+        assert_eq!(disk.ours, 50 + 1 + 101 + 370 + db + 5 + 1000);
         let (total, free) = disk.space.unwrap();
         assert!(total >= free && total > disk.ours);
         assert!(!disk.name.is_empty());
@@ -1389,6 +1427,80 @@ mod tests {
             }
             assert!(films.join("Mis vídeos").join("vídeo.mp4").exists() && chosen.exists());
         }
+    }
+
+    /// CA-136.10: lo que quedó a medias se borra siempre, también en la carpeta que eligió la
+    /// persona, y nada más de ella.
+    #[test]
+    fn unfinished_downloads_are_always_wiped() {
+        let machine = Machine::new("wipe-unfinished");
+        let (places, store) = machine.start();
+        let films = machine.0.join("sistema").join(FILMS);
+        let other = machine.portable().join(FILMS);
+        let chosen = machine.0.join("elegida");
+        for (dir, files) in [
+            // Una terminada y otra a medias de la misma serie.
+            (
+                films.join("tt1"),
+                &["a.mkv", "b.part", "poster.jpg", "subtitulos-S01E02.json"][..],
+            ),
+            // Solo a medias, con lo que se guarda para verla.
+            (
+                films.join("tt2"),
+                &["c.part", "poster.jpg", "subtitulos.json"],
+            ),
+            // Lo mismo, con algo ajeno.
+            (films.join("tt3"), &["d.part", "mía.txt"]),
+            // En el otro modo no se borra nada.
+            (other.join("tt4"), &["e.part"]),
+            (chosen.clone(), &["f.part", "ajena.part", "poster.jpg"]),
+        ] {
+            fs::create_dir_all(&dir).unwrap();
+            for file in files {
+                fs::write(dir.join(file), "x").unwrap();
+            }
+        }
+        let folder = chosen.to_str().unwrap();
+        let conn = store.conn().unwrap();
+        for (imdb, file, folder, source) in [
+            ("tt1", "a.mkv", None, None),
+            ("tt1", "b", None, Some("{}")),
+            ("tt2", "c", None, Some("{}")),
+            ("tt3", "d", None, Some("{}")),
+            ("tt4", "e", None, Some("{}")),
+            ("tt5", "f", Some(folder), Some("{}")),
+            // Una fila dañada no sale de su carpeta.
+            ("..", "g", None, Some("{}")),
+            ("tt1", "../../ajena", None, Some("{}")),
+        ] {
+            conn.execute(
+                "INSERT INTO downloads (imdb, title_id, name, file, folder, source)
+                 VALUES (?1, 'm1', 'T', ?2, ?3, ?4)",
+                (imdb, file, folder, source),
+            )
+            .unwrap();
+        }
+        fs::write(machine.0.join("sistema").join("ajena.part"), "x").unwrap();
+        drop(conn);
+        places.request_wipe(false).unwrap();
+        drop((places, store));
+        assert_eq!(machine.start().0.places().unwiped, None);
+        let left = |dir: &Path| {
+            let mut names: Vec<_> = (fs::read_dir(dir).into_iter().flatten().flatten())
+                .map(|entry| entry.file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(left(&films), ["tt1", "tt3"]);
+        assert_eq!(
+            left(&films.join("tt1")),
+            ["a.mkv", "poster.jpg", "subtitulos-S01E02.json"]
+        );
+        assert_eq!(left(&films.join("tt3")), ["mía.txt"]);
+        assert_eq!(left(&other.join("tt4")), ["e.part"]);
+        assert_eq!(left(&chosen), ["ajena.part", "poster.jpg"]);
+        assert!(machine.0.join("sistema").join("ajena.part").exists());
     }
 
     #[test]

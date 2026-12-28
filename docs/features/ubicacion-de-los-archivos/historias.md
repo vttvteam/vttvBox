@@ -83,8 +83,9 @@ Cubre: RF-39 y RNF-11.3.
 7. CA-136.7: Funciona en Windows, Linux y macOS.
 8. CA-136.8: Todo se alcanza con ratón, con teclado y con mando.
 9. CA-136.9: El diálogo ofrece borrar también las descargas, sin marcar cada vez que se abre. Sin marcar, las películas y series descargadas siguen en el disco y salen de «Descargas». Al marcarlo se borran las guardadas en la aplicación, y siguen las guardadas en otra carpeta y los archivos ajenos.
+10. CA-136.10: Las descargas sin terminar se borran siempre, también en la carpeta que eligió la persona, porque sin la lista no se pueden continuar. De esa carpeta no se borra nada más. En la carpeta del otro modo no se borra nada.
 
-**Ampliación pedida por el usuario el 2026-12-28.** CA-136.9.
+**Ampliación pedida por el usuario el 2026-12-28.** CA-136.9 y CA-136.10.
 
 **Estado.** implementada, sin verificar (2026-12-28): faltan los criterios `blocked` de `docs/04-calidad.md`. Decisión AD-184.
 
@@ -107,5 +108,8 @@ Cubre: RF-40.
 5. CA-137.5: Un lector de pantalla puede leer el total y cada parte con su tamaño.
 6. CA-137.6: Cada disco con archivos de vttvBox muestra su capacidad, lo que ocupan los demás archivos, lo que ocupa vttvBox en él y lo libre, y coinciden con los del sistema. Si no se pueden leer, dice «No disponible».
 7. CA-137.7: Funciona en Windows, Linux y macOS.
+8. CA-137.8: «Descargas» muestra lo que ocupan las películas y series guardadas en la aplicación, también las que no terminaron. No incluye las guardadas en otra carpeta ni archivos ajenos.
+
+**Ampliación pedida por el usuario el 2026-12-28.** CA-137.8.
 
 **Estado.** implementada, sin verificar (2026-12-28): falta CA-137.7 en Linux y macOS. Decisiones AD-185 y AD-186.
