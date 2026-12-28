@@ -848,12 +848,13 @@ impl ListStreams {
         self.provider.subtitle(subtitle, connection.addon_wait())
     }
 
-    /// Los subtítulos externos que se ofrecerían al reproducir `stream`, ya descargados y en su
+    /// Los subtítulos externos que se ofrecerían al reproducir `stream`, de `title` o de `episode`, ya descargados y en su
     /// orden, y cuántas peticiones fallaron (CA-135.3). Pregunta también al respaldo si ninguno es
     /// del idioma `wanted`: aún no se sabe cuáles trae el vídeo. Bloquea.
     pub fn external_subtitles(
         &self,
         title: &Title,
+        episode: Option<&Episode>,
         stream: &Stream,
         wanted: Option<Language>,
         connection: Connection,
@@ -863,7 +864,7 @@ impl ListStreams {
         let own = stream.subtitles.iter().cloned();
         let mut found: Vec<_> = own.map(|subtitle| (None, subtitle)).collect();
         let (sender, replies) = std::sync::mpsc::channel();
-        let asked = self.addon_subtitles(title, None, &release, wanted, |reply| {
+        let asked = self.addon_subtitles(title, episode, &release, wanted, |reply| {
             // El receptor vive más que la llamada.
             let _ = sender.send(reply);
         });
@@ -884,7 +885,7 @@ impl ListStreams {
             })
         };
         if !found.iter().any(helps) {
-            match self.fallback_subtitles(title, None, &release, wanted, connection) {
+            match self.fallback_subtitles(title, episode, &release, wanted, connection) {
                 Ok(list) => {
                     let origin = Some(crate::FALLBACK_ORIGIN.to_owned());
                     found.extend(list.into_iter().map(|of| (origin.clone(), of)));
@@ -1995,6 +1996,7 @@ mod tests {
         }];
         let (kept, failed) = service.external_subtitles(
             &movie(),
+            None,
             &film,
             Some(Language::SpanishLatam),
             Connection::Stable,
@@ -2008,7 +2010,8 @@ mod tests {
         film.subtitles.clear();
         let (service, _) = super::tests::service(Some("tt1"), &[], FakeProvider::default());
         let service = service.with_fallback_subtitles(finder.clone());
-        let (kept, failed) = service.external_subtitles(&movie(), &film, None, Connection::Stable);
+        let (kept, failed) =
+            service.external_subtitles(&movie(), None, &film, None, Connection::Stable);
         assert_eq!((kept.len(), failed), (4, 0));
         assert_eq!(kept[0].title.as_deref(), Some(crate::FALLBACK_ORIGIN));
     }

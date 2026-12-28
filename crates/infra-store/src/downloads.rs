@@ -2,8 +2,8 @@
 
 use crate::SqliteStore;
 use application::{
-    Download, DownloadError, DownloadState, DownloadStore, ExternalSubtitle, Extras, MediaSource,
-    NewDownload, SavedTitle,
+    Download, DownloadError, DownloadState, DownloadStore, DownloadedEpisode, ExternalSubtitle,
+    Extras, MediaSource, NewDownload, SavedTitle,
 };
 use domain::{StreamSource, TitleKind, TorrentFile};
 use rusqlite::{Error, OptionalExtension, Row, types::Type};
@@ -17,10 +17,20 @@ use std::sync::Arc;
 const PARTIAL: &str = "part";
 /// Largo máximo del nombre de un archivo, sin su extensión, en caracteres.
 const MAX_NAME: usize = 120;
-/// El póster, junto a la película.
+/// El póster, junto a la película o común a los episodios.
 const POSTER: &str = "poster.jpg";
-/// Sus subtítulos externos.
-const SUBTITLES: &str = "subtitulos.json";
+/// Sus subtítulos externos: los de una película o los de cada episodio.
+fn subtitles_name(episode: Option<&DownloadedEpisode>) -> String {
+    episode.map_or_else(
+        || "subtitulos.json".into(),
+        |of| format!("subtitulos-{}.json", episode_code(of)),
+    )
+}
+
+/// Temporada y número como los escriben los nombres de archivo: ordenan bien (AD-189).
+fn episode_code(of: &DownloadedEpisode) -> String {
+    format!("S{:02}E{:02}", of.season, of.number)
+}
 
 /// La lista en la base de datos y los archivos en `dir`, o donde eligió la persona.
 pub struct DiskDownloads {
@@ -136,6 +146,18 @@ impl DiskDownloads {
             .map_err(storage)?;
         Ok(())
     }
+
+    /// Si queda algún otro episodio de la misma serie dentro de la aplicación.
+    fn shared(&self, download: &Download) -> Result<bool, DownloadError> {
+        let conn = self.store.conn().map_err(storage)?;
+        conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM downloads
+             WHERE imdb = ?1 AND id != ?2 AND folder IS NULL)",
+            (&download.imdb, download.id),
+            |row| row.get(0),
+        )
+        .map_err(storage)
+    }
 }
 
 impl DownloadStore for DiskDownloads {
@@ -149,7 +171,7 @@ impl DownloadStore for DiskDownloads {
         let mut stmt = conn
             .prepare(
                 "SELECT id, imdb, title_id, name, year, poster, folder, file, size, received,
-                        source IS NULL
+                        source IS NULL, season, episode, episode_name
                  FROM downloads ORDER BY id",
             )
             .map_err(storage)?;
@@ -173,7 +195,11 @@ impl DownloadStore for DiskDownloads {
         });
         let text = text.transpose()?;
         let source = serde_json::to_string(&SavedSource::from(&new.source)).map_err(storage)?;
-        let file = free_name(&folder, &file_name(&new.title.name, new.year), "")?;
+        let mut name = file_name(&new.title.name, new.year);
+        if let Some(episode) = &new.episode {
+            name = format!("{name} {}", episode_code(episode));
+        }
+        let file = free_name(&folder, &name, "")?;
         let partial = folder.join(partial_name(&file));
         OpenOptions::new()
             .write(true)
@@ -183,8 +209,9 @@ impl DownloadStore for DiskDownloads {
         let saved = self.store.conn().map_err(storage).and_then(|conn| {
             conn.execute(
                 "INSERT INTO downloads
-                    (imdb, title_id, name, year, poster, folder, file, size, source)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                    (imdb, title_id, name, year, poster, folder, file, size, source,
+                     season, episode, episode_name)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 (
                     &new.imdb,
                     new.title.id.to_string(),
@@ -195,6 +222,9 @@ impl DownloadStore for DiskDownloads {
                     &file,
                     new.size.and_then(|size| i64::try_from(size).ok()),
                     source,
+                    new.episode.as_ref().map(|of| of.season),
+                    new.episode.as_ref().map(|of| of.number),
+                    new.episode.as_ref().map(|of| &of.name),
                 ),
             )
             .map_err(storage)?;
@@ -208,6 +238,7 @@ impl DownloadStore for DiskDownloads {
             id,
             imdb: new.imdb.clone(),
             title: new.title.clone(),
+            episode: new.episode.clone(),
             year: new.year,
             size: new.size,
             received: 0,
@@ -286,8 +317,10 @@ impl DownloadStore for DiskDownloads {
             absent(fs::remove_file(folder.join(partial_name(&download.file))))?;
         }
         if download.folder.is_none() {
-            for extra in [POSTER, SUBTITLES] {
-                absent(fs::remove_file(folder.join(extra)))?;
+            let subtitles = subtitles_name(download.episode.as_ref());
+            absent(fs::remove_file(folder.join(subtitles)))?;
+            if !self.shared(download)? {
+                absent(fs::remove_file(folder.join(POSTER)))?;
             }
             // Solo si queda vacía.
             let _ = fs::remove_dir(&folder);
@@ -298,6 +331,11 @@ impl DownloadStore for DiskDownloads {
     fn delete(&self, download: &Download) -> Result<(), DownloadError> {
         // `folder` solo da una carpeta con un id de IMDb dentro de `download`.
         if download.folder.is_some() || self.file(download).is_none() {
+            return self.discard(download);
+        }
+        if download.episode.is_some() {
+            // La carpeta es de toda la serie.
+            absent(fs::remove_file(self.folder(download)?.join(&download.file)))?;
             return self.discard(download);
         }
         absent(fs::remove_dir_all(self.folder(download)?))?;
@@ -334,7 +372,8 @@ impl DownloadStore for DiskDownloads {
                 .map(|ExternalSubtitle { text, lang, title }| SavedSubtitle { lang, title, text })
                 .collect();
             let json = serde_json::to_vec(&saved).map_err(storage)?;
-            fs::write(folder.join(SUBTITLES), json).map_err(storage)?;
+            fs::write(folder.join(subtitles_name(download.episode.as_ref())), json)
+                .map_err(storage)?;
         }
         Ok(())
     }
@@ -346,14 +385,17 @@ impl DownloadStore for DiskDownloads {
         if download.folder.is_some() {
             return Extras::default();
         }
-        let saved: Vec<SavedSubtitle> = fs::read(folder.join(SUBTITLES))
-            .ok()
-            .and_then(|json| {
-                serde_json::from_slice(&json)
-                    .inspect_err(|error| tracing::warn!(%error, "subtítulos guardados ilegibles"))
-                    .ok()
-            })
-            .unwrap_or_default();
+        let saved: Vec<SavedSubtitle> =
+            fs::read(folder.join(subtitles_name(download.episode.as_ref())))
+                .ok()
+                .and_then(|json| {
+                    serde_json::from_slice(&json)
+                        .inspect_err(
+                            |error| tracing::warn!(%error, "subtítulos guardados ilegibles"),
+                        )
+                        .ok()
+                })
+                .unwrap_or_default();
         Extras {
             poster: fs::read(folder.join(POSTER)).ok(),
             subtitles: (saved.into_iter())
@@ -376,17 +418,29 @@ fn read(row: &Row<'_>) -> rusqlite::Result<Download> {
     let id: String = row.get(2)?;
     let bytes = |value: i64| u64::try_from(value).unwrap_or(0);
     let done: bool = row.get(10)?;
+    let episode = match (row.get(11)?, row.get(12)?) {
+        (Some(season), Some(number)) => Some(DownloadedEpisode {
+            season,
+            number,
+            name: row.get::<_, Option<String>>(13)?.unwrap_or_default(),
+        }),
+        _ => None,
+    };
     Ok(Download {
         id: row.get(0)?,
         imdb: row.get(1)?,
         title: SavedTitle {
-            kind: TitleKind::Movie,
+            kind: match episode {
+                Some(_) => TitleKind::Series,
+                None => TitleKind::Movie,
+            },
             id: id
                 .parse()
                 .map_err(|error| Error::FromSqlConversionFailure(2, Type::Text, Box::new(error)))?,
             name: row.get(3)?,
             poster: row.get(5)?,
         },
+        episode,
         year: row.get(4)?,
         folder: row.get::<_, Option<String>>(6)?.map(PathBuf::from),
         file: row.get(7)?,
@@ -522,6 +576,7 @@ mod tests {
                 name: "El faro: ¿último?".into(),
                 poster: Some("cartel".into()),
             },
+            episode: None,
             year: Some(1968),
             size: Some(9),
             source: StreamSource::Url("https://ejemplo.test/v?clave=secreta".into()),
@@ -600,6 +655,56 @@ mod tests {
         assert!(shelf.file(&film).is_none() && shelf.open(&film).is_err());
         shelf.delete(&film).unwrap();
         assert!(renamed.is_file() && shelf.list().unwrap().is_empty());
+    }
+
+    /// CA-138.1 y CA-138.6: los episodios comparten carpeta y póster, y borrar uno deja los demás.
+    #[test]
+    fn deleting_an_episode_leaves_the_others() {
+        let temp = Temp::new("series");
+        let shelf = temp.shelf();
+        let finished = |number| {
+            let mut new = film(None);
+            new.title.kind = TitleKind::Series;
+            new.episode = Some(DownloadedEpisode {
+                season: 1,
+                number,
+                name: format!("Episodio {number}"),
+            });
+            let mut added = shelf.add(&new).unwrap();
+            fs::write(shelf.partial(&added).unwrap(), b"\0\0\0 ftyp-").unwrap();
+            let extras = Extras {
+                poster: Some(b"foto".to_vec()),
+                subtitles: vec![ExternalSubtitle {
+                    text: number.to_string(),
+                    lang: None,
+                    title: None,
+                }],
+            };
+            shelf.keep(&added, &extras).unwrap();
+            added.file = shelf.finish(&added).unwrap().0;
+            added.state = DownloadState::Done;
+            added
+        };
+        let (first, second) = (finished(1), finished(2));
+        assert_eq!(first.file, "El faro ¿último (1968) S01E01.mp4");
+        assert_eq!(
+            shelf.list().unwrap(),
+            [first.clone(), second.clone()].map(|of| Download {
+                size: Some(9),
+                received: 9,
+                ..of
+            })
+        );
+        shelf.delete(&first).unwrap();
+        let folder = temp.0.join("download").join("tt0063350");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 3);
+        let left = shelf.extras(&second);
+        assert_eq!(
+            (left.subtitles[0].text.as_str(), left.poster.is_some()),
+            ("2", true)
+        );
+        shelf.delete(&second).unwrap();
+        assert!(!folder.exists());
     }
 
     /// CA-134.3 y CA-134.10: no pisa lo que haya y, al cancelar, borra solo lo suyo.

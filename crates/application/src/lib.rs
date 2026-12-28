@@ -17,6 +17,7 @@ pub use playback_defaults::{PlaybackDefaults, format_limit, parse_limit};
 mod profiles;
 mod progress;
 mod search;
+mod series_plan;
 mod settings;
 mod storage;
 mod streams;
@@ -36,7 +37,8 @@ pub use collections::{
 pub use details::{MetadataError, MetadataProvider};
 pub use downloads::{
     DOWNLOAD_RESERVE, Download, DownloadError, DownloadState, DownloadStatus, DownloadStore,
-    Extras, LinkDownloader, LiveReader, ManageDownloads, NewDownload, OpenFilm, Progress, Received,
+    DownloadedEpisode, Extras, LinkDownloader, LiveReader, ManageDownloads, NewDownload, OpenFilm,
+    Progress, Received,
 };
 pub use home::{HomeCache, SavedHome};
 pub use images::{IMAGE_CHOICES_MB, ImageCache, ImageSpace};
@@ -57,6 +59,7 @@ pub use search::{
     SearchError, SearchFilter, SearchProvider, SearchRequest, SearchResponse, SearchResult,
     SearchTitles,
 };
+pub use series_plan::{PlannedEpisode, SeriesPlan, plan_series};
 pub use settings::{
     DEFAULT_TEST_COUNT, DisplayMode, MAX_TEST_COUNT, ManageSettings, NavPlace, SettingsError,
     SettingsStore, SourcePrefs, SourceTab, VideoPath,

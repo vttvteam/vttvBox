@@ -94,6 +94,10 @@ impl MovieView {
     /// Lo que dice el reproductor mientras se ve algo: si ya faltan los últimos minutos y si está
     /// sin datos. El episodio que se ve va primero (CA-81.3).
     pub(super) fn prepare_next(&mut self, ending: bool, starved: bool, cx: &mut Context<Self>) {
+        if self.film.is_some() {
+            // Alguno pudo terminar de descargarse mientras se veía este.
+            return self.look_around(cx);
+        }
         if starved {
             if let Some(ahead) = self.upcoming.as_ref().and_then(|u| u.ahead.as_ref()) {
                 ahead.stop.0.store(true, Ordering::SeqCst);

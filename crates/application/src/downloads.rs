@@ -1,4 +1,5 @@
-//! Películas que la persona pide descargar (HU-134, AD-182): la cola, sus estados y los puertos.
+//! Películas y episodios que la persona pide descargar (HU-134, HU-138, AD-182): la cola, sus
+//! estados y los puertos.
 
 use crate::{ExternalSubtitle, MediaSource, SavedTitle, TorrentError, Torrents};
 use domain::StreamSource;
@@ -64,13 +65,26 @@ impl From<TorrentError> for DownloadError {
     }
 }
 
+/// Qué episodio es una descarga de una serie (AD-189).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DownloadedEpisode {
+    /// Número de la temporada.
+    pub season: u16,
+    /// Número del episodio dentro de la temporada.
+    pub number: u16,
+    /// Su nombre; puede venir vacío.
+    pub name: String,
+}
+
 /// Lo que se pide descargar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewDownload {
     /// Identificador de IMDb.
     pub imdb: String,
-    /// La película.
+    /// La película o la serie.
     pub title: SavedTitle,
+    /// El episodio, si es de una serie.
+    pub episode: Option<DownloadedEpisode>,
     /// Su año, si se sabe.
     pub year: Option<u16>,
     /// Tamaño que declaró la fuente al probarla.
@@ -105,8 +119,10 @@ pub struct Download {
     pub id: i64,
     /// Identificador de IMDb.
     pub imdb: String,
-    /// La película.
+    /// La película o la serie.
     pub title: SavedTitle,
+    /// El episodio, si es de una serie.
+    pub episode: Option<DownloadedEpisode>,
     /// Su año, si se sabe.
     pub year: Option<u16>,
     /// Tamaño del vídeo, si se sabe.
@@ -629,13 +645,9 @@ impl ManageDownloads {
     /// [`DownloadError::Duplicate`] si ya está en ese destino, [`DownloadError::NoSpace`] si no
     /// cabe y [`DownloadError::Storage`] si no se puede escribir.
     pub fn add(&self, new: &NewDownload) -> Result<i64, DownloadError> {
-        let same = |of: &Download| {
-            let gone = of.folder.is_some() && of.state == DownloadState::Done;
-            of.imdb == new.imdb && of.folder == new.folder && !gone
-        };
         // Con el candado hasta el final: dos pulsaciones seguidas no la añaden dos veces.
         let mut queue = lock(&self.0.queue);
-        if queue.items.iter().any(same) {
+        if queue.holds(new) {
             return Err(DownloadError::Duplicate);
         }
         self.0.room(new.folder.as_deref(), new.size, 0)?;
@@ -647,20 +659,101 @@ impl ManageDownloads {
         Ok(id)
     }
 
+    /// Añade los episodios que no estén ya, en su orden, o ninguno (CA-138.2, CA-138.7). Devuelve
+    /// el id de cada uno, y `None` para los que ya estaban. Bloquea mientras crea sus archivos.
+    ///
+    /// # Errors
+    ///
+    /// [`DownloadError::NoSpace`] si no caben junto a lo que falta de la cola y
+    /// [`DownloadError::Storage`] si no se puede escribir.
+    pub fn add_episodes(&self, all: &[NewDownload]) -> Result<Vec<Option<i64>>, DownloadError> {
+        let mut queue = lock(&self.0.queue);
+        let pending = (queue.items.iter())
+            .filter(|of| of.folder.is_none() && of.state != DownloadState::Done)
+            .map(|of| of.size.unwrap_or(0).saturating_sub(of.received));
+        let new = (all.iter().filter(|new| !queue.holds(new))).map(|new| new.size.unwrap_or(0));
+        self.0.room(None, Some(pending.chain(new).sum()), 0)?;
+        let mut added = Vec::new();
+        for new in all {
+            if queue.holds(new) {
+                added.push(None);
+                continue;
+            }
+            match self.0.store.add(new) {
+                Ok(mut download) => {
+                    download.state = DownloadState::Waiting;
+                    added.push(Some(download.id));
+                    queue.items.push(download);
+                }
+                Err(error) => {
+                    // Se acaban de crear, vacíos. Uno que no se pueda quitar sigue en la lista.
+                    queue.items.retain(|of| {
+                        let new = added.contains(&Some(of.id));
+                        !new || self.0.store.discard(of).is_err()
+                    });
+                    return Err(error);
+                }
+            }
+        }
+        self.work(queue)?;
+        Ok(added)
+    }
+
     /// Deja en pausa una descarga en curso o en espera, y conserva lo recibido.
     pub fn pause(&self, id: i64) {
+        self.pause_all(&[id]);
+    }
+
+    /// Lo mismo con varias a la vez: al parar una no empieza otra de ellas (CA-138.5).
+    pub fn pause_all(&self, ids: &[i64]) {
         let mut queue = lock(&self.0.queue);
-        if let Some(download) = queue.get(id)
+        for &id in ids {
+            queue.pause(id);
+        }
+    }
+
+    /// Quita una serie: borra sus episodios terminados y cancela los demás (CA-138.6). Intenta
+    /// todos aunque uno falle.
+    ///
+    /// # Errors
+    ///
+    /// [`DownloadError::Storage`] si alguno no se puede borrar: sigue en la lista.
+    pub fn remove_all(&self, ids: &[i64]) -> Result<(), DownloadError> {
+        self.pause_all(ids);
+        let mut result = Ok(());
+        for &id in ids {
+            // Cada una solo actúa en su caso: terminada o sin terminar.
+            result = result.and(self.delete(id)).and(self.cancel(id));
+        }
+        result
+    }
+}
+
+impl Queue {
+    /// Si ya está con el mismo destino. No cuenta lo que ya salió a una carpeta de la persona.
+    fn holds(&self, new: &NewDownload) -> bool {
+        let number = |of: &Option<DownloadedEpisode>| of.as_ref().map(|of| (of.season, of.number));
+        self.items.iter().any(|of| {
+            let gone = of.folder.is_some() && of.state == DownloadState::Done;
+            let same = of.imdb == new.imdb && number(&of.episode) == number(&new.episode);
+            same && of.folder == new.folder && !gone
+        })
+    }
+
+    fn pause(&mut self, id: i64) {
+        if let Some(download) = self.get(id)
             && matches!(
                 download.state,
                 DownloadState::Active | DownloadState::Waiting
             )
         {
             download.state = DownloadState::Paused(None);
-            queue.halt(id);
+            self.halt(id);
         }
     }
+}
 
+impl ManageDownloads {
     /// Reanuda o reintenta: vuelve a la cola.
     ///
     /// # Errors
@@ -1002,6 +1095,7 @@ mod tests {
                 id: self.next.fetch_add(1, Ordering::SeqCst) as i64,
                 imdb: new.imdb.clone(),
                 title: new.title.clone(),
+                episode: new.episode.clone(),
                 year: new.year,
                 size: new.size,
                 received: 0,
@@ -1105,6 +1199,7 @@ mod tests {
                 name: format!("Película {n}"),
                 poster: None,
             },
+            episode: None,
             year: None,
             size: Some(GB),
             source: StreamSource::Url(String::new()),
@@ -1193,6 +1288,58 @@ mod tests {
         assert_eq!(*t.disk.deleted.lock().unwrap(), [0]);
         assert_eq!(*t.disk.discarded.lock().unwrap(), [1]);
         assert!(t.states().is_empty());
+    }
+
+    fn episode(n: u16) -> NewDownload {
+        NewDownload {
+            episode: Some(DownloadedEpisode {
+                season: 1,
+                number: n,
+                name: String::new(),
+            }),
+            ..film(0)
+        }
+    }
+
+    /// CA-138.2, CA-138.3 y CA-138.7: se añaden todos o ninguno, sin repetir los que ya están.
+    #[test]
+    fn a_series_is_added_whole_or_not_at_all() {
+        let t = bench();
+        let nine: Vec<_> = (1..=9).map(episode).collect();
+        assert_eq!(
+            t.queue.add_episodes(&nine[..2]).unwrap(),
+            [Some(0), Some(1)]
+        );
+        t.starts("0");
+        let again = t.queue.add_episodes(&nine[..3]).unwrap();
+        assert_eq!(again, [None, None, Some(2)]);
+        // Tres en la cola y siete nuevos de 1 GB no caben en 10 GB dejando uno libre.
+        let more: Vec<_> = (4..=10).map(episode).collect();
+        let missing = GB;
+        let refused = t.queue.add_episodes(&more);
+        assert_eq!(refused, Err(DownloadError::NoSpace { missing }));
+        assert_eq!(t.states().len(), 3);
+    }
+
+    /// CA-138.5 y CA-138.6: parar o quitar la serie no deja empezar el episodio siguiente.
+    #[test]
+    fn a_series_stops_and_leaves_as_one() {
+        let t = bench();
+        t.queue.add_episodes(&[episode(1), episode(2)]).unwrap();
+        t.queue.add(&film(7)).unwrap();
+        t.starts("0");
+        t.queue.pause_all(&[0, 1]);
+        t.starts("2");
+        t.queue.resume(0).unwrap();
+        t.end.send(Ok(())).unwrap();
+        t.starts("0");
+        t.end.send(Ok(())).unwrap();
+        let done = DownloadState::Done;
+        t.until(&[done.clone(), DownloadState::Paused(None), done.clone()]);
+        t.queue.remove_all(&[0, 1]).unwrap();
+        t.until(&[done]);
+        assert_eq!(*t.disk.deleted.lock().unwrap(), [0]);
+        assert_eq!(*t.disk.discarded.lock().unwrap(), [1]);
     }
 
     /// Un archivo en memoria.

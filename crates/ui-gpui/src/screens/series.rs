@@ -5,6 +5,8 @@
 //! Al volver desde un episodio esta vista sigue viva, así que conserva la temporada elegida
 //! (CA-06.6).
 
+mod download;
+
 use crate::input::{self, Spot};
 use crate::movie_view::{Back, MovieView, OpenAddons, OpenTitle, PlaybackChanged, Watch};
 use crate::player::view::PlayerView;
@@ -79,6 +81,8 @@ pub struct SeriesView {
     /// que se reproduce algo.
     asked: Option<(u16, u16)>,
     add_to: AddToPanel,
+    /// Las temporadas que se van a descargar, con su panel abierto (HU-137).
+    download: Option<download::Choice>,
     /// Episodio abierto, que ocupa el lugar de la ficha.
     episode: Option<Entity<MovieView>>,
 }
@@ -128,6 +132,7 @@ impl SeriesView {
             saved: Vec::new(),
             asked: None,
             add_to: AddToPanel::default(),
+            download: None,
             episode: None,
         }
     }
@@ -404,6 +409,17 @@ impl SeriesView {
         cx: &mut Context<Self>,
     ) {
         input::open_screen(window, cx);
+        self.show_episode(episode, window, cx, MovieView::open_sources);
+    }
+
+    /// Pone `episode` en el lugar de la ficha y abre en él lo que diga `open`.
+    fn show_episode(
+        &mut self,
+        episode: Episode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        open: impl FnOnce(&mut MovieView, &mut Context<MovieView>),
+    ) {
         let before = self.source_before(&episode);
         let watch = Watch::Episode(self.series.clone(), episode);
         let (streams, player) = (self.streams.clone(), self.player.clone());
@@ -432,7 +448,7 @@ impl SeriesView {
         .detach();
         view.update(cx, |view, cx| {
             view.borrow_backdrop(&self.detail);
-            view.open_sources(cx);
+            open(view, cx);
         });
         self.episode = Some(view);
         cx.notify();
@@ -880,7 +896,7 @@ impl Render for SeriesView {
                 false => div().into_any_element(),
             }),
             add: Some(add_button.into_any_element()),
-            download: None,
+            download: self.download_button(cx),
             resume,
             body: Some(body),
             show: match tab {
@@ -899,6 +915,7 @@ impl Render for SeriesView {
             .relative()
             .child(page)
             .children(self.seasons_dialog(cx))
+            .children(self.download_dialog(cx))
             .children(add_panel)
     }
 }

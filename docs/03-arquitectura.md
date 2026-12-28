@@ -248,3 +248,5 @@ Según ISO/IEC/IEEE 42010. La lista la propuso el asistente a partir de `00-cont
 - [AD-185](features/descarga-de-peliculas/decisiones.md#ad-185-el-reproductor-lee-los-archivos-locales-a-través-de-la-aplicación) El reproductor lee los archivos locales a través de la aplicación
 - [AD-186](features/descarga-de-peliculas/decisiones.md#ad-186-la-prueba-de-una-fuente-dice-también-su-tamaño-y-si-es-hls) La prueba de una fuente dice también su tamaño y si es HLS
 - [AD-187](features/interfaz-adaptativa/decisiones.md#ad-187-el-anillo-de-foco-lleva-siempre-una-línea-oscura-por-dentro) El anillo de foco lleva siempre una línea oscura por dentro
+- [AD-188](features/descarga-de-series/decisiones.md#ad-188-la-fuente-de-cada-episodio-se-decide-en-application-antes-de-descargar) La fuente de cada episodio se decide en `application` antes de descargar
+- [AD-189](features/descarga-de-series/decisiones.md#ad-189-un-episodio-es-una-descarga-más-con-su-temporada-y-su-número) Un episodio es una descarga más, con su temporada y su número

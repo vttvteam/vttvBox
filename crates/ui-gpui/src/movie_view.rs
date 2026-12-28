@@ -1,5 +1,6 @@
 //! Fuentes de una película (HU-03) o de un episodio (HU-06, AD-33).
 
+pub(crate) mod batch;
 pub(crate) mod checks;
 pub(crate) mod download;
 pub(crate) mod labels;
@@ -352,6 +353,10 @@ pub struct MovieView {
     download: Option<download::Download>,
     /// Se eligió qué descargar y falta decir dónde (HU-134).
     saving: Option<download::Saving>,
+    /// Los episodios de una serie que se van a descargar juntos (HU-137).
+    batch: Option<Vec<Episode>>,
+    /// La búsqueda de sus fuentes.
+    planning: Option<batch::Planning>,
     /// La descarga que se reproduce desde el disco, en lugar de una fuente (HU-135).
     film: Option<i64>,
     /// Idioma del audio del perfil, leído al abrir las fuentes (HU-64). Con «Idioma original»
@@ -441,6 +446,8 @@ impl MovieView {
             sources_open: false,
             download: None,
             saving: None,
+            batch: None,
+            planning: None,
             film: None,
             language: None,
             original: false,
@@ -1080,8 +1087,11 @@ impl MovieView {
                 (PlayerAction::Episode(step), Some(stream)) => {
                     movie.go_to(*step, &stream, window, cx);
                 }
-                (&PlayerAction::Finished { announced }, Some(stream)) => {
-                    movie.finished(announced, &stream, window, cx);
+                (PlayerAction::Episode(step), None) if movie.film.is_some() => {
+                    movie.go_to_film(*step, window, cx);
+                }
+                (&PlayerAction::Finished { announced }, stream) => {
+                    movie.finished(announced, stream.as_ref(), window, cx);
                 }
                 (PlayerAction::Stayed, _) => {
                     movie.stayed = true;
@@ -1095,6 +1105,7 @@ impl MovieView {
                 }
                 (PlayerAction::Replay, None) => {
                     if let Some(film) = movie.film {
+                        movie.stayed = false;
                         view.update(cx, |view, _| view.finish_progress());
                         movie.play_film(film, None, window, cx);
                     }
@@ -1110,6 +1121,10 @@ impl MovieView {
 
     /// Enciende los botones de episodio con lo que se sabe y pide lo que falte (HU-78).
     fn look_around(&mut self, cx: &mut Context<Self>) {
+        if self.film.is_some() {
+            self.around = self.films_around(cx).map(|of| of.map(|(_, of)| of)).into();
+            return self.offer_episodes(cx);
+        }
         let (Watch::Episode(series, episode), Some(catalog)) = (&self.watch, &self.catalog) else {
             return;
         };
@@ -1177,6 +1192,9 @@ impl MovieView {
 
     /// Hay con qué seguir sin preguntar ni pedir permiso (CA-80.3).
     fn next_ready(&self, cx: &gpui::App) -> bool {
+        if self.film.is_some() {
+            return self.around.1.is_some();
+        }
         let now = cx.background_executor().now();
         let ready = (self.around.1.as_ref().zip(self.upcoming.as_ref()))
             .and_then(|(next, upcoming)| upcoming.ready(next, now));
@@ -1224,12 +1242,15 @@ impl MovieView {
     fn finished(
         &mut self,
         announced: bool,
-        played: &Stream,
+        played: Option<&Stream>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if announced && self.next_ready(cx) {
-            self.go_to(Step::Next, played, window, cx);
+            match played {
+                Some(played) => self.go_to(Step::Next, played, window, cx),
+                None => self.go_to_film(Step::Next, window, cx),
+            }
         } else {
             self.load_next_art(cx);
         }
@@ -1246,21 +1267,14 @@ impl MovieView {
             Step::Previous => previous.take(),
             Step::Next => next.take(),
         };
-        let (Some(episode), Some(view)) = (wanted, self.playing.take()) else {
+        let Some(episode) = wanted else {
             return;
         };
-        let departure: Option<Departure> = (step == Step::Next)
-            .then(|| view.update(cx, |view, _| view.depart(window)))
-            .flatten();
-        let was_fullscreen = view.update(cx, |view, cx| view.stop_for_another(window, cx));
-        // Lo que aún llegue de la fuente anterior ya no sirve.
-        self.play_id += 1;
-        self.watch = Watch::Episode(self.watch.title().clone(), episode.clone());
-        self.around = (None, None);
-        self.asking_around = None;
-        self.stayed = false;
-        self.message = None;
-        self.reload_resume();
+        let Some((departure, was_fullscreen)) =
+            self.leave_episode(step, episode.clone(), window, cx)
+        else {
+            return;
+        };
         self.before = ReadSource::new((0, 0), played).fingerprint();
         let wanted = Wanted::After(Box::new(played.clone()));
         let now = cx.background_executor().now();
@@ -1272,6 +1286,31 @@ impl MovieView {
         if let (Some(departure), Some(view)) = (departure, &self.playing) {
             view.update(cx, |view, cx| view.arrive(departure, window, cx));
         }
+    }
+
+    /// Cierra el episodio que se ve y deja `episode` en su lugar. Devuelve lo que hace falta para
+    /// abrirlo: el paso entre los dos y si se veía a pantalla completa.
+    fn leave_episode(
+        &mut self,
+        step: Step,
+        episode: Episode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(Option<Departure>, bool)> {
+        let view = self.playing.take()?;
+        let departure = (step == Step::Next)
+            .then(|| view.update(cx, |view, _| view.depart(window)))
+            .flatten();
+        let was_fullscreen = view.update(cx, |view, cx| view.stop_for_another(window, cx));
+        // Lo que aún llegue de la fuente anterior ya no sirve.
+        self.play_id += 1;
+        self.watch = Watch::Episode(self.watch.title().clone(), episode);
+        self.around = (None, None);
+        self.asking_around = None;
+        self.stayed = false;
+        self.message = None;
+        self.reload_resume();
+        Some((departure, was_fullscreen))
     }
 
     /// Retoma con la fuente de esa huella sin pasar por la lista (HU-79). `art` es la foto de la
@@ -1879,6 +1918,7 @@ impl Render for MovieView {
             .child(page)
             .children(dialog)
             .children(self.saving_dialog(cx))
+            .children(self.batch_dialog(cx))
             .children(add_panel)
     }
 }

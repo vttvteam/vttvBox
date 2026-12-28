@@ -114,6 +114,10 @@ const MIGRATIONS: &[&str] = &[
         received INTEGER NOT NULL DEFAULT 0,
         source TEXT
     );",
+    // Episodio que es cada descarga de una serie (AD-189). NULL: es una película.
+    "ALTER TABLE downloads ADD COLUMN season INTEGER;
+     ALTER TABLE downloads ADD COLUMN episode INTEGER;
+     ALTER TABLE downloads ADD COLUMN episode_name TEXT;",
 ];
 
 /// La versión que deja la última migración publicada.

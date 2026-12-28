@@ -1,8 +1,8 @@
 //! Elegir qué fuente se descarga (HU-133), en el diálogo de fuentes con solo las que responden, y
 //! dónde se guarda (HU-134).
 
-use super::MovieView;
 use super::checks::LinkKey;
+use super::{MovieView, Step as Next, Switch, Watch};
 use crate::input::{self, Spot, actions::GoBack};
 use crate::screens::library::ActiveLibrary;
 use crate::screens::sources::{StreamsState, video_size};
@@ -11,11 +11,13 @@ use crate::widgets::button::{button, icon_button, plain_button};
 use crate::widgets::collection_name::{card, scrim};
 use crate::widgets::icon;
 use application::{
-    DownloadError, DownloadState, Extras, ManageDownloads, ManageStorage, NewDownload, SavedTitle,
+    DownloadError, DownloadState, DownloadedEpisode, Extras, ManageDownloads, ManageStorage,
+    NewDownload, SavedTitle,
 };
-use domain::{Stream, StreamSource, Title};
+use domain::{Episode, Stream, StreamSource, Title};
 use gpui::{
-    AnyElement, App, Context, FontWeight, Global, Image, PathPromptOptions, Window, div, prelude::*,
+    AnyElement, App, Context, Div, FontWeight, Global, Image, PathPromptOptions, Window, div,
+    prelude::*,
 };
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -50,6 +52,50 @@ pub(super) fn in_app(title: &Title, cx: &App) -> bool {
             done && (of.title.kind, of.title.id) == (title.kind, title.id)
         })
     })
+}
+
+/// Tarjeta de los diálogos de descarga: título con su X, texto, avisos y botones.
+pub(super) struct DownloadCard {
+    pub dialog: &'static str,
+    pub close_key: &'static str,
+    pub title: &'static str,
+    pub lines: Vec<String>,
+    pub warnings: Vec<String>,
+    pub error: Option<String>,
+    pub buttons: Option<AnyElement>,
+}
+
+impl DownloadCard {
+    pub(super) fn render(
+        self,
+        close: impl Fn(&mut MovieView, &mut Context<MovieView>) + 'static,
+        cx: &mut Context<MovieView>,
+    ) -> Div {
+        let close = input::clickable(
+            icon_button("download-close", icon::CLOSE, "Cerrar", None, theme::text()),
+            Spot::new(self.close_key).in_dialog(self.dialog),
+            cx,
+            move |view, _, _, cx| close(view, cx),
+        );
+        let heading = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .text_xl()
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(self.title)
+            .child(close);
+        let text = |color, line: String| div().text_color(color).child(line);
+        card()
+            .child(heading)
+            .children((self.lines.into_iter()).map(|line| text(theme::text_secondary(), line)))
+            .children((self.warnings.into_iter()).map(|line| text(theme::warning(), line)))
+            .children(self.error.map(|error| {
+                text(theme::error(), error).debug_selector(|| "download-error".into())
+            }))
+            .children(self.buttons)
+    }
 }
 
 /// Diálogo que pregunta dónde se guarda.
@@ -141,6 +187,9 @@ impl MovieView {
         if self.download.is_none() {
             return self.play(stream, window, cx);
         }
+        if self.batch.is_some() {
+            return self.plan_batch(stream, cx);
+        }
         let probe = self.checks.probes.get(&LinkKey::from(&stream.source));
         self.saving = Some(Saving {
             stream: stream.clone(),
@@ -209,6 +258,7 @@ impl MovieView {
         let new = NewDownload {
             imdb: imdb.to_owned(),
             title: SavedTitle::from(title),
+            episode: None,
             year: title.year.or(sheet),
             size: saving.size,
             source: saving.stream.source.clone(),
@@ -276,7 +326,7 @@ impl MovieView {
                     return;
                 };
                 let (subtitles, failed) =
-                    service.external_subtitles(&title, &stream, wanted, connection);
+                    service.external_subtitles(&title, None, &stream, wanted, connection);
                 tracing::info!(
                     saved = subtitles.len(),
                     failed,
@@ -355,6 +405,52 @@ impl MovieView {
         cx.notify();
     }
 
+    /// Los episodios terminados de esta serie a cada lado del que se ve: su id y qué son
+    /// (CA-139.3).
+    pub(super) fn films_around(&self, cx: &App) -> [Option<(i64, Episode)>; 2] {
+        let (Watch::Episode(series, shown), Some(downloads)) = (&self.watch, Downloads::get(cx))
+        else {
+            return [None, None];
+        };
+        let at = (shown.season, shown.number);
+        let mut done: Vec<_> = (downloads.list().into_iter().map(|of| of.download))
+            .filter(|of| of.state == DownloadState::Done && of.title.id == series.id)
+            .filter_map(|of| Some((of.id, listed(of.episode.as_ref()?))))
+            .collect();
+        done.sort_by_key(|(_, of)| (of.season, of.number));
+        let place = |of: &Episode| (of.season, of.number);
+        let previous = done.iter().rfind(|(_, of)| place(of) < at).cloned();
+        [previous, done.into_iter().find(|(_, of)| place(of) > at)]
+    }
+
+    /// Pasa al episodio descargado de al lado, con su pantalla de apertura.
+    pub(super) fn go_to_film(&mut self, step: Next, window: &mut Window, cx: &mut Context<Self>) {
+        let [previous, next] = self.films_around(cx);
+        let wanted = match step {
+            Next::Previous => previous,
+            Next::Next => next,
+        };
+        let (Some((id, episode)), Ok(player)) = (wanted, self.player.clone()) else {
+            return;
+        };
+        let Some((departure, was_fullscreen)) = self.leave_episode(step, episode, window, cx)
+        else {
+            return;
+        };
+        self.switch = Some(Switch {
+            wanted: None,
+            window: window.window_handle(),
+            was_fullscreen,
+            ahead: None,
+            unasked: false,
+        });
+        self.open_player(&player, window, cx);
+        self.play_film(id, None, window, cx);
+        if let (Some(departure), Some(view)) = (departure, &self.playing) {
+            view.update(cx, |view, cx| view.arrive(departure, window, cx));
+        }
+    }
+
     fn saving_step(&mut self, step: Step, cx: &mut Context<Self>) {
         if let Some(saving) = &mut self.saving {
             // Al añadirse se van los demás botones: el foco va al que queda.
@@ -380,12 +476,6 @@ impl MovieView {
             };
             ("¿Dónde quieres guardarla?", size)
         };
-        let close = input::clickable(
-            icon_button("download-close", icon::CLOSE, "Cerrar", None, theme::text()),
-            Spot::new("download/close").in_dialog(WHERE),
-            cx,
-            |view, _, _, cx| view.close_saving(cx),
-        );
         let buttons = (!added).then(|| {
             let folder = input::clickable(
                 button("download-folder", "Elegir carpeta…", theme::surface_2())
@@ -416,35 +506,39 @@ impl MovieView {
                     }
                 },
             );
-            div().flex().gap_3().mt_2().child(folder).child(app)
+            let row = div().flex().gap_3().mt_2().child(folder).child(app);
+            row.into_any_element()
         });
         let error = match &saving.step {
             Step::Asking(error) => error.clone(),
             _ => None,
         };
-        let heading = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_3()
-            .text_xl()
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(title)
-            .child(close);
-        let body = card()
-            .child(heading)
-            .child(div().text_color(theme::text_secondary()).child(text))
-            .children(error.map(|error| {
-                div()
-                    .debug_selector(|| "download-error".into())
-                    .text_color(theme::error())
-                    .child(error)
-            }))
-            .children(buttons);
+        let body = DownloadCard {
+            dialog: WHERE,
+            close_key: "download/close",
+            title,
+            lines: vec![text],
+            warnings: Vec::new(),
+            error,
+            buttons,
+        }
+        .render(Self::close_saving, cx);
         let el = scrim()
             .on_action(cx.listener(|view, _: &GoBack, _, cx| view.close_saving(cx)))
             .child(body);
         Some(input::dialog(WHERE, el, cx))
+    }
+}
+
+/// El episodio de una descarga, con lo que se guardó de él.
+pub(crate) fn listed(of: &DownloadedEpisode) -> Episode {
+    Episode {
+        season: of.season,
+        number: of.number,
+        name: of.name.clone(),
+        runtime_minutes: None,
+        thumbnail: None,
+        aired: true,
     }
 }
 

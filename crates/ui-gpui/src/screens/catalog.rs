@@ -564,19 +564,20 @@ impl CatalogView {
         }
     }
 
-    /// Reproduce una película descargada o en curso; al salir se vuelve a «Descargas» (CA-135.2).
+    /// Reproduce una película o un episodio, descargado o en curso; al salir se vuelve a «Descargas» (CA-135.2).
     pub(super) fn play_download(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         if let Err(why) = &self.player {
             self.library.download_failed(why.clone());
             return cx.notify();
         }
-        let Some((title, poster)) = self.library.downloaded(id, cx) else {
+        let Some((watch, poster)) = self.library.downloaded(id, cx) else {
             return;
         };
+        let (Watch::Movie(title) | Watch::Episode(title, _)) = &watch;
         let art = home::backdrop(&self.art, &self.posters, title.kind, title.id).or(poster);
         // Pudo abrirse desde el aviso, que ya no está.
         input::open_screen_from(library::play_key(id), cx);
-        let movie = self.movie(Watch::Movie(title), window, cx);
+        let movie = self.movie(watch, window, cx);
         movie.update(cx, |movie, cx| movie.play_film(id, art, window, cx));
         self.opened = Some(Opened::Movie(movie));
         cx.notify();
