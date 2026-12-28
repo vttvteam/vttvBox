@@ -244,3 +244,4 @@ Según ISO/IEC/IEEE 42010. La lista la propuso el asistente a partir de `00-cont
 - [AD-181](features/prioridades-de-idiomas/decisiones.md#ad-181-ordenar-audios-con-subtítulos-propios) Ordenar audios con subtítulos propios
 - [AD-182](features/menu-de-reproduccion/decisiones.md#ad-182-mostrar-un-selector-por-ajuste-de-vídeo) Mostrar un selector por ajuste de vídeo
 - [AD-183](features/menu-de-reproduccion/decisiones.md#ad-183-compactar-los-límites-de-transferencia) Compactar los límites de transferencia
+- [AD-184](features/ubicacion-de-los-archivos/decisiones.md#ad-184-el-borrado-total-se-hace-al-arrancar-y-una-sola-vez) El borrado total se hace al arrancar y una sola vez

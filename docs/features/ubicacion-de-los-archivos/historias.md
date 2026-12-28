@@ -1,5 +1,5 @@
 > Estado: aprobado (el usuario aprobó todos los documentos el 2026-12-24)
-> Última actualización: 2026-12-24
+> Última actualización: 2026-12-28
 > Modo: new-feature
 
 # Historias de usuario: ubicación de los archivos
@@ -49,3 +49,38 @@ Cubre: RF-31.
 3. CA-103.3: Si no se puede guardar la elección, se dice junto a las opciones y sigue marcada la anterior.
 
 **Estado.** implementada, sin verificar (2026-12-24): faltan un fallo al guardar y ver que bajar el espacio lo libera. Decisión AD-146.
+
+## HU-135: Restablecer un perfil
+
+Cubre: RF-39.
+
+**Historia.** Como persona con un perfil, quiero devolverlo a sus valores predeterminados, para empezar de cero sin afectar a los demás.
+
+**Criterios de aceptación.**
+
+1. CA-135.1: Tras confirmar «Restablecer perfil» en Configuración → Almacenamiento, el perfil activo queda sin favoritos, pendientes, colecciones ni progreso, y con las prioridades de idioma, las preferencias de fuentes y los ajustes de reproducción predeterminados. Sigue igual al volver a abrir.
+2. CA-135.2: Se conservan el nombre y el avatar del perfil, los datos de los demás perfiles, los addons y los ajustes del equipo.
+3. CA-135.3: Antes de borrar, un diálogo nombra el perfil, dice qué se pierde y que no se puede deshacer, con el foco en «Cancelar». Cancelar o Escape no cambian nada.
+4. CA-135.4: Al terminar se muestra la selección de perfiles. Si falla, no se borra nada y el diálogo lo dice.
+5. CA-135.5: Todo se alcanza con ratón, con teclado y con mando.
+
+**Estado.** implementada, sin verificar (2026-12-28): faltan los criterios `blocked` de `docs/04-calidad.md`. Decisión AD-184.
+
+## HU-136: Borrar todos los datos
+
+Cubre: RF-39 y RNF-11.3.
+
+**Historia.** Como persona que deja de usar vttvBox o quiere empezar de cero, quiero borrar todo lo que ha guardado, para no buscar sus archivos a mano.
+
+**Criterios de aceptación.**
+
+1. CA-136.1: Tras confirmar «Borrar todos los datos» en Configuración → Almacenamiento, vttvBox se reinicia y abre como recién instalada: sin perfiles, addons, ajustes, imágenes, vídeo temporal, último Inicio, copias anteriores de la base de datos ni clave de TMDB guardada.
+2. CA-136.2: El modo, normal o portable, es el mismo después del borrado.
+3. CA-136.3: Los archivos que no creó vttvBox siguen intactos, también los que estén en su carpeta de datos o en la elegida para lo descargado. Los datos de vttvBox que haya en la carpeta del otro modo no se borran, y el diálogo dice dónde están.
+4. CA-136.4: Antes de borrar, un diálogo dice qué se pierde y que no se puede deshacer, con el foco en «Cancelar». Cancelar o Escape no cambian nada.
+5. CA-136.5: Si la base de datos no se puede borrar, por ejemplo porque otra ventana la usa, se conservan los datos, la aplicación abre con ellos y Almacenamiento lo dice. El borrado no se reintenta solo.
+6. CA-136.6: Si no se puede quitar la clave de TMDB del almacén del sistema, se avisa antes de borrar nada y se puede continuar sin quitarla.
+7. CA-136.7: Funciona en Windows, Linux y macOS.
+8. CA-136.8: Todo se alcanza con ratón, con teclado y con mando.
+
+**Estado.** implementada, sin verificar (2026-12-28): faltan los criterios `blocked` de `docs/04-calidad.md`. Decisión AD-184.

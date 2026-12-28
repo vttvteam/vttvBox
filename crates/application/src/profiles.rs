@@ -105,6 +105,13 @@ pub trait ProfileStore: Send + Sync {
     /// [`ProfileError::NotFound`] si el perfil no existe y [`ProfileError::Storage`] si falla el
     /// almacenamiento.
     fn delete(&self, id: ProfileId) -> Result<(), ProfileError>;
+    /// Borra los datos y las preferencias del perfil en una sola operación. Conserva su nombre.
+    ///
+    /// # Errors
+    ///
+    /// [`ProfileError::NotFound`] si el perfil no existe y [`ProfileError::Storage`] si falla el
+    /// almacenamiento.
+    fn reset(&self, id: ProfileId) -> Result<(), ProfileError>;
 }
 
 /// Caso de uso de los perfiles locales. Valida los nombres y los idiomas antes de guardarlos.
@@ -182,6 +189,16 @@ impl ManageProfiles {
     /// Los de [`ProfileStore::delete`].
     pub fn delete(&self, id: ProfileId) -> Result<(), ProfileError> {
         self.0.delete(id)
+    }
+
+    /// Devuelve el perfil a sus valores predeterminados, sin biblioteca, colecciones ni progreso
+    /// (HU-135).
+    ///
+    /// # Errors
+    ///
+    /// Los de [`ProfileStore::reset`].
+    pub fn reset(&self, id: ProfileId) -> Result<(), ProfileError> {
+        self.0.reset(id)
     }
 
     /// Devuelve el perfil existente. El llamador conserva la selección en memoria.
@@ -347,6 +364,10 @@ mod tests {
                 .ok_or(ProfileError::NotFound)?;
             profiles.entries.remove(index);
             Ok(())
+        }
+
+        fn reset(&self, id: ProfileId) -> Result<(), ProfileError> {
+            self.set_preferences(id, Preferences::default()).map(drop)
         }
     }
 

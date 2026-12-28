@@ -1,7 +1,7 @@
 //! Dónde guarda la aplicación cada cosa: la única fuente de sus rutas (AD-141 a AD-144).
 
 use crate::{SqliteStore, profiles};
-use application::{Places, Stalled, StorageError, StoragePlaces};
+use application::{Places, Stalled, StorageError, StoragePlaces, Unwiped};
 use rusqlite::{Connection, OpenFlags};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -30,6 +30,9 @@ const TORRENTS: &str = "torrents";
 const DOWNLOADS_KEY: &str = "downloads_dir";
 /// Última carpeta de torrents usada, en la tabla de preferencias.
 const TORRENTS_KEY: &str = "torrents_dir";
+/// En la tabla de preferencias: el próximo arranque borra todo antes de abrir nada. Guarda la
+/// carpeta de lo descargado que estaba en uso, y desaparece con la base de datos (AD-184).
+const WIPE_KEY: &str = "wipe_downloads";
 
 /// Las carpetas que ofrece el equipo. No crea ni lee nada hasta [`Locations::prepare`].
 #[derive(Clone)]
@@ -50,6 +53,8 @@ pub struct Session {
     portable: bool,
     /// No se pudieron traer los datos y se usan los de antes.
     copy_failed: bool,
+    /// Lo que quedó sin borrar de un borrado pedido.
+    unwiped: Option<Unwiped>,
 }
 
 /// Cambio de modo pedido y sin terminar.
@@ -106,6 +111,7 @@ impl Locations {
             cache: self.cache.clone()?,
             portable: false,
             copy_failed: false,
+            unwiped: None,
         })
     }
 
@@ -116,6 +122,7 @@ impl Locations {
             cache: dir,
             portable: true,
             copy_failed: false,
+            unwiped: None,
         })
     }
 
@@ -163,7 +170,7 @@ impl Locations {
         };
         let mark = self.portable.as_ref().map(|dir| dir.join(BRING));
         let mark = mark.filter(|_| self.pending() == Pending::Here);
-        let session = match (mark, chosen, other) {
+        let mut session = match (mark, chosen, other) {
             (Some(mark), Some(to), Some(from)) => {
                 match bring(&from.database(), &to.database(), &mark) {
                     Ok(()) => {
@@ -182,6 +189,7 @@ impl Locations {
             }
             (_, chosen, _) => chosen?,
         };
+        session.unwiped = self.wipe(&session);
         // El último Inicio del proveedor que se retiró (AD-168).
         for dir in [&session.data, &session.cache] {
             let _ = fs::remove_file(dir.join("home-cinemeta.json"));
@@ -191,6 +199,133 @@ impl Locations {
         }
         Some(session)
     }
+
+    /// Borra todos los datos de `session` si se pidió. Devuelve lo que no se pudo borrar.
+    fn wipe(&self, session: &Session) -> Option<Unwiped> {
+        let db = session.database();
+        let conn = db.exists().then(|| open(&db).ok()).flatten()?;
+        let saved = |key| saved_dir(&conn, key);
+        let used = saved(WIPE_KEY)?;
+        let (chosen, torrents) = (saved(DOWNLOADS_KEY), saved(TORRENTS_KEY));
+        drop(conn);
+        if let Err(error) = set_aside(&db, &session.data.join(format!("{DB_FILE}.tmp"))) {
+            tracing::error!(%error, "no se pudieron borrar los datos");
+            // La petición no se queda: en otro arranque borraría datos nuevos.
+            let forgotten = open(&db).and_then(|conn| {
+                conn.execute("DELETE FROM settings WHERE key = ?1", [WIPE_KEY])
+                    .map_err(failed)
+            });
+            if let Err(error) = forgotten {
+                tracing::error!(%error, "no se pudo retirar la petición de borrado");
+            }
+            return Some(Unwiped::Everything);
+        }
+        let mut left = Vec::new();
+        let mut check = |path: PathBuf, result: std::io::Result<()>| {
+            if let Err(error) = result
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(%error, "quedó un archivo sin borrar");
+                left.push(path);
+            }
+        };
+        let mut dirs = vec![&session.data];
+        if session.cache != session.data {
+            dirs.push(&session.cache);
+        }
+        for dir in dirs {
+            for path in ours_in(dir) {
+                let done = remove(&path);
+                check(path, done);
+            }
+            for path in [dir.join(IMAGES), dir.join(TORRENTS)] {
+                let done = fs::remove_dir_all(&path);
+                check(path, done);
+            }
+        }
+        // La elegida puede ser otra que la que estaba en uso, si aún no se había reiniciado.
+        let chosen = chosen.map(|dir| dir.join(DOWNLOADS_DIR));
+        for dir in chosen
+            .into_iter()
+            .chain([used])
+            .filter(|dir| is_downloads(dir))
+        {
+            for path in [dir.join(IMAGES), dir.join(TORRENTS)] {
+                let done = fs::remove_dir_all(&path);
+                check(path, done);
+            }
+            // Con archivos ajenos dentro, la carpeta se queda como está.
+            if fs::read_dir(&dir).is_ok_and(|entries| entries.count() == 1) {
+                let done = remove(&dir.join(OURS)).and_then(|()| fs::remove_dir(&dir));
+                check(dir, done);
+            }
+        }
+        if let Some(old) = torrents.filter(|old| self.owns_torrents(old)) {
+            let done = fs::remove_dir_all(&old);
+            check(old, done);
+        }
+        left.dedup();
+        (!left.is_empty()).then_some(Unwiped::Files(left))
+    }
+
+    /// Si `torrents` es una carpeta de vídeo temporal de la aplicación.
+    fn owns_torrents(&self, torrents: &Path) -> bool {
+        let Some(dir) = torrents.parent().filter(|_| torrents.ends_with(TORRENTS)) else {
+            return false;
+        };
+        let known = [&self.cache, &self.portable];
+        known.into_iter().flatten().any(|known| known == dir) || is_downloads(dir)
+    }
+}
+
+/// Si `dir` es una subcarpeta de lo descargado que creó la aplicación.
+fn is_downloads(dir: &Path) -> bool {
+    dir.ends_with(DOWNLOADS_DIR) && dir.join(OURS).is_file()
+}
+
+/// Una carpeta anotada en las preferencias.
+fn saved_dir(conn: &Connection, key: &str) -> Option<PathBuf> {
+    let text: String = conn
+        .query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| {
+            row.get(0)
+        })
+        .ok()?;
+    (!text.is_empty()).then(|| text.into())
+}
+
+/// Aparta la base de datos con su diario, o deja las dos cosas como estaban: un diario suelto se
+/// aplicaría a la base nueva.
+fn set_aside(db: &Path, aside: &Path) -> std::io::Result<()> {
+    remove(aside)?;
+    fs::rename(db, aside)?;
+    remove(&db.with_file_name(format!("{DB_FILE}-journal"))).inspect_err(|_| {
+        let _ = fs::rename(aside, db);
+    })
+}
+
+/// Los archivos sueltos que la aplicación crea en `dir`, y ninguno más.
+fn ours_in(dir: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(dir).into_iter().flatten().flatten();
+    entries
+        .filter(|entry| entry.file_name().to_str().is_some_and(is_ours))
+        .map(|entry| entry.path())
+        .collect()
+}
+
+/// Si `name` es la base de datos apartada, una copia anterior o el último Inicio. Los diarios de
+/// SQLite se llaman como su base.
+fn is_ours(name: &str) -> bool {
+    let name = name.strip_suffix("-journal").unwrap_or(name);
+    let number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    let between = |start, end| {
+        name.strip_prefix(start)
+            .and_then(|rest: &str| rest.strip_suffix(end))
+            .is_some_and(number)
+    };
+    name.strip_suffix(".tmp") == Some(DB_FILE)
+        || name == "home-tmdb.json"
+        || between("vttvbox-anterior-", ".db")
+        || between("home-tmdb.", ".tmp")
 }
 
 /// Carpeta de datos y carpeta de caché de la aplicación en el sistema `os`.
@@ -325,7 +460,7 @@ impl DiskPlaces {
         let old = old.map(PathBuf::from).filter(|old| *old != now);
         // Se borra entera: solo si consta que es de la aplicación.
         // shortcut: si su disco no está conectado, se queda; guardar varias si llega a pasar.
-        if let Some(old) = old.filter(|old| self.is_ours(old))
+        if let Some(old) = old.filter(|old| self.locations.owns_torrents(old))
             && let Err(error) = fs::remove_dir_all(&old)
             && error.kind() != std::io::ErrorKind::NotFound
         {
@@ -338,16 +473,6 @@ impl DiskPlaces {
         {
             tracing::warn!(%error, "no se pudo anotar la carpeta del vídeo temporal");
         }
-    }
-
-    /// Si `torrents` es una carpeta de vídeo temporal de la aplicación.
-    fn is_ours(&self, torrents: &Path) -> bool {
-        let Some(dir) = torrents.parent().filter(|_| torrents.ends_with(TORRENTS)) else {
-            return false;
-        };
-        let known = [&self.locations.cache, &self.locations.portable];
-        known.into_iter().flatten().any(|known| known == dir)
-            || (dir.ends_with(DOWNLOADS_DIR) && dir.join(OURS).is_file())
     }
 }
 
@@ -372,10 +497,21 @@ impl StoragePlaces for DiskPlaces {
     fn places(&self) -> Places {
         let chosen = chosen(&self.store);
         let changed = downloads(chosen.as_deref(), &self.session) != self.downloads;
-        let left = self.locations.data.clone().filter(|dir| {
-            self.session.portable && *dir != self.session.data && dir.join(DB_FILE).exists()
-        });
         let portable_next = self.locations.portable_next();
+        let other = if self.session.portable {
+            &self.locations.data
+        } else {
+            &self.locations.portable
+        };
+        let left =
+            (other.clone()).filter(|dir| *dir != self.session.data && dir.join(DB_FILE).exists());
+        // Donde hay archivos que no se podrían borrar ahora: un disco desconectado.
+        let used = (self.downloads.ends_with(DOWNLOADS_DIR)).then(|| self.downloads.clone());
+        let mut away: Vec<_> = (chosen.iter().map(|dir| dir.join(DOWNLOADS_DIR)))
+            .chain(used)
+            .filter(|dir| !is_downloads(dir))
+            .collect();
+        away.dedup();
         let stalled = if self.locations.pending() == Pending::Elsewhere {
             Some(Stalled::OtherComputer)
         } else if self.session.copy_failed && portable_next != self.session.portable {
@@ -393,6 +529,8 @@ impl StoragePlaces for DiskPlaces {
             downloads_missing: chosen.is_some() && !changed && self.downloads == self.session.cache,
             downloads_chosen: chosen,
             left,
+            away,
+            unwiped: self.session.unwiped.clone(),
         }
     }
 
@@ -446,6 +584,15 @@ impl StoragePlaces for DiskPlaces {
             .and_then(|()| fs::write(ours.join(OURS), OURS_TEXT))
             .map_err(|_| StorageError::NotWritable)?;
         self.store.save_setting(DOWNLOADS_KEY, text).map_err(failed)
+    }
+
+    fn request_wipe(&self) -> Result<(), StorageError> {
+        if self.locations.portable_next() != self.session.portable {
+            self.set_portable(self.session.portable)?;
+        }
+        // Una ruta que no es texto no se puede anotar: su carpeta se queda.
+        let used = self.downloads.to_str().unwrap_or(".");
+        self.store.save_setting(WIPE_KEY, used).map_err(failed)
     }
 }
 
@@ -831,5 +978,211 @@ mod tests {
         let next = places.places();
         assert!(next.downloads_changed && !next.downloads_missing);
         assert_eq!(places.places().downloads_chosen, Some(disk));
+    }
+
+    /// Llena la carpeta de datos con todo lo que la aplicación guarda, y con un archivo ajeno.
+    fn fill(dir: &Path) -> Vec<PathBuf> {
+        for name in [IMAGES, TORRENTS] {
+            fs::create_dir_all(dir.join(name)).unwrap();
+            fs::write(dir.join(name).join("x"), "x").unwrap();
+        }
+        let files = [
+            "vttvbox-anterior-1.db",
+            "vttvbox-anterior-12.db-journal",
+            "home-tmdb.json",
+            "home-tmdb.44.tmp",
+            "vttvbox.db.tmp",
+        ];
+        for name in files {
+            fs::write(dir.join(name), "x").unwrap();
+        }
+        for name in ["vttvbox-anterior-mía.db", "notas.txt"] {
+            fs::write(dir.join(name), "mía").unwrap();
+        }
+        (files.iter().chain(&[IMAGES, TORRENTS]))
+            .map(|name| dir.join(name))
+            .collect()
+    }
+
+    #[test]
+    fn wiping_leaves_a_new_app_in_the_same_mode_and_keeps_foreign_files() {
+        for portable in [false, true] {
+            let machine = Machine::new(&format!("wipe-{portable}"));
+            if portable {
+                // Los datos de la instalación normal no son de esta.
+                machine.start().1.save(&addon("http://n", "N")).unwrap();
+                fs::create_dir(machine.portable()).unwrap();
+            }
+            let disk = machine.0.join("disco");
+            fs::create_dir_all(&disk).unwrap();
+            let (places, store) = machine.start();
+            store.save(&addon("http://a", "A")).unwrap();
+            ManageProfiles::new(store.clone()).create("Ana").unwrap();
+            places.set_downloads(Some(&disk)).unwrap();
+            let data = places.places().data;
+            let mut ours = fill(&data);
+            let downloads = disk.join(DOWNLOADS_DIR);
+            for name in [IMAGES, TORRENTS] {
+                fs::create_dir_all(downloads.join(name)).unwrap();
+            }
+            ours.push(downloads);
+            // Un cambio de modo pedido no se aplica al borrar.
+            places.set_portable(!portable).unwrap();
+            places.request_wipe().unwrap();
+            drop((places, store));
+
+            let (places, store) = machine.start();
+            let now = places.places();
+            assert_eq!((now.portable, now.portable_next), (portable, portable));
+            assert_eq!((now.unwiped, now.downloads_chosen), (None, None));
+            assert!(names(&store).is_empty());
+            assert!(
+                ManageProfiles::new(store.clone())
+                    .list()
+                    .unwrap()
+                    .is_empty()
+            );
+            for path in ours {
+                assert!(!path.exists(), "{}", path.display());
+            }
+            assert!(data.join("notas.txt").exists() && disk.exists());
+            assert!(data.join("vttvbox-anterior-mía.db").exists());
+            // Solo se borra una vez.
+            store.save(&addon("http://b", "B")).unwrap();
+            drop((places, store));
+            let (places, store) = machine.start();
+            assert_eq!(names(&store), ["B"]);
+            if portable {
+                let left = places.places().left.unwrap();
+                let left = SqliteStore::open(&left.join(DB_FILE)).unwrap();
+                assert_eq!(names(&left), ["N"]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_downloads_folder_with_foreign_files_stays() {
+        let machine = Machine::new("wipe-foreign");
+        let disk = machine.0.join("disco");
+        let (places, store) = machine.start();
+        places.set_downloads(Some(&disk)).unwrap();
+        let downloads = disk.join(DOWNLOADS_DIR);
+        fs::create_dir_all(downloads.join(IMAGES)).unwrap();
+        fs::write(downloads.join("mía.txt"), "mía").unwrap();
+        places.request_wipe().unwrap();
+        drop((places, store));
+        assert_eq!(machine.start().0.places().unwiped, None);
+        assert!(!downloads.join(IMAGES).exists());
+        assert!(downloads.join("mía.txt").exists() && downloads.join(OURS).exists());
+    }
+
+    #[test]
+    fn data_that_cannot_be_wiped_is_kept_whole_and_not_retried() {
+        let machine = Machine::new("wipe-busy");
+        let (places, store) = machine.start();
+        store.save(&addon("http://a", "A")).unwrap();
+        places.request_wipe().unwrap();
+        drop((places, store));
+        let data = machine.0.join("sistema");
+        let ours = fill(&data);
+        // Una carpeta con el nombre del archivo impide apartar la base de datos.
+        let blocked = data.join(format!("{DB_FILE}.tmp"));
+        fs::remove_file(&blocked).unwrap();
+        fs::create_dir(&blocked).unwrap();
+        let (places, store) = machine.start();
+        assert_eq!(places.places().unwiped, Some(Unwiped::Everything));
+        assert_eq!(names(&store), ["A"]);
+        assert!(ours.iter().all(|path| path.exists()));
+        drop((places, store));
+        fs::remove_dir(&blocked).unwrap();
+        let (places, store) = machine.start();
+        assert_eq!(places.places().unwiped, None);
+        assert_eq!(names(&store), ["A"]);
+    }
+
+    /// En Windows, otra ventana con los datos abiertos impide borrarlos.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn another_window_with_the_data_open_keeps_them() {
+        let machine = Machine::new("wipe-window");
+        let (places, other) = machine.start();
+        other.save(&addon("http://a", "A")).unwrap();
+        places.request_wipe().unwrap();
+        let (places, store) = machine.start();
+        assert_eq!(places.places().unwiped, Some(Unwiped::Everything));
+        assert_eq!(names(&store), ["A"]);
+    }
+
+    #[test]
+    fn data_left_beside_the_app_is_reported_in_normal_mode() {
+        let machine = Machine::new("left-beside");
+        fs::create_dir(machine.portable()).unwrap();
+        let (places, store) = machine.start();
+        places.set_portable(false).unwrap();
+        drop((places, store));
+        let (places, _store) = machine.start();
+        assert!(!places.places().portable);
+        assert_eq!(places.places().left, Some(machine.portable()));
+        // Con el cambio pedido siguen ahí, y borrar todo no las toca (CA-136.3).
+        places.set_portable(true).unwrap();
+        assert_eq!(places.places().left, Some(machine.portable()));
+    }
+
+    #[test]
+    fn wiping_after_changing_the_folder_cleans_both() {
+        let machine = Machine::new("wipe-both");
+        let (first, second) = (machine.0.join("uno"), machine.0.join("dos"));
+        let (places, store) = machine.start();
+        places.set_downloads(Some(&first)).unwrap();
+        drop((places, store));
+        let (places, store) = machine.start();
+        fs::create_dir_all(places.images()).unwrap();
+        places.set_downloads(Some(&second)).unwrap();
+        assert!(places.places().away.is_empty());
+        places.request_wipe().unwrap();
+        drop((places, store));
+        assert_eq!(machine.start().0.places().unwiped, None);
+        assert!(!first.join(DOWNLOADS_DIR).exists() && !second.join(DOWNLOADS_DIR).exists());
+    }
+
+    #[test]
+    fn a_disk_removed_while_open_is_reported() {
+        let machine = Machine::new("away");
+        let disk = machine.0.join("disco");
+        let (places, store) = machine.start();
+        places.set_downloads(Some(&disk)).unwrap();
+        drop((places, store));
+        let (places, _store) = machine.start();
+        assert!(places.places().away.is_empty());
+        fs::remove_dir_all(&disk).unwrap();
+        assert_eq!(places.places().away, [disk.join(DOWNLOADS_DIR)]);
+    }
+
+    /// Como en Linux y macOS, donde los datos y la caché van aparte.
+    #[test]
+    fn wiping_cleans_the_data_and_the_cache_folders_and_says_what_stays() {
+        let machine = Machine::new("wipe-split");
+        let (data, cache) = (machine.0.join("sistema"), machine.0.join("cache"));
+        let start = || {
+            let locations = Locations {
+                cache: Some(cache.clone()),
+                ..machine.locations()
+            };
+            let session = locations.prepare().unwrap();
+            let store = Arc::new(SqliteStore::open(&session.database()).unwrap());
+            (DiskPlaces::new(locations, session, store.clone()), store)
+        };
+        let (places, store) = start();
+        store.save(&addon("http://a", "A")).unwrap();
+        let ours = [fill(&data), fill(&cache)].concat();
+        // Una carpeta con el nombre de un archivo no se deja borrar como tal.
+        let stuck = cache.join("vttvbox-anterior-7.db");
+        fs::create_dir(&stuck).unwrap();
+        places.request_wipe().unwrap();
+        drop((places, store));
+        let (places, store) = start();
+        assert!(names(&store).is_empty());
+        assert!(ours.iter().all(|path| !path.exists()));
+        assert_eq!(places.places().unwiped, Some(Unwiped::Files(vec![stuck])));
     }
 }

@@ -9,6 +9,7 @@ use crate::screens::library::{
     ActiveLibrary, DiscardSilent, Languages, LibrarySession, SkipIntros, TestCount, TestSources,
 };
 use crate::screens::profiles::{Chosen, LanguagesChosen, ProfilesView, RetryStore};
+use crate::settings::storage::ProfileReset;
 use crate::settings::video::VideoChoice;
 use crate::widgets::avatar::LiveAvatar;
 use application::{DEFAULT_TEST_COUNT, ManageLibrary, SourcePrefs};
@@ -187,6 +188,12 @@ impl AppRoot {
         .detach();
         cx.subscribe(&catalog, |this, _, _: &SwitchProfile, cx| this.leave(cx))
             .detach();
+        // Lo que hay en pantalla y en memoria es de antes: se entra de nuevo (CA-135.4).
+        cx.subscribe(
+            &catalog.read(cx).storage.clone(),
+            |this, _, _: &ProfileReset, cx| this.leave(cx),
+        )
+        .detach();
         self.catalog = Some(catalog);
         cx.notify();
     }

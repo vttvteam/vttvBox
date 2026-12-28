@@ -129,6 +129,33 @@ impl ProfileStore for SqliteStore {
         }
         Ok(())
     }
+
+    fn reset(&self, id: ProfileId) -> Result<(), ProfileError> {
+        let mut conn = self.conn().map_err(storage)?;
+        // Sin `commit`, la transacción se deshace al soltarla.
+        let tx = conn.transaction().map_err(sql_error)?;
+        let found = tx
+            .execute(
+                "UPDATE profiles SET language = NULL, subtitles = NULL,
+                        subtitle_alternative = NULL, audio_priorities = '[]',
+                        source_prefs = NULL, playback_settings = NULL
+                 WHERE id = ?1",
+                [id.0],
+            )
+            .map_err(sql_error)?;
+        if found == 0 {
+            return Err(ProfileError::NotFound);
+        }
+        for sql in [
+            "DELETE FROM library_entries WHERE profile_id = ?1",
+            "DELETE FROM playback_progress WHERE profile_id = ?1",
+            // Sus títulos se van con ellas.
+            "DELETE FROM collections WHERE profile_id = ?1",
+        ] {
+            tx.execute(sql, [id.0]).map_err(sql_error)?;
+        }
+        tx.commit().map_err(sql_error)
+    }
 }
 
 fn read_profile(row: &Row<'_>) -> rusqlite::Result<Profile> {

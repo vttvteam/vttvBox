@@ -1,13 +1,46 @@
-//! Sección Almacenamiento (HU-98 a HU-100): dónde se guarda todo y cómo cambiarlo.
+//! Sección Almacenamiento (HU-98 a HU-100, HU-135 y HU-136): dónde se guarda todo, cómo cambiarlo y
+//! cómo borrarlo.
 
 use super::{group, label, note, rows, switch};
 use crate::input::{self, Spot};
 use crate::theme;
 use crate::widgets::button::{RING_ROOM, button};
 use crate::widgets::selectable::chip;
-use application::{IMAGE_CHOICES_MB, ImageSpace, ManageStorage, StorageError};
-use gpui::{ClickEvent, Context, Div, PathPromptOptions, Task, Window, div, prelude::*, px};
+use crate::widgets::{collection_name::modal, side_panel::over_window};
+use application::{
+    IMAGE_CHOICES_MB, ImageSpace, ManageProfiles, ManageStorage, Places, StorageError, Unwiped,
+};
+use domain::Profile;
+use gpui::{
+    ClickEvent, Context, Div, EventEmitter, PathPromptOptions, Task, Window, div, prelude::*, px,
+};
 use std::path::{Path, PathBuf};
+
+const RESET: &str = "storage-reset";
+const WIPE: &str = "storage-wipe";
+/// Lo que se espera a que la aplicación se cierre para reiniciarse.
+const RESTART_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// El perfil activo volvió a sus valores predeterminados.
+pub struct ProfileReset;
+
+impl EventEmitter<ProfileReset> for StoragePanel {}
+
+/// Lo que se pregunta antes de borrar.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Asking {
+    Profile,
+    Everything,
+}
+
+impl Asking {
+    fn dialog(self) -> &'static str {
+        match self {
+            Self::Profile => RESET,
+            Self::Everything => WIPE,
+        }
+    }
+}
 
 /// Panel con las carpetas de la aplicación.
 pub struct StoragePanel {
@@ -21,6 +54,13 @@ pub struct StoragePanel {
     /// Espacio para imágenes elegido, en MB.
     image_mb: Option<u32>,
     resizing: Option<Task<()>>,
+    /// Los perfiles y el activo; `None` si no se pudieron abrir los datos.
+    profile: Option<(ManageProfiles, Profile)>,
+    asking: Option<Asking>,
+    /// Por qué no se borró, dentro del diálogo.
+    refused: Option<&'static str>,
+    /// Ya se avisó de que la clave de TMDB no se puede quitar: se borra el resto.
+    keep_key: bool,
 }
 
 impl StoragePanel {
@@ -33,7 +73,239 @@ impl StoragePanel {
             images: None,
             image_mb: None,
             resizing: None,
+            profile: None,
+            asking: None,
+            refused: None,
+            keep_key: false,
         }
+    }
+
+    /// Permite restablecer `profile`, que es el activo (HU-135).
+    pub fn with_profile(mut self, profiles: Option<ManageProfiles>, profile: &Profile) -> Self {
+        self.profile = profiles.map(|profiles| (profiles, profile.clone()));
+        self
+    }
+
+    fn ask(&mut self, asking: Asking, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        // Pudo cambiar de nombre en Perfiles después de entrar.
+        if let Some((profiles, profile)) = &mut self.profile
+            && let Ok(now) = profiles.choose(profile.id)
+        {
+            *profile = now;
+        }
+        self.asking = Some(asking);
+        self.refused = None;
+        self.keep_key = false;
+        input::open_dialog(asking.dialog(), cx);
+        cx.notify();
+    }
+
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        // Un borrado en curso ya no se puede cancelar.
+        if self.busy {
+            return;
+        }
+        if let Some(asking) = self.asking.take() {
+            input::close_dialog(asking.dialog(), cx);
+        }
+        cx.notify();
+    }
+
+    fn reset_profile(&mut self, cx: &mut Context<Self>) {
+        let (Some((profiles, profile)), false) = (self.profile.clone(), self.busy) else {
+            return;
+        };
+        self.busy = true;
+        cx.spawn(async move |this, cx| {
+            let done = cx
+                .background_executor()
+                .spawn(async move { profiles.reset(profile.id) })
+                .await;
+            this.update(cx, |this, cx| {
+                this.busy = false;
+                match done {
+                    Ok(()) => {
+                        this.cancel(cx);
+                        cx.emit(ProfileReset);
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "no se pudo restablecer el perfil");
+                        this.refused = Some(crate::messages::RESET_PROFILE);
+                        cx.notify();
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Quita la clave de TMDB, anota el borrado y reinicia: los datos se borran al abrir (AD-184).
+    fn wipe(&mut self, cx: &mut Context<Self>) {
+        let (Some(service), false) = (self.service.clone(), self.busy) else {
+            return;
+        };
+        self.busy = true;
+        let keep_key = self.keep_key;
+        cx.spawn(async move |this, cx| {
+            let key = if keep_key {
+                Ok(())
+            } else {
+                forget_key(cx).await
+            };
+            let done = match key {
+                Ok(()) => cx
+                    .background_executor()
+                    .spawn(async move { service.request_wipe() })
+                    .await
+                    .map_err(|error| {
+                        tracing::warn!(%error, "no se pudo pedir el borrado");
+                        crate::messages::WIPE
+                    }),
+                Err(error) => {
+                    tracing::warn!(%error, "no se pudo quitar la clave");
+                    Err(crate::messages::WIPE_KEY)
+                }
+            };
+            this.update(cx, |this, cx| {
+                match done {
+                    // Sigue ocupado hasta que la ventana se cierra.
+                    Ok(()) => this.restart(cx),
+                    Err(error) => {
+                        this.busy = false;
+                        this.keep_key = error == crate::messages::WIPE_KEY;
+                        this.refused = Some(error);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Reinicia. Si la ventana sigue abierta un rato después, dice qué hacer.
+    fn restart(&mut self, cx: &mut Context<Self>) {
+        cx.restart();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(RESTART_WAIT).await;
+            this.update(cx, |this, cx| {
+                this.busy = false;
+                this.refused = Some(crate::messages::WIPE_RESTART);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Las dos formas de borrar, cada una con lo que se lleva.
+    fn deletions(&self, places: &Places, cx: &mut Context<Self>) -> Div {
+        let row = |name: String, detail: &'static str, action| {
+            div()
+                .flex()
+                .items_center()
+                .gap_4()
+                .child(label(name, detail))
+                .child(div().flex_none().child(action))
+        };
+        let profile = self.profile.as_ref().map(|(_, profile)| {
+            row(
+                format!("Perfil «{}»", profile.name),
+                "Biblioteca, colecciones, progreso, idiomas y ajustes de reproducción.",
+                Self::action("storage/reset", "Restablecer perfil", cx, |this, cx| {
+                    this.ask(Asking::Profile, cx)
+                })
+                .into_any_element(),
+            )
+        });
+        let everything = row(
+            "Toda la aplicación".into(),
+            "Perfiles, addons, ajustes, archivos temporales y clave de TMDB. Requiere reiniciar.",
+            Self::action("storage/wipe", "Borrar todos los datos", cx, |this, cx| {
+                this.ask(Asking::Everything, cx)
+            })
+            .into_any_element(),
+        );
+        group("Borrar datos")
+            .child(rows().children(profile).child(everything))
+            .children(places.unwiped.as_ref().map(|left| {
+                let (text, paths) = match left {
+                    Unwiped::Everything => (crate::messages::WIPE_BUSY, &[][..]),
+                    Unwiped::Files(paths) => (crate::messages::WIPE_LEFT, &paths[..]),
+                };
+                div()
+                    .text_color(theme::error())
+                    .child(text)
+                    .children(paths.iter().map(|path| div().child(shown(path))))
+            }))
+    }
+
+    fn confirmation(
+        &self,
+        asking: Asking,
+        places: &Places,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let (title, lines, button) = match asking {
+            Asking::Profile => {
+                let name = self.profile.as_ref().map(|(_, profile)| &*profile.name);
+                (
+                    format!("¿Restablecer el perfil «{}»?", name.unwrap_or_default()),
+                    vec![
+                        "Se borran su biblioteca, sus colecciones y su progreso. Los idiomas y los ajustes de reproducción vuelven a los predeterminados.".to_owned(),
+                        "Esta acción no se puede deshacer.".into(),
+                    ],
+                    "Restablecer perfil",
+                )
+            }
+            Asking::Everything => {
+                let mut lines = vec![
+                    "Se borran todos los perfiles, los addons, los ajustes, los archivos temporales y la clave de TMDB guardada. vttvBox se reinicia.".to_owned(),
+                    "Esta acción no se puede deshacer.".into(),
+                ];
+                if let Some(dir) = &places.left {
+                    lines.push(format!("No se borran los datos de {}.", shown(dir)));
+                }
+                for dir in &places.away {
+                    lines.push(format!(
+                        "No se borran los archivos temporales de {}: no está disponible.",
+                        shown(dir)
+                    ));
+                }
+                (
+                    "¿Borrar todos los datos de vttvBox?".to_owned(),
+                    lines,
+                    "Borrar y reiniciar",
+                )
+            }
+        };
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .text_color(theme::text_secondary())
+            .children(lines.into_iter().map(|line| div().child(line)))
+            .into_any_element();
+        let modal = modal(
+            asking.dialog(),
+            title,
+            body,
+            button,
+            true,
+            self.refused,
+            move |this, cx| match asking {
+                Asking::Profile => this.reset_profile(cx),
+                Asking::Everything => this.wipe(cx),
+            },
+            Self::cancel,
+            cx,
+        );
+        over_window(div().size_full().child(modal), window)
     }
 
     /// Ofrece elegir cuánto ocupan las imágenes guardadas (HU-103).
@@ -196,6 +468,15 @@ impl StoragePanel {
     }
 }
 
+/// Quita la clave de TMDB del almacén del sistema, si hay alguna.
+async fn forget_key(cx: &mut gpui::AsyncApp) -> gpui::Result<()> {
+    let key = crate::compose::CREDENTIAL;
+    if cx.update(|cx| cx.read_credentials(key)).await?.is_some() {
+        cx.update(|cx| cx.delete_credentials(key)).await?;
+    }
+    Ok(())
+}
+
 /// La ruta como texto que se puede partir en varias líneas entre carpetas.
 fn shown(path: &Path) -> String {
     let mut text = path.display().to_string();
@@ -217,7 +498,7 @@ fn actions() -> Div {
 }
 
 impl Render for StoragePanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(places) = self.service.as_ref().map(ManageStorage::places) else {
             return div().child(note("No se pudieron abrir los datos."));
         };
@@ -230,6 +511,9 @@ impl Render for StoragePanel {
         } else {
             "Al reiniciar, los datos se copian a la carpeta de este equipo."
         };
+        let deletions = self.deletions(&places, cx);
+        let confirmation =
+            (self.asking).map(|asking| self.confirmation(asking, &places, window, cx));
         let data = group("Datos")
             .child(rows().child(label(
                 "Perfiles, biblioteca, progreso y addons",
@@ -262,8 +546,16 @@ impl Render for StoragePanel {
                     .items_start()
                     .gap_2()
                     .child(rows().child(label(
-                        "Datos en este equipo",
-                        format!("{}. Sin uso en modo portable.", shown(&dir)),
+                        if places.portable {
+                            "Datos en este equipo"
+                        } else {
+                            "Datos en la carpeta de la aplicación"
+                        },
+                        if places.portable {
+                            format!("{}. Sin uso en modo portable.", shown(&dir))
+                        } else {
+                            format!("{}. Solo se usan en modo portable.", shown(&dir))
+                        },
                     )))
                     .child(Self::open("storage/open-left", dir, cx))
             }));
@@ -315,6 +607,8 @@ impl Render for StoragePanel {
             .gap_6()
             .child(data)
             .child(downloads)
+            .child(deletions)
+            .children(confirmation)
     }
 }
 
@@ -344,6 +638,17 @@ mod tests {
             places.downloads_chosen = dir.map(Path::to_path_buf);
             places.downloads_changed = dir.is_some();
             Ok(())
+        }
+        fn request_wipe(&self) -> Result<(), StorageError> {
+            let mut places = self.0.lock().unwrap();
+            // La primera falla, como con el disco lleno.
+            match places.unwiped.take() {
+                Some(_) => Err(StorageError::NotWritable),
+                None => {
+                    places.data = "borrado pedido".into();
+                    Ok(())
+                }
+            }
         }
     }
 
@@ -407,6 +712,84 @@ mod tests {
         assert_eq!(fake.places().downloads_chosen, Some("disco".into()));
         press("storage/default", cx);
         assert_eq!(fake.places().downloads_chosen, None);
+    }
+
+    /// CA-135.3, CA-135.4, CA-136.4 y CA-136.8 con el teclado.
+    #[gpui::test]
+    fn deleting_asks_first_and_cancelling_changes_nothing(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.bind_keys(input::actions::bindings()));
+        let store = Arc::new(infra_store::SqliteStore::open(Path::new(":memory:")).unwrap());
+        let profiles = ManageProfiles::new(store.clone());
+        let ana = profiles.create("Ana").unwrap();
+        let chosen = domain::Preferences {
+            subtitles: Some(domain::Language::SUBTITLE_CHOICES[0]),
+            ..Default::default()
+        };
+        profiles.set_preferences(ana.id, chosen.clone()).unwrap();
+        let fake = Arc::new(Fake(Mutex::new(Places {
+            unwiped: Some(application::Unwiped::Everything),
+            ..Places::default()
+        })));
+        let images = ImageSpace::new(Arc::new(NoImages), ManageSettings::new(store));
+        let service = ManageStorage::new(fake.clone(), images);
+        let (host, cx) = cx.add_window_view(|_, cx| {
+            Host(cx.new(|_| {
+                StoragePanel::new(Some(service)).with_profile(Some(profiles.clone()), &ana)
+            }))
+        });
+        let resets = Arc::new(Mutex::new(0));
+        let seen = resets.clone();
+        let panel = host.read_with(cx, |host, _| host.0.clone());
+        cx.update(|_, cx| {
+            cx.subscribe(&panel, move |_, _: &ProfileReset, _| {
+                *seen.lock().unwrap() += 1;
+            })
+            .detach();
+        });
+        let preferences = || profiles.choose(ana.id).unwrap().preferences;
+        let press = |key: &str, cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| input::focus_for_test(key, window, cx));
+            cx.simulate_keystrokes("enter");
+            cx.run_until_parked();
+        };
+        for (trigger, leave) in [
+            ("storage/reset", "enter"),
+            ("storage/reset", "escape"),
+            ("storage/wipe", "enter"),
+            ("storage/wipe", "escape"),
+        ] {
+            press(trigger, cx);
+            cx.update(|window, cx| {
+                assert!(input::is_focused("collection-dialog/cancel", window, cx))
+            });
+            cx.simulate_keystrokes(leave);
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                assert_eq!(input::top_dialog(cx), None);
+                assert!(input::is_focused(trigger, window, cx));
+            });
+        }
+        assert_eq!(preferences(), chosen);
+        assert_eq!(fake.places().data, PathBuf::new());
+
+        press("storage/reset", cx);
+        press("collection-dialog/submit", cx);
+        assert_eq!(preferences(), domain::Preferences::default());
+        assert_eq!(*resets.lock().unwrap(), 1);
+
+        // Si no se puede pedir, el diálogo sigue y lo dice; al repetir, reinicia.
+        press("storage/wipe", cx);
+        press("collection-dialog/submit", cx);
+        let refused = |cx: &gpui::VisualTestContext| panel.read_with(cx, |panel, _| panel.refused);
+        assert_eq!(refused(cx), Some(crate::messages::WIPE));
+        press("collection-dialog/submit", cx);
+        assert_eq!(fake.places().data, PathBuf::from("borrado pedido"));
+        assert!(panel.read_with(cx, |panel, _| panel.busy));
+        // Si la ventana no se cierra, el diálogo no se queda bloqueado.
+        cx.executor().advance_clock(RESTART_WAIT);
+        cx.run_until_parked();
+        assert_eq!(refused(cx), Some(crate::messages::WIPE_RESTART));
+        assert!(!panel.read_with(cx, |panel, _| panel.busy));
     }
 
     #[gpui::test]

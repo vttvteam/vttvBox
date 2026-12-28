@@ -1,5 +1,5 @@
 > Estado: aprobado (el usuario aprobó todos los documentos el 2026-12-24)
-> Última actualización: 2026-12-24
+> Última actualización: 2026-12-28
 > Modo: new-feature
 
 # Requisitos: ubicación de los archivos
@@ -10,6 +10,11 @@
 
 Configuración debe mostrar dónde se guardan los datos y dónde lo descargado, y permitir elegir otra carpeta para lo descargado, con una ruta por defecto a la que se puede volver.
 Fuente: declaración del usuario (2026-12-24): la aplicación debe mostrar dónde se almacenan las cosas, con cada opción opcional y una ruta por defecto.
+
+### RF-39: Borrar los datos guardados
+
+Configuración debe permitir devolver el perfil activo a sus valores predeterminados y borrar todos los datos de la aplicación, en modo normal o portable y en cualquier sistema.
+Fuente: petición del usuario (2026-12-28), que aprobó las dos acciones por separado.
 
 ## No funcionales
 

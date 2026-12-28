@@ -95,7 +95,8 @@ pub struct CatalogView {
     addons: Entity<AddonsPanel>,
     /// Panel del proveedor de metadatos, en Configuración.
     pub(crate) metadata: Entity<settings::metadata::MetadataPanel>,
-    storage: Entity<settings::storage::StoragePanel>,
+    /// Sección Almacenamiento de Configuración.
+    pub(crate) storage: Entity<settings::storage::StoragePanel>,
     home_scroll: ScrollHandle,
     /// Fichas de los títulos de Inicio; se piden después de medir la conexión (`art_ready`).
     art: home::Art,
@@ -172,7 +173,12 @@ impl CatalogView {
         let setup = store.as_ref().ok().and_then(|s| s.setup.clone());
         let storage = store.as_ref().ok().and_then(|store| store.storage.clone());
         let images = setup.as_ref().and_then(|setup| setup.images.clone());
-        let storage = cx.new(|_| settings::storage::StoragePanel::new(storage).with_images(images));
+        let profiles = store.as_ref().ok().map(|store| store.profiles.clone());
+        let storage = cx.new(|_| {
+            settings::storage::StoragePanel::new(storage)
+                .with_images(images)
+                .with_profile(profiles, &profile)
+        });
         let metadata = cx.new(|cx| settings::metadata::MetadataPanel::new(setup, cx));
         let (addons, streams, settings, progress) = match store {
             Ok(store) => (

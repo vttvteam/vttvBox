@@ -23,8 +23,21 @@ pub struct Places {
     pub downloads_changed: bool,
     /// La elegida no estaba al abrir y se usa la predeterminada.
     pub downloads_missing: bool,
-    /// Carpeta del sistema donde quedan datos sin usar en modo portable.
+    /// Carpeta del otro modo, si quedan en ella datos sin usar.
     pub left: Option<PathBuf>,
+    /// Carpetas con archivos temporales que ahora no se alcanzan, por un disco desconectado.
+    pub away: Vec<PathBuf>,
+    /// Qué quedó sin borrar al abrir, si se pidió borrar todo y no se pudo.
+    pub unwiped: Option<Unwiped>,
+}
+
+/// Lo que no se pudo borrar tras pedir el borrado de todos los datos (AD-184).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unwiped {
+    /// La base de datos estaba en uso: no se borró nada.
+    Everything,
+    /// Se borró lo demás y quedan estos archivos o carpetas.
+    Files(Vec<PathBuf>),
 }
 
 /// Por qué no se ha hecho un cambio de modo al abrir la aplicación (AD-144).
@@ -68,6 +81,13 @@ pub trait StoragePlaces: Send + Sync {
     /// ya tiene una carpeta ajena con ese nombre y [`StorageError::Storage`] si no se puede
     /// guardar la elección.
     fn set_downloads(&self, dir: Option<&Path>) -> Result<(), StorageError>;
+    /// Pide borrar todos los datos al volver a abrir, sin cambiar de modo.
+    ///
+    /// # Errors
+    ///
+    /// [`StorageError::NotWritable`] si no se puede cancelar un cambio de modo pedido y
+    /// [`StorageError::Storage`] si no se puede anotar la petición.
+    fn request_wipe(&self) -> Result<(), StorageError>;
 }
 
 /// Caso de uso de las carpetas de la aplicación.
@@ -110,6 +130,15 @@ impl ManageStorage {
         Ok(())
     }
 
+    /// Pide borrar todos los datos al volver a abrir (HU-136).
+    ///
+    /// # Errors
+    ///
+    /// Los de [`StoragePlaces::request_wipe`].
+    pub fn request_wipe(&self) -> Result<(), StorageError> {
+        self.places.request_wipe()
+    }
+
     /// Las imágenes de una carpeta que se va a dejar no se quedan ocupando sitio.
     fn keep_or_drop_images(&self) {
         let places = self.places();
@@ -149,6 +178,9 @@ mod tests {
             places.downloads_chosen = dir.map(Path::to_path_buf);
             Ok(())
         }
+        fn request_wipe(&self) -> Result<(), StorageError> {
+            Err(StorageError::NotWritable)
+        }
     }
 
     #[derive(Default)]
@@ -184,6 +216,7 @@ mod tests {
         storage.set_downloads(None).unwrap();
         assert_eq!(limit(), full);
 
+        assert_eq!(storage.request_wipe(), Err(StorageError::NotWritable));
         let refused = storage.set_downloads(Some(Path::new("ajena")));
         assert_eq!(refused, Err(StorageError::Taken));
         assert_eq!(limit(), full);
