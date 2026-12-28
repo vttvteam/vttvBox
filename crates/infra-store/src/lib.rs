@@ -19,7 +19,7 @@ pub use home::DiskHome;
 pub use images::DiskImages;
 pub use locations::{DiskPlaces, Locations, Session};
 
-use application::{AddonError, AddonStore};
+use application::{AddonError, AddonStore, Contents};
 use domain::Addon;
 use rusqlite::Connection;
 use std::path::Path;
@@ -50,6 +50,31 @@ impl SqliteStore {
         Ok(Self {
             conn: Mutex::new(conn),
         })
+    }
+
+    /// Cuenta lo guardado entre todos los perfiles. Un título repetido cuenta una vez.
+    fn contents(&self) -> Result<Contents, AddonError> {
+        self.conn()
+            .map_err(storage)?
+            .query_row(
+                "WITH titles AS (
+                    SELECT title_kind, title_id FROM library_entries
+                    UNION SELECT title_kind, title_id FROM collection_titles
+                    UNION SELECT title_kind, title_id FROM playback_progress)
+                 SELECT (SELECT count(*) FROM profiles), (SELECT count(*) FROM addons),
+                    (SELECT count(*) FROM titles WHERE title_kind = 'movie'),
+                    (SELECT count(*) FROM titles WHERE title_kind = 'series')",
+                [],
+                |row| {
+                    Ok(Contents {
+                        profiles: row.get(0)?,
+                        addons: row.get(1)?,
+                        movies: row.get(2)?,
+                        series: row.get(3)?,
+                    })
+                },
+            )
+            .map_err(storage)
     }
 
     /// Toma la conexión. Falla solo si otro hilo entró en pánico mientras la usaba.
@@ -169,6 +194,87 @@ mod tests {
     pub(super) fn schema_version(conn: &Connection) -> i32 {
         conn.pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap()
+    }
+
+    /// Recorre el esquema para que una tabla o columna nueva del perfil no se quede sin borrar.
+    #[test]
+    fn resetting_a_profile_leaves_it_as_new_and_keeps_the_others() {
+        with_temp_db("reset", |path| {
+            let store = Arc::new(SqliteStore::open(path).unwrap());
+            let profiles = ManageProfiles::new(store.clone());
+            let ana = profiles.create("Ana").unwrap();
+            let luis = profiles.create("Luis").unwrap();
+            let nueva = profiles.create("Nueva").unwrap();
+            store.save(&addon("http://a", "A")).unwrap();
+            let conn = store.conn().unwrap();
+            for id in [ana.id.0, luis.id.0] {
+                conn.execute_batch(&format!(
+                    "UPDATE profiles SET language = 'en', subtitles = 'es-419',
+                        subtitle_alternative = 'es-es', source_prefs = '{{}}',
+                        playback_settings = '[]', audio_priorities = '[1]' WHERE id = {id};
+                     INSERT INTO library_entries (profile_id, list, title_kind, title_id, name)
+                        VALUES ({id}, 'favorites', 'movie', '1', 'Película');
+                     INSERT INTO playback_progress (profile_id, title_kind, title_id, name,
+                        position_secs, updated_at_ms) VALUES ({id}, 'movie', '1', 'Película', 5, 1);
+                     INSERT INTO collections (id, profile_id, name) VALUES ({id}, {id}, 'Lista');
+                     INSERT INTO collection_titles (collection_id, title_kind, title_id, name)
+                        VALUES ({id}, 'movie', '1', 'Película');"
+                ))
+                .unwrap();
+            }
+            let list = |sql: &str| -> Vec<String> {
+                let mut query = conn.prepare(sql).unwrap();
+                let rows = query.query_map([], |row| row.get(0)).unwrap();
+                rows.collect::<Result<_, _>>().unwrap()
+            };
+            let count =
+                |sql: String| -> i64 { conn.query_row(&sql, [], |row| row.get(0)).unwrap() };
+            let tables = list(
+                "SELECT m.name FROM sqlite_schema m JOIN pragma_table_info(m.name) c
+                 WHERE m.type = 'table' AND c.name = 'profile_id'",
+            );
+            assert_eq!(tables.len(), 3, "{tables:?}");
+            let columns = list(
+                "SELECT name FROM pragma_table_info('profiles') WHERE name NOT IN ('id', 'name')",
+            );
+            let same = |a: i64, b: i64, column: &str| {
+                count(format!(
+                    "SELECT (SELECT {column} FROM profiles WHERE id = {a})
+                         IS (SELECT {column} FROM profiles WHERE id = {b})"
+                )) == 1
+            };
+            for column in &columns {
+                assert!(!same(ana.id.0, nueva.id.0, column), "{column} sin rellenar");
+            }
+
+            let rows_only_of_luis = |id: i64| {
+                for table in &tables {
+                    let rows = count(format!(
+                        "SELECT count(*) FROM {table} WHERE profile_id = {id}"
+                    ));
+                    assert_eq!(rows, i64::from(id != ana.id.0), "{table}");
+                }
+            };
+            // Otra conexión: la de `store` la tiene la prueba.
+            let other = ManageProfiles::new(Arc::new(SqliteStore::open(path).unwrap()));
+            other.reset(ana.id).unwrap();
+            for column in &columns {
+                assert!(same(ana.id.0, nueva.id.0, column), "{column}");
+                assert!(!same(luis.id.0, nueva.id.0, column), "{column}");
+            }
+            rows_only_of_luis(ana.id.0);
+            rows_only_of_luis(luis.id.0);
+            assert_eq!(count("SELECT count(*) FROM collection_titles".into()), 1);
+            assert_eq!(count("SELECT count(*) FROM addons".into()), 1);
+            assert_eq!(
+                list("SELECT name FROM profiles ORDER BY id"),
+                ["Ana", "Luis", "Nueva"]
+            );
+            assert_eq!(
+                other.reset(domain::ProfileId(99)),
+                Err(ProfileError::NotFound)
+            );
+        });
     }
 
     #[test]

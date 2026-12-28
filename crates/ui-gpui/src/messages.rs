@@ -104,6 +104,21 @@ pub fn stalled(reason: Stalled) -> &'static str {
     }
 }
 
+/// Fallo al restablecer un perfil.
+pub const RESET_PROFILE: &str = "No se pudo restablecer el perfil. No se borró nada.";
+/// Fallo al pedir el borrado de todos los datos.
+pub const WIPE: &str = "No se pudieron borrar los datos. Inténtalo de nuevo.";
+/// La clave de TMDB no se pudo quitar antes del borrado.
+pub const WIPE_KEY: &str = "No se pudo quitar la clave de TMDB del almacén de credenciales del sistema. Todavía no se borró nada. Vuelve a pulsar «Borrar y reiniciar» para borrar el resto.";
+
+/// La aplicación no se cerró al pedir que se reinicie.
+pub const WIPE_RESTART: &str =
+    "No se pudo reiniciar vttvBox. Ciérrala: los datos se borrarán la próxima vez que se abra.";
+/// Se pidió borrar todo y la base de datos estaba en uso.
+pub const WIPE_BUSY: &str = "No se borraron los datos: están en uso. Solo se quitó la clave de TMDB, si había una guardada. Cierra las demás ventanas de vttvBox e inténtalo de nuevo.";
+/// Se borró todo menos lo que se nombra a continuación.
+pub const WIPE_LEFT: &str = "Quedaron archivos sin borrar. Bórralos a mano:";
+
 /// Texto para un fallo al elegir dónde va lo descargado.
 pub fn downloads_folder(error: &StorageError) -> &'static str {
     match error {

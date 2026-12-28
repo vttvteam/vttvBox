@@ -1,5 +1,5 @@
 > Estado: aprobado
-> Última actualización: 2026-12-27
+> Última actualización: 2026-12-28
 > Modo: new-project
 
 # Arquitectura
@@ -244,6 +244,9 @@ Según ISO/IEC/IEEE 42010. La lista la propuso el asistente a partir de `00-cont
 - [AD-181](features/prioridades-de-idiomas/decisiones.md#ad-181-ordenar-audios-con-subtítulos-propios) Ordenar audios con subtítulos propios
 - [AD-182](features/menu-de-reproduccion/decisiones.md#ad-182-mostrar-un-selector-por-ajuste-de-vídeo) Mostrar un selector por ajuste de vídeo
 - [AD-183](features/menu-de-reproduccion/decisiones.md#ad-183-compactar-los-límites-de-transferencia) Compactar los límites de transferencia
+- [AD-184](features/ubicacion-de-los-archivos/decisiones.md#ad-184-el-borrado-total-se-hace-al-arrancar-y-una-sola-vez) El borrado total se hace al arrancar y una sola vez
+- [AD-185](features/ubicacion-de-los-archivos/decisiones.md#ad-185-el-espacio-se-mide-por-archivos-y-lo-guardado-se-cuenta) El espacio se mide por archivos y lo guardado se cuenta
+- [AD-186](features/ubicacion-de-los-archivos/decisiones.md#ad-186-cada-disco-se-lee-con-fs4-y-se-distingue-por-el-sistema) Cada disco se lee con fs4 y se distingue por el sistema
 - [AD-187](features/interfaz-adaptativa/decisiones.md#ad-187-el-anillo-de-foco-lleva-siempre-una-línea-oscura-por-dentro) El anillo de foco lleva siempre una línea oscura por dentro
 - [AD-188](features/descarga-de-series/decisiones.md#ad-188-la-fuente-de-cada-episodio-se-decide-en-application-antes-de-descargar) La fuente de cada episodio se decide en `application` antes de descargar
 - [AD-189](features/descarga-de-series/decisiones.md#ad-189-un-episodio-es-una-descarga-más-con-su-temporada-y-su-número) Un episodio es una descarga más, con su temporada y su número

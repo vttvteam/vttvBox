@@ -97,7 +97,10 @@ pub struct CatalogView {
     addons: Entity<AddonsPanel>,
     /// Panel del proveedor de metadatos, en Configuración.
     pub(crate) metadata: Entity<settings::metadata::MetadataPanel>,
-    storage: Entity<settings::storage::StoragePanel>,
+    /// Sección Almacenamiento de Configuración.
+    pub(crate) storage: Entity<settings::storage::StoragePanel>,
+    /// Almacenamiento está a la vista: al entrar se mide otra vez (HU-137).
+    storage_shown: bool,
     home_scroll: ScrollHandle,
     /// Fichas de los títulos de Inicio; se piden después de medir la conexión (`art_ready`).
     art: home::Art,
@@ -183,7 +186,12 @@ impl CatalogView {
             }
             cx.set_global(crate::movie_view::download::Downloads(downloads));
         }
-        let storage = cx.new(|_| settings::storage::StoragePanel::new(storage).with_images(images));
+        let profiles = store.as_ref().ok().map(|store| store.profiles.clone());
+        let storage = cx.new(|_| {
+            settings::storage::StoragePanel::new(storage)
+                .with_images(images)
+                .with_profile(profiles, &profile)
+        });
         let metadata = cx.new(|cx| settings::metadata::MetadataPanel::new(setup, cx));
         let (addons, streams, settings, progress) = match store {
             Ok(store) => (
@@ -252,6 +260,7 @@ impl CatalogView {
             addons,
             metadata,
             storage,
+            storage_shown: false,
             home_scroll: ScrollHandle::new(),
             art: home::Art::new(),
             art_ready: false,
@@ -779,6 +788,12 @@ impl Render for CatalogView {
         for image in std::mem::take(&mut self.stale) {
             release(image, window, cx);
         }
+        let shown =
+            self.opened.is_none() && self.place() == (Destination::Settings, Section::Storage);
+        if shown && !self.storage_shown {
+            self.storage.update(cx, |panel, cx| panel.measure(cx));
+        }
+        self.storage_shown = shown;
         let tv = self.mode == DisplayMode::Television;
         let playback = match &self.opened {
             Some(Opened::Movie(movie)) => movie.read(cx).playback(),

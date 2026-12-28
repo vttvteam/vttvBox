@@ -1098,6 +1098,10 @@ mod tests {
             self.0.lock().unwrap().1.retain(|p| p.id != id);
             Ok(())
         }
+
+        fn reset(&self, id: ProfileId) -> Result<(), ProfileError> {
+            self.set_preferences(id, Preferences::default()).map(drop)
+        }
     }
 
     /// Servicio con perfiles ya guardados, también más de los que se pueden crear.

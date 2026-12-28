@@ -1,5 +1,5 @@
 > Estado: aprobado (el usuario aprobó todos los documentos el 2026-12-24)
-> Última actualización: 2026-12-24
+> Última actualización: 2026-12-28
 > Modo: new-feature
 
 # Plan: ubicación de los archivos
@@ -9,11 +9,13 @@
 1. HU-99.
 2. HU-100.
 3. HU-103.
+4. HU-135.
+5. HU-136.
+6. HU-137.
 
 ## Fuera de esta feature
 
 - Elegir una carpeta cualquiera para la base de datos. Lo que se pidió evitar, AppData, lo resuelve el modo portable, y SQLite puede dañarse en una carpeta de red o sincronizada.
-- Mostrar cuánto ocupa cada carpeta.
 
 ## Pendiente de verificar
 
@@ -29,3 +31,7 @@
 ## Autorización
 
 Autorizado al agente (2026-12-24): documentar, implementar, hacer commit y push a `develop`. Reservado al usuario: revisar este corte y el pull request a `main`.
+
+El 2026-12-28 el usuario aprobó HU-135 y HU-136 y pidió desarrollarlas en `develop`. El mismo día autorizó el commit en `develop`. El push y el pull request de este corte no están autorizados todavía.
+
+El 2026-12-28 el usuario aprobó la maqueta y la historia HU-137 y pidió desarrollarla. Su commit, el push y el pull request no están autorizados todavía.

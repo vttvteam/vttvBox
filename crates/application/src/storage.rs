@@ -23,8 +23,62 @@ pub struct Places {
     pub downloads_changed: bool,
     /// La elegida no estaba al abrir y se usa la predeterminada.
     pub downloads_missing: bool,
-    /// Carpeta del sistema donde quedan datos sin usar en modo portable.
+    /// Carpeta del otro modo, si quedan en ella datos sin usar.
     pub left: Option<PathBuf>,
+    /// Carpetas con archivos temporales que ahora no se alcanzan, por un disco desconectado.
+    pub away: Vec<PathBuf>,
+    /// Qué quedó sin borrar al abrir, si se pidió borrar todo y no se pudo.
+    pub unwiped: Option<Unwiped>,
+}
+
+/// Lo que no se pudo borrar tras pedir el borrado de todos los datos (AD-184).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unwiped {
+    /// La base de datos estaba en uso: no se borró nada.
+    Everything,
+    /// Se borró lo demás y quedan estos archivos o carpetas.
+    Files(Vec<PathBuf>),
+}
+
+/// Cuánto ocupa la aplicación en el equipo, en bytes. `None` es lo que no se pudo medir.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Usage {
+    /// El programa y la biblioteca del reproductor que lo acompaña.
+    pub app: Option<u64>,
+    /// Las imágenes de catálogo guardadas.
+    pub images: Option<u64>,
+    /// El vídeo temporal de los torrents.
+    pub video: Option<u64>,
+    /// La base de datos, sus copias y el último Inicio.
+    pub data: Option<u64>,
+    /// Qué hay en la base de datos.
+    pub contents: Option<Contents>,
+    /// Los discos donde hay algo de la aplicación.
+    pub disks: Vec<Disk>,
+}
+
+/// Un disco con archivos de la aplicación.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Disk {
+    /// Como lo llama el sistema: `C:`, `/` o `/media/usb`.
+    pub name: String,
+    /// Lo que ocupa en él la aplicación, en bytes.
+    pub ours: u64,
+    /// Capacidad y espacio libre, en bytes; `None` si no se pudo leer.
+    pub space: Option<(u64, u64)>,
+}
+
+/// Cuántas cosas hay guardadas entre todos los perfiles.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Contents {
+    /// Perfiles creados.
+    pub profiles: u32,
+    /// Addons instalados.
+    pub addons: u32,
+    /// Películas distintas en bibliotecas, colecciones y progreso.
+    pub movies: u32,
+    /// Series distintas en bibliotecas, colecciones y progreso.
+    pub series: u32,
 }
 
 /// Por qué no se ha hecho un cambio de modo al abrir la aplicación (AD-144).
@@ -54,6 +108,8 @@ pub enum StorageError {
 pub trait StoragePlaces: Send + Sync {
     /// Las carpetas en uso y las elegidas.
     fn places(&self) -> Places;
+    /// Mide lo que ocupa la aplicación. Recorre el disco: puede tardar.
+    fn usage(&self) -> Usage;
     /// Pide guardar los datos junto a la aplicación, o en la carpeta del sistema.
     ///
     /// # Errors
@@ -72,6 +128,13 @@ pub trait StoragePlaces: Send + Sync {
     fn free_space(&self) -> Option<u64> {
         None
     }
+    /// Pide borrar todos los datos al volver a abrir, sin cambiar de modo.
+    ///
+    /// # Errors
+    ///
+    /// [`StorageError::NotWritable`] si no se puede cancelar un cambio de modo pedido y
+    /// [`StorageError::Storage`] si no se puede anotar la petición.
+    fn request_wipe(&self) -> Result<(), StorageError>;
 }
 
 /// Caso de uso de las carpetas de la aplicación.
@@ -97,6 +160,11 @@ impl ManageStorage {
         self.places.free_space()
     }
 
+    /// Mide lo que ocupa la aplicación (HU-137). Recorre el disco: puede tardar.
+    pub fn usage(&self) -> Usage {
+        self.places.usage()
+    }
+
     /// Activa o quita el modo portable al volver a abrir.
     ///
     /// # Errors
@@ -117,6 +185,15 @@ impl ManageStorage {
         self.places.set_downloads(dir)?;
         self.keep_or_drop_images();
         Ok(())
+    }
+
+    /// Pide borrar todos los datos al volver a abrir (HU-136).
+    ///
+    /// # Errors
+    ///
+    /// Los de [`StoragePlaces::request_wipe`].
+    pub fn request_wipe(&self) -> Result<(), StorageError> {
+        self.places.request_wipe()
     }
 
     /// Las imágenes de una carpeta que se va a dejar no se quedan ocupando sitio.
@@ -145,6 +222,12 @@ mod tests {
         fn places(&self) -> Places {
             self.0.lock().unwrap().clone()
         }
+        fn usage(&self) -> Usage {
+            Usage {
+                data: Some(7),
+                ..Usage::default()
+            }
+        }
         fn set_portable(&self, on: bool) -> Result<(), StorageError> {
             self.0.lock().unwrap().portable_next = on;
             Ok(())
@@ -157,6 +240,9 @@ mod tests {
             places.downloads_changed = dir.is_some();
             places.downloads_chosen = dir.map(Path::to_path_buf);
             Ok(())
+        }
+        fn request_wipe(&self) -> Result<(), StorageError> {
+            Err(StorageError::NotWritable)
         }
     }
 
@@ -193,6 +279,8 @@ mod tests {
         storage.set_downloads(None).unwrap();
         assert_eq!(limit(), full);
 
+        assert_eq!(storage.usage().data, Some(7));
+        assert_eq!(storage.request_wipe(), Err(StorageError::NotWritable));
         let refused = storage.set_downloads(Some(Path::new("ajena")));
         assert_eq!(refused, Err(StorageError::Taken));
         assert_eq!(limit(), full);
