@@ -1,7 +1,7 @@
 //! Sección Almacenamiento (HU-98 a HU-100, HU-135 a HU-137): cuánto ocupa todo, dónde se
 //! guarda, cómo cambiarlo y cómo borrarlo.
 
-use super::{group, label, note, rows, switch};
+use super::{checkbox, group, label, note, rows, switch};
 use crate::input::{self, Spot};
 use crate::theme;
 use crate::widgets::button::{RING_ROOM, button};
@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 
 const RESET: &str = "storage-reset";
 const WIPE: &str = "storage-wipe";
+const WIPE_FILMS: &str = "storage-wipe/films";
 /// Lo que se espera a que la aplicación se cierre para reiniciarse.
 const RESTART_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -63,6 +64,8 @@ pub struct StoragePanel {
     refused: Option<&'static str>,
     /// Ya se avisó de que la clave de TMDB no se puede quitar: se borra el resto.
     keep_key: bool,
+    /// El borrado total incluye lo descargado. Sin marcar cada vez que se pregunta.
+    wipe_films: bool,
     /// Lo que ocupa la aplicación; `None` hasta la primera medida.
     usage: Option<Usage>,
     /// Medida en curso. Al empezar otra se descarta.
@@ -83,6 +86,7 @@ impl StoragePanel {
             asking: None,
             refused: None,
             keep_key: false,
+            wipe_films: false,
             usage: None,
             measuring: None,
         }
@@ -127,6 +131,7 @@ impl StoragePanel {
         self.asking = Some(asking);
         self.refused = None;
         self.keep_key = false;
+        self.wipe_films = false;
         input::open_dialog(asking.dialog(), cx);
         cx.notify();
     }
@@ -177,7 +182,7 @@ impl StoragePanel {
             return;
         };
         self.busy = true;
-        let keep_key = self.keep_key;
+        let (keep_key, films) = (self.keep_key, self.wipe_films);
         cx.spawn(async move |this, cx| {
             let key = if keep_key {
                 Ok(())
@@ -187,7 +192,7 @@ impl StoragePanel {
             let done = match key {
                 Ok(()) => cx
                     .background_executor()
-                    .spawn(async move { service.request_wipe() })
+                    .spawn(async move { service.request_wipe(films) })
                     .await
                     .map_err(|error| {
                         tracing::warn!(%error, "no se pudo pedir el borrado");
@@ -294,7 +299,6 @@ impl StoragePanel {
             Asking::Everything => {
                 let mut lines = vec![
                     "Se borran todos los perfiles, los addons, los ajustes, los archivos temporales y la clave de TMDB guardada. vttvBox se reinicia.".to_owned(),
-                    "No se borran las películas ni las series descargadas, pero salen de «Descargas».".into(),
                     "Esta acción no se puede deshacer.".into(),
                 ];
                 if let Some(dir) = &places.left {
@@ -319,6 +323,26 @@ impl StoragePanel {
             .gap_2()
             .text_color(theme::text_secondary())
             .children(lines.into_iter().map(|line| div().child(line)))
+            .children((asking == Asking::Everything).then(|| {
+                checkbox(
+                    WIPE_FILMS,
+                    WIPE,
+                    "Borrar también las descargas",
+                    Some(
+                        "Sin marcar, solo salen de «Descargas». Las guardadas en otra carpeta no se borran.",
+                    ),
+                    self.wipe_films,
+                    cx,
+                    |this: &mut Self, cx| {
+                        // Con el borrado en curso ya no cambia nada.
+                        if !this.busy {
+                            this.wipe_films = !this.wipe_films;
+                            cx.notify();
+                        }
+                    },
+                )
+                .text_color(theme::text())
+            }))
             .into_any_element();
         let modal = modal(
             asking.dialog(),
@@ -939,13 +963,13 @@ mod tests {
             places.downloads_changed = dir.is_some();
             Ok(())
         }
-        fn request_wipe(&self) -> Result<(), StorageError> {
+        fn request_wipe(&self, films: bool) -> Result<(), StorageError> {
             let mut places = self.0.lock().unwrap();
             // La primera falla, como con el disco lleno.
             match places.unwiped.take() {
                 Some(_) => Err(StorageError::NotWritable),
                 None => {
-                    places.data = "borrado pedido".into();
+                    places.data = format!("borrado pedido: {films}").into();
                     Ok(())
                 }
             }
@@ -1077,13 +1101,20 @@ mod tests {
         assert_eq!(preferences(), domain::Preferences::default());
         assert_eq!(*resets.lock().unwrap(), 1);
 
-        // Si no se puede pedir, el diálogo sigue y lo dice; al repetir, reinicia.
+        // CA-136.9: la casilla empieza sin marcar cada vez.
         press("storage/wipe", cx);
+        press(WIPE_FILMS, cx);
+        assert!(panel.read_with(cx, |panel, _| panel.wipe_films));
+        press("collection-dialog/cancel", cx);
+        press("storage/wipe", cx);
+        assert!(!panel.read_with(cx, |panel, _| panel.wipe_films));
+        press(WIPE_FILMS, cx);
+        // Si no se puede pedir, el diálogo sigue y lo dice; al repetir, reinicia.
         press("collection-dialog/submit", cx);
         let refused = |cx: &gpui::VisualTestContext| panel.read_with(cx, |panel, _| panel.refused);
         assert_eq!(refused(cx), Some(crate::messages::WIPE));
         press("collection-dialog/submit", cx);
-        assert_eq!(fake.places().data, PathBuf::from("borrado pedido"));
+        assert_eq!(fake.places().data, PathBuf::from("borrado pedido: true"));
         assert!(panel.read_with(cx, |panel, _| panel.busy));
         // Si la ventana no se cierra, el diálogo no se queda bloqueado.
         cx.executor().advance_clock(RESTART_WAIT);

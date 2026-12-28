@@ -82,6 +82,9 @@ Cubre: RF-39 y RNF-11.3.
 6. CA-136.6: Si no se puede quitar la clave de TMDB del almacén del sistema, se avisa antes de borrar nada y se puede continuar sin quitarla.
 7. CA-136.7: Funciona en Windows, Linux y macOS.
 8. CA-136.8: Todo se alcanza con ratón, con teclado y con mando.
+9. CA-136.9: El diálogo ofrece borrar también las descargas, sin marcar cada vez que se abre. Sin marcar, las películas y series descargadas siguen en el disco y salen de «Descargas». Al marcarlo se borran las guardadas en la aplicación, y siguen las guardadas en otra carpeta y los archivos ajenos.
+
+**Ampliación pedida por el usuario el 2026-12-28.** CA-136.9.
 
 **Estado.** implementada, sin verificar (2026-12-28): faltan los criterios `blocked` de `docs/04-calidad.md`. Decisión AD-184.
 

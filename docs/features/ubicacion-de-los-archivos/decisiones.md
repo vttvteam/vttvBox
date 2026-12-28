@@ -38,6 +38,7 @@ Consequences:
 - Un cambio de modo pedido y sin aplicar se cancela.
 - La clave de TMDB se quita al confirmar, antes de reiniciar. Es una sola por cuenta del sistema: también deja de estar para otra copia de vttvBox del mismo equipo.
 - Lo descargado en un disco que no está conectado se queda en él, y el diálogo lo dice.
+- Las películas y series descargadas (AD-193) se conservan salvo que se marque su casilla, que empieza siempre sin marcar porque pueden costar horas de descarga (pedido por el usuario el 2026-12-28). Al marcarla se borran las carpetas con un id de IMDb dentro de `download`, con todo su contenido, también las que ya no estén en la lista. Las guardadas en una carpeta elegida y las del otro modo no se borran nunca.
 - Restablecer un perfil es una transacción de la base de datos y no necesita reiniciar. Los datos comunes a los perfiles, como los idiomas comprobados de cada fuente, se conservan.
 Status: active
 

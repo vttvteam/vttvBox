@@ -128,13 +128,14 @@ pub trait StoragePlaces: Send + Sync {
     fn free_space(&self) -> Option<u64> {
         None
     }
-    /// Pide borrar todos los datos al volver a abrir, sin cambiar de modo.
+    /// Pide borrar todos los datos al volver a abrir, sin cambiar de modo. Con `films`, también
+    /// las películas y series descargadas en la aplicación.
     ///
     /// # Errors
     ///
     /// [`StorageError::NotWritable`] si no se puede cancelar un cambio de modo pedido y
     /// [`StorageError::Storage`] si no se puede anotar la petición.
-    fn request_wipe(&self) -> Result<(), StorageError>;
+    fn request_wipe(&self, films: bool) -> Result<(), StorageError>;
 }
 
 /// Caso de uso de las carpetas de la aplicación.
@@ -187,13 +188,13 @@ impl ManageStorage {
         Ok(())
     }
 
-    /// Pide borrar todos los datos al volver a abrir (HU-136).
+    /// Pide borrar todos los datos al volver a abrir (HU-136), y con `films` lo descargado.
     ///
     /// # Errors
     ///
     /// Los de [`StoragePlaces::request_wipe`].
-    pub fn request_wipe(&self) -> Result<(), StorageError> {
-        self.places.request_wipe()
+    pub fn request_wipe(&self, films: bool) -> Result<(), StorageError> {
+        self.places.request_wipe(films)
     }
 
     /// Las imágenes de una carpeta que se va a dejar no se quedan ocupando sitio.
@@ -241,7 +242,7 @@ mod tests {
             places.downloads_chosen = dir.map(Path::to_path_buf);
             Ok(())
         }
-        fn request_wipe(&self) -> Result<(), StorageError> {
+        fn request_wipe(&self, _: bool) -> Result<(), StorageError> {
             Err(StorageError::NotWritable)
         }
     }
@@ -280,7 +281,7 @@ mod tests {
         assert_eq!(limit(), full);
 
         assert_eq!(storage.usage().data, Some(7));
-        assert_eq!(storage.request_wipe(), Err(StorageError::NotWritable));
+        assert_eq!(storage.request_wipe(false), Err(StorageError::NotWritable));
         let refused = storage.set_downloads(Some(Path::new("ajena")));
         assert_eq!(refused, Err(StorageError::Taken));
         assert_eq!(limit(), full);

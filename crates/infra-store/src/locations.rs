@@ -1,5 +1,6 @@
 //! Dónde guarda la aplicación cada cosa: la única fuente de sus rutas (AD-141 a AD-144).
 
+use crate::downloads::checked;
 use crate::{DiskDownloads, SqliteStore, profiles};
 use application::{Disk, Places, Stalled, StorageError, StoragePlaces, Unwiped, Usage};
 use rusqlite::{Connection, OpenFlags};
@@ -36,6 +37,8 @@ const TORRENTS_KEY: &str = "torrents_dir";
 /// En la tabla de preferencias: el próximo arranque borra todo antes de abrir nada. Guarda la
 /// carpeta de lo descargado que estaba en uso, y desaparece con la base de datos (AD-184).
 const WIPE_KEY: &str = "wipe_downloads";
+/// Si ese borrado incluye las películas y series descargadas. Se escribe en cada petición.
+const WIPE_FILMS_KEY: &str = "wipe_films";
 
 /// Las carpetas que ofrece el equipo. No crea ni lee nada hasta [`Locations::prepare`].
 #[derive(Clone)]
@@ -210,6 +213,7 @@ impl Locations {
         let saved = |key| saved_dir(&conn, key);
         let used = saved(WIPE_KEY)?;
         let (chosen, torrents) = (saved(DOWNLOADS_KEY), saved(TORRENTS_KEY));
+        let films = saved(WIPE_FILMS_KEY).is_some();
         drop(conn);
         if let Err(error) = set_aside(&db, &session.data.join(format!("{DB_FILE}.tmp"))) {
             tracing::error!(%error, "no se pudieron borrar los datos");
@@ -237,7 +241,7 @@ impl Locations {
             dirs.push(&session.cache);
         }
         for dir in dirs {
-            for path in ours_in(dir) {
+            for path in entries_in(dir, is_ours) {
                 let done = remove(&path);
                 check(path, done);
             }
@@ -245,6 +249,15 @@ impl Locations {
                 let done = fs::remove_dir_all(&path);
                 check(path, done);
             }
+        }
+        if films {
+            let dir = session.data.join(FILMS);
+            for path in entries_in(&dir, |name| checked(name).is_ok()) {
+                let done = fs::remove_dir_all(&path);
+                check(path, done);
+            }
+            // Con algo dentro, la carpeta se queda.
+            let _ = fs::remove_dir(&dir);
         }
         // La elegida puede ser otra que la que estaba en uso, si aún no se había reiniciado.
         let chosen = chosen.map(|dir| dir.join(DOWNLOADS_DIR));
@@ -306,11 +319,11 @@ fn set_aside(db: &Path, aside: &Path) -> io::Result<()> {
     })
 }
 
-/// Los archivos sueltos que la aplicación crea en `dir`, y ninguno más.
-fn ours_in(dir: &Path) -> Vec<PathBuf> {
+/// Lo que hay en `dir` con un nombre que cumple `ours`.
+fn entries_in(dir: &Path, ours: fn(&str) -> bool) -> Vec<PathBuf> {
     let entries = fs::read_dir(dir).into_iter().flatten().flatten();
     entries
-        .filter(|entry| entry.file_name().to_str().is_some_and(is_ours))
+        .filter(|entry| entry.file_name().to_str().is_some_and(ours))
         .map(|entry| entry.path())
         .collect()
 }
@@ -787,12 +800,16 @@ impl StoragePlaces for DiskPlaces {
         self.store.save_setting(DOWNLOADS_KEY, text).map_err(failed)
     }
 
-    fn request_wipe(&self) -> Result<(), StorageError> {
+    fn request_wipe(&self, films: bool) -> Result<(), StorageError> {
         if self.locations.portable_next() != self.session.portable {
             self.set_portable(self.session.portable)?;
         }
         // Una ruta que no es texto no se puede anotar: su carpeta se queda.
         let used = self.downloads.to_str().unwrap_or(".");
+        let films = if films { "1" } else { "" };
+        self.store
+            .save_setting(WIPE_FILMS_KEY, films)
+            .map_err(failed)?;
         self.store.save_setting(WIPE_KEY, used).map_err(failed)
     }
 }
@@ -1229,7 +1246,7 @@ mod tests {
             ours.push(downloads);
             // Un cambio de modo pedido no se aplica al borrar.
             places.set_portable(!portable).unwrap();
-            places.request_wipe().unwrap();
+            places.request_wipe(false).unwrap();
             drop((places, store));
 
             let (places, store) = machine.start();
@@ -1342,11 +1359,36 @@ mod tests {
         let downloads = disk.join(DOWNLOADS_DIR);
         fs::create_dir_all(downloads.join(IMAGES)).unwrap();
         fs::write(downloads.join("mía.txt"), "mía").unwrap();
-        places.request_wipe().unwrap();
+        places.request_wipe(false).unwrap();
         drop((places, store));
         assert_eq!(machine.start().0.places().unwiped, None);
         assert!(!downloads.join(IMAGES).exists());
         assert!(downloads.join("mía.txt").exists() && downloads.join(OURS).exists());
+    }
+
+    /// CA-136.9: lo descargado se queda salvo que se pida, y nunca se va nada ajeno. Vale la última
+    /// petición.
+    #[test]
+    fn downloaded_films_are_wiped_only_when_asked() {
+        for asked in [false, true] {
+            let machine = Machine::new(&format!("wipe-films-{asked}"));
+            let (places, store) = machine.start();
+            let films = machine.0.join("sistema").join(FILMS);
+            for name in ["tt0063350", "tt1", "Mis vídeos"] {
+                fs::create_dir_all(films.join(name)).unwrap();
+                fs::write(films.join(name).join("vídeo.mp4"), "v").unwrap();
+            }
+            let chosen = machine.0.join("elegida").join("tt0063350");
+            fs::create_dir_all(&chosen).unwrap();
+            places.request_wipe(!asked).unwrap();
+            places.request_wipe(asked).unwrap();
+            drop((places, store));
+            assert_eq!(machine.start().0.places().unwiped, None);
+            for name in ["tt0063350", "tt1"] {
+                assert_eq!(films.join(name).exists(), !asked);
+            }
+            assert!(films.join("Mis vídeos").join("vídeo.mp4").exists() && chosen.exists());
+        }
     }
 
     #[test]
@@ -1354,7 +1396,7 @@ mod tests {
         let machine = Machine::new("wipe-busy");
         let (places, store) = machine.start();
         store.save(&addon("http://a", "A")).unwrap();
-        places.request_wipe().unwrap();
+        places.request_wipe(false).unwrap();
         drop((places, store));
         let data = machine.0.join("sistema");
         let ours = fill(&data);
@@ -1380,7 +1422,7 @@ mod tests {
         let machine = Machine::new("wipe-window");
         let (places, other) = machine.start();
         other.save(&addon("http://a", "A")).unwrap();
-        places.request_wipe().unwrap();
+        places.request_wipe(false).unwrap();
         let (places, store) = machine.start();
         assert_eq!(places.places().unwiped, Some(Unwiped::Everything));
         assert_eq!(names(&store), ["A"]);
@@ -1412,7 +1454,7 @@ mod tests {
         fs::create_dir_all(places.images()).unwrap();
         places.set_downloads(Some(&second)).unwrap();
         assert!(places.places().away.is_empty());
-        places.request_wipe().unwrap();
+        places.request_wipe(false).unwrap();
         drop((places, store));
         assert_eq!(machine.start().0.places().unwiped, None);
         assert!(!first.join(DOWNLOADS_DIR).exists() && !second.join(DOWNLOADS_DIR).exists());
@@ -1451,7 +1493,7 @@ mod tests {
         // Una carpeta con el nombre de un archivo no se deja borrar como tal.
         let stuck = cache.join("vttvbox-anterior-7.db");
         fs::create_dir(&stuck).unwrap();
-        places.request_wipe().unwrap();
+        places.request_wipe(false).unwrap();
         drop((places, store));
         let (places, store) = start();
         assert!(names(&store).is_empty());

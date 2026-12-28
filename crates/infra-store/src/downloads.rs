@@ -455,7 +455,7 @@ fn read(row: &Row<'_>) -> rusqlite::Result<Download> {
 }
 
 /// El id de IMDb nombra una carpeta: solo `tt` y cifras.
-fn checked(imdb: &str) -> Result<&str, DownloadError> {
+pub(crate) fn checked(imdb: &str) -> Result<&str, DownloadError> {
     let digits = imdb.strip_prefix("tt").unwrap_or_default();
     if (1..=20).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit()) {
         Ok(imdb)

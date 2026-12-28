@@ -24,7 +24,7 @@ Después, el corte `descarga-de-series`, ya aprobado en líneas generales por el
 
 ## Pendiente de decidir
 
-- Tras la fusión del 2026-12-28 con HU-136 y HU-137: si «Borrar todos los datos» debe ofrecer borrar también lo descargado, y añadir las descargas a «Espacio en disco», que ahora las cuenta como otros archivos.
+- Tras la fusión del 2026-12-28 con HU-137: añadir las descargas a «Espacio en disco», que ahora las cuenta como otros archivos.
 
 ## Riesgos
 
