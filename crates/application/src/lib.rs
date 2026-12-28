@@ -36,7 +36,7 @@ pub use collections::{
 pub use details::{MetadataError, MetadataProvider};
 pub use downloads::{
     DOWNLOAD_RESERVE, Download, DownloadError, DownloadState, DownloadStatus, DownloadStore,
-    Extras, LinkDownloader, ManageDownloads, NewDownload, Progress,
+    Extras, LinkDownloader, LiveReader, ManageDownloads, NewDownload, OpenFilm, Progress, Received,
 };
 pub use home::{HomeCache, SavedHome};
 pub use images::{IMAGE_CHOICES_MB, ImageCache, ImageSpace};

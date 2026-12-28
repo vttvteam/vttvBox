@@ -66,6 +66,11 @@ impl PlaybackProgress {
         }
     }
 
+    /// Olvida dónde retomar si es después de `limit`, y dice si lo hizo (CA-136.4).
+    pub fn drop_resume_after(&mut self, limit: f64) -> bool {
+        self.resume.take_if(|position| *position > limit).is_some()
+    }
+
     /// Retoma la posición pendiente y guarda el progreso cada cierto tiempo.
     pub fn update(&mut self, player: &dyn Player, info: &PlaybackInfo, now: Instant) {
         if matches!(info.state, PlaybackState::Playing | PlaybackState::Paused)

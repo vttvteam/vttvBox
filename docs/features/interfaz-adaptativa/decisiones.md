@@ -1150,3 +1150,14 @@ Decision: B, aprobada por el usuario. Sustituye la marca de AD-118 en las filas 
 Consequences:
 - Se conserva el estado accesible y el anillo de foco. Los episodios muestran «Visto» y las fuentes usan el indicador de rendimiento con el tiempo de respuesta.
 Status: active
+
+## AD-187: El anillo de foco lleva siempre una línea oscura por dentro
+
+Date: 2026-12-27
+Context: Con el teclado, el anillo claro no se distinguía sobre los botones marfil, como «Reproducir» en un diálogo. El anillo del mando ya llevaba esa línea.
+Alternatives considered:
+- A) Un anillo de otro color sobre marfil. Serían dos señales para lo mismo.
+- B) La línea oscura de 2 px del anillo del mando, también con el teclado. Es la separación que ya pide `diseno.md`.
+Decision: B, dentro de la aprobación general que el usuario dio a las recomendaciones de esta sesión.
+Consequences: el anillo se ve sobre cualquier fondo. Sobre superficies oscuras no cambia.
+Status: active

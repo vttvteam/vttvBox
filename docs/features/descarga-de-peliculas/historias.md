@@ -67,7 +67,7 @@ Cubre: RF-39.4.
 9. CA-135.9: Lo guardado con «Elegir carpeta…» sale de «Descargas» al terminar, tras decir en qué carpeta quedó: se quita con «Quitar de la lista» o al cerrar la aplicación, sin tocar el archivo.
 10. CA-135.10: Cada descarga terminada tiene «Abrir carpeta», que abre su carpeta en el explorador del sistema.
 
-**Estado.** implementada, sin verificar
+**Estado.** implementada, sin verificar (2026-12-27): falta observar los criterios `blocked` de `docs/04-calidad.md`.
 
 ## HU-136: Ver una película mientras se descarga
 
@@ -85,4 +85,4 @@ Cubre: RF-39.5.
 6. CA-136.6: Si la descarga está en pausa, detenida o en espera, «Reproducir» no aparece hasta que vuelva a estar en curso.
 7. CA-136.7: Si la descarga termina durante la reproducción, esta sigue sin cortes y el archivo queda completo.
 
-**Estado.** pendiente
+**Estado.** implementada, sin verificar (2026-12-27): falta observar los criterios `blocked` de `docs/04-calidad.md`.

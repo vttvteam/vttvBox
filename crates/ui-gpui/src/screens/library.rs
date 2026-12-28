@@ -21,7 +21,7 @@ use application::{
 };
 pub(super) use collections::DIALOG as COLLECTION_DIALOG;
 use domain::{Preferences, ProfileId, Title};
-pub(super) use downloads::DISCARD;
+pub(super) use downloads::{DISCARD, WATCH, play_key};
 use gpui::{
     App, Context, Div, FontWeight, Global, Image, ObjectFit, Rems, ScrollHandle, Window,
     accesskit::Role, div, img, prelude::*, px, rems,
@@ -503,6 +503,7 @@ impl Library {
             .children(self.removal.as_ref().map(|entry| self.confirm(entry, cx)))
             .children(self.collection_dialog(cx))
             .children(self.discard_dialog(cx))
+            .children(self.watch_dialog(cx))
     }
 
     fn saved_list(

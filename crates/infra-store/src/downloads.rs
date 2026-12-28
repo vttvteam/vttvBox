@@ -313,7 +313,12 @@ impl DownloadStore for DiskDownloads {
     }
 
     fn open(&self, download: &Download) -> Result<Box<dyn MediaSource>, DownloadError> {
-        let path = (self.file(download)).ok_or_else(|| storage("el archivo ya no está"))?;
+        let name = match download.state {
+            DownloadState::Done => download.file.clone(),
+            _ => partial_name(&download.file),
+        };
+        let path = self.folder(download)?.join(name);
+        // `File` comparte también el cambio de nombre: al terminar, la lectura sigue (AD-185).
         let file = fs::File::open(path).map_err(storage)?;
         let size = file.metadata().map_err(storage)?.len();
         Ok(Box::new(FileSource { file, size }))
@@ -566,9 +571,12 @@ mod tests {
                 }],
             };
             shelf.keep(&film, &extras).unwrap();
+            // CA-136.7: una lectura abierta antes de terminar sigue después del cambio de nombre.
+            let mut early = shelf.open(&film).unwrap();
             film.file = shelf.finish(&film).unwrap().0;
             film.state = DownloadState::Done;
             assert_eq!(shelf.extras(&film), extras);
+            assert_eq!(early.read(&mut [0; 9]).unwrap(), 9);
             film
         };
         let film = finished();

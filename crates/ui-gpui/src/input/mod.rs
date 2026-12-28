@@ -502,8 +502,8 @@ impl Spot {
 pub(crate) const RING: Pixels = px(2.5);
 /// Con el mando se mira desde lejos (CA-121.7).
 const PAD_RING: Pixels = px(4.);
-/// Línea oscura por dentro del anillo del mando, para que se vea sobre algo claro.
-const PAD_RING_EDGE: Pixels = px(2.);
+/// Línea oscura por dentro del anillo, para que se vea sobre algo claro, como un botón marfil.
+const RING_EDGE: Pixels = px(2.);
 
 /// Anillo sólido por dentro del elemento y con su forma: no mueve el diseño ni lo
 /// recorta el contenedor con desplazamiento. Usa el color del texto principal, distinto del acento de la
@@ -523,11 +523,11 @@ fn inner_line(width: Pixels, color: Rgba) -> BoxShadow {
     }
 }
 
-/// El anillo de lo elegido con el mando.
-fn pad_ring(mut style: StyleRefinement, border: Pixels) -> StyleRefinement {
+/// El anillo de lo que tiene el foco, separado del relleno.
+fn edged_ring(mut style: StyleRefinement, width: Pixels, border: Pixels) -> StyleRefinement {
     style.box_shadow = Some(vec![
-        inner_line(PAD_RING + PAD_RING_EDGE + border, crate::theme::video_bg()),
-        inner_line(PAD_RING + border, crate::theme::text()),
+        inner_line(width + RING_EDGE + border, crate::theme::video_bg()),
+        inner_line(width + border, crate::theme::text()),
     ]);
     style
 }
@@ -536,7 +536,7 @@ fn pad_ring(mut style: StyleRefinement, border: Pixels) -> StyleRefinement {
 pub(crate) fn chosen_ring(mut el: Stateful<Div>, chosen: bool) -> Stateful<Div> {
     if chosen {
         let style = std::mem::take(el.style());
-        *el.style() = pad_ring(style, px(0.));
+        *el.style() = edged_ring(style, PAD_RING, px(0.));
     }
     el
 }
@@ -570,8 +570,8 @@ pub(crate) fn focus_ring(mut el: Stateful<Div>, shown: Ring) -> Stateful<Div> {
     };
     match shown {
         Ring::Hidden => el,
-        Ring::Thin => el.focus(move |style| ring(style, RING + border, crate::theme::text())),
-        Ring::Thick => el.focus(move |style| pad_ring(style, border)),
+        Ring::Thin => el.focus(move |style| edged_ring(style, RING, border)),
+        Ring::Thick => el.focus(move |style| edged_ring(style, PAD_RING, border)),
     }
 }
 
@@ -891,6 +891,13 @@ fn move_focus(dir: Dir, window: &mut Window, cx: &mut App) {
 pub fn open_screen(window: &Window, cx: &mut App) {
     let nav = cx.default_global::<Nav>();
     nav.origins.push(focused_key(&nav.handles, window));
+    nav.pending = Some(Pending::Initial { landed: None });
+}
+
+/// Se abre una pantalla desde un diálogo ya cerrado: al volver, el foco va a `key`.
+pub fn open_screen_from(key: impl Into<SharedString>, cx: &mut App) {
+    let nav = cx.default_global::<Nav>();
+    nav.origins.push(Some(key.into()));
     nav.pending = Some(Pending::Initial { landed: None });
 }
 

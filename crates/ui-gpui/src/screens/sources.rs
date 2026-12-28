@@ -375,6 +375,8 @@ struct Tested {
     left: usize,
     /// Respondieron y son HLS.
     hls: usize,
+    /// Hay torrents que el motor apagado no deja probar.
+    torrents: bool,
 }
 
 impl Table {
@@ -513,7 +515,8 @@ impl Found {
                 Some(Link::Alive(after)) => alive.push((after, probe, source)),
                 Some(Link::Testing { .. }) => tested.pending += 1,
                 Some(Link::Silent) => {}
-                None => tested.left += usize::from(testable),
+                None if testable => tested.left += 1,
+                None => tested.torrents = true,
             }
         }
         let preferred: Vec<_> = (key.tab.languages().iter().chain(&key.profile)).collect();
@@ -1055,7 +1058,12 @@ impl Panel<'_> {
 
     /// Tras las filas para descargar: lo que falta por probar y lo que no se ofrece.
     fn untested(&self, cx: &mut Context<MovieView>) -> Div {
-        let Tested { pending, left, hls } = self.table.tested;
+        let Tested {
+            pending,
+            left,
+            hls,
+            torrents,
+        } = self.table.tested;
         let none = self.table.rows.is_empty();
         let done = !self.searching && pending == 0;
         let status = if self.searching {
@@ -1066,11 +1074,11 @@ impl Panel<'_> {
                 _ => format!("Faltan {pending} por probar."),
             })
         } else if none && hls == 0 {
-            Some(if self.engine == Engine::On {
-                "Ninguna fuente respondió.".to_owned()
-            } else {
+            Some(if torrents {
                 "Ninguna fuente directa respondió. Activa el motor para probar los torrents."
                     .to_owned()
+            } else {
+                "Ninguna fuente respondió.".to_owned()
             })
         } else {
             None
@@ -1154,9 +1162,14 @@ impl Panel<'_> {
                 .into_any_element();
         }
         let anchored: Rc<Cell<Option<LayoutId>>> = Rc::default();
-        // shortcut: una pantalla de hueco al final deja sitio para no mover la fila en listas
-        // cortas, y permite desplazar hasta ese vacío. Medirlo justo si molesta.
-        let room = self.touched.then(|| self.scroll.bounds().size.height);
+        // Hueco al final para no mover la fila en listas cortas: una pantalla mientras se recoloca
+        // y, después, solo el que sostiene la posición. Así no se puede desplazar hasta el vacío.
+        let moving = self.anchor.is_some();
+        let room = if moving {
+            self.scroll.bounds().size.height
+        } else {
+            self.held_room()
+        };
         let notice = self.download.is_none() && self.table.none_in(&self.tab, self.searching);
         let painted = self.painted_rows();
         let slots = self.table.slots(lead(report, self.searching), notice);
@@ -1179,6 +1192,10 @@ impl Panel<'_> {
         let watch = canvas(
             |_, _, _| {},
             move |_, (), window, _| {
+                if moving {
+                    // Otro fotograma, para medir el hueco justo.
+                    window.request_animation_frame();
+                }
                 let height = f32::from(scroll.bounds().size.height);
                 let seen = in_view(-f32::from(scroll.offset().y), height, rem);
                 if seen.start < painted.start.min(len) || seen.end.min(len) > painted.end {
@@ -1219,7 +1236,8 @@ impl Panel<'_> {
             .when(self.download.is_some() && self.table.total > 0, |list| {
                 list.child(self.untested(cx))
             })
-            .children(room.map(|height| div().h(height).flex_shrink_0()))
+            // Siempre está, aunque mida cero: `held_room` lo busca en este sitio.
+            .child(div().h(room).flex_shrink_0())
             .child(watch.absolute().size_0());
         match self.anchor {
             Some(anchor) => pinned(
@@ -1231,6 +1249,24 @@ impl Panel<'_> {
             .into_any_element(),
             None => list.into_any_element(),
         }
+    }
+
+    /// El hueco que necesita la lista para quedarse donde está, con las medidas del fotograma
+    /// anterior. Nunca crece: un giro de rueda llega aquí antes de que GPUI lo limite al contenido.
+    fn held_room(&self) -> Pixels {
+        if !self.touched {
+            return px(0.);
+        }
+        let view = self.scroll.bounds();
+        // El penúltimo hijo es el hueco: donde empieza, acaba el contenido.
+        let gap = (self.scroll.children_count().checked_sub(2))
+            .and_then(|at| self.scroll.bounds_for_item(at));
+        gap.map_or(px(0.), |gap| {
+            let content = gap.top() - view.top();
+            (view.size.height - self.scroll.offset().y - content)
+                .min(gap.size.height)
+                .max(px(0.))
+        })
     }
 
     /// Las filas que se pintan enteras.

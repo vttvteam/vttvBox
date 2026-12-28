@@ -290,7 +290,8 @@ impl MovieView {
             .detach();
     }
 
-    /// Reproduce una película descargada, sin conexión (HU-135). `art` es la foto de la pantalla
+    /// Reproduce una película descargada, sin conexión (HU-135), o la que se está descargando
+    /// (HU-136). `art` es la foto de la pantalla
     /// de apertura.
     pub(crate) fn play_film(
         &mut self,
@@ -322,18 +323,28 @@ impl MovieView {
                 else {
                     return;
                 };
+                let mut received = None;
                 let result = match opened {
-                    Ok((source, subtitles)) => player
-                        .load_source(source)
-                        // Cargar un medio vacía la cola de subtítulos.
-                        .map(|()| (subtitles.into_iter()).for_each(|of| player.add_subtitle(of)))
-                        .map_err(|error| crate::messages::player(&error).to_owned()),
+                    Ok(film) => {
+                        received = film.received;
+                        player
+                            .load_source(film.source)
+                            // Cargar un medio vacía la cola de subtítulos.
+                            .map(|()| {
+                                film.subtitles
+                                    .into_iter()
+                                    .for_each(|of| player.add_subtitle(of));
+                            })
+                            .map_err(|error| crate::messages::player(&error).to_owned())
+                    }
+                    Err(error @ DownloadError::NotYet) => Err(why_not(&error)),
                     Err(error) => {
                         tracing::warn!(%error, "no se pudo abrir una descarga");
                         Err("No se pudo abrir el archivo descargado.".to_owned())
                     }
                 };
                 playback.update(cx, |view, cx| {
+                    view.limit_seek(received);
                     view.source_ready(result, cx);
                     view.subtitles_searched(cx);
                 });
@@ -452,6 +463,9 @@ pub(crate) fn why_not(error: &DownloadError) -> String {
         ),
         DownloadError::DiskFull => "El disco está lleno. Libera espacio y reanuda.".into(),
         DownloadError::Duplicate => "Ya está en «Descargas».".into(),
+        DownloadError::NotYet => {
+            "Este vídeo no se puede ver hasta que termine la descarga, que sigue en curso.".into()
+        }
         DownloadError::Storage(_) => "No se puede escribir en esa carpeta.".into(),
     }
 }

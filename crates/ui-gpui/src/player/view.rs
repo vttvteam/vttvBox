@@ -10,7 +10,8 @@ use crate::screens::sources;
 use crate::theme;
 use crate::widgets::button::{button, ivory_button};
 use application::{
-    PlaybackInfo, PlaybackState, Player, PreferredAudio, preferred_audio, preferred_subtitle,
+    PlaybackInfo, PlaybackState, Player, PreferredAudio, Received, preferred_audio,
+    preferred_subtitle,
 };
 use domain::Language;
 use futures::{StreamExt, channel::mpsc};
@@ -29,6 +30,8 @@ use std::{
 
 const HIDE_AFTER: Duration = Duration::from_secs(4);
 const NOTICE_TIME: Duration = Duration::from_secs(6);
+/// Segundos que se dejan entre un salto y lo último recibido.
+const SEEK_MARGIN: f64 = 15.;
 const DAMAGED_SOURCE: &str = "A esta fuente le faltan algunas partes. Puede haber saltos.";
 /// Hasta cuándo un subtítulo mejor que llega tarde sustituye al activado (CA-60.5).
 const UPGRADE_WINDOW: Duration = Duration::from_secs(5);
@@ -181,6 +184,8 @@ pub(crate) struct PlayerView {
     hide: Option<Task<()>>,
     pub(super) tracks: Tracks,
     drag: Option<Drag>,
+    /// Qué parte del vídeo se puede ver ya, si aún se descarga en orden (CA-136.4).
+    received: Option<Received>,
     volume_target: Option<f64>,
     muted_target: Option<bool>,
     /// El puntero está sobre el control de volumen: se ve su barra.
@@ -269,6 +274,7 @@ impl PlayerView {
             hide: None,
             tracks: Tracks::default(),
             drag: None,
+            received: None,
             volume_target: None,
             muted_target: None,
             volume_hover: false,
@@ -397,6 +403,18 @@ impl PlayerView {
                 .duration_secs
                 .or(info.position_secs)
                 .or(self.info.position_secs);
+        }
+        if info.duration_secs.is_some() && self.received.is_some() {
+            self.info.duration_secs = info.duration_secs;
+            let limit = self.seek_limit();
+            let early = (self.progress.as_mut().zip(limit))
+                .is_some_and(|(progress, limit)| progress.drop_resume_after(limit));
+            if early {
+                self.notify(
+                    "Donde ibas aún no se ha descargado. Empieza desde el principio.",
+                    cx,
+                );
+            }
         }
         if let Some(progress) = &mut self.progress {
             progress.update(&*self.player, &info, cx.background_executor().now());
@@ -589,6 +607,27 @@ impl PlayerView {
         self.info.position_secs = None;
         self.info.duration_secs = None;
         self.set_message(None, cx);
+    }
+
+    /// Limita los saltos a lo recibido.
+    pub(crate) fn limit_seek(&mut self, received: Option<Received>) {
+        self.received = received;
+    }
+
+    /// Hasta qué segundo se puede saltar; `None` es sin límite. Los bytes solo aproximan el
+    /// tiempo: se deja un margen.
+    fn seek_limit(&self) -> Option<f64> {
+        let part = self.received.as_ref()?();
+        (part < 1.).then(|| (self.duration().unwrap_or(0.) * part - SEEK_MARGIN).max(0.))
+    }
+
+    /// Si se puede saltar a `target`. Si no, lo dice.
+    fn reachable(&mut self, target: f64, cx: &mut Context<Self>) -> bool {
+        let reachable = self.seek_limit().is_none_or(|limit| target <= limit);
+        if !reachable {
+            self.notify("Esa parte aún no se ha descargado.", cx);
+        }
+        reachable
     }
 
     /// Termina esa espera: el medio se abrió o falló, con el texto que se muestra.
@@ -802,7 +841,8 @@ impl PlayerView {
             Command::Back => cx.emit(PlayerAction::Back),
             Command::Pause => self.toggle_pause(cx),
             Command::Seek(offset) => {
-                if self.can_seek() {
+                let target = self.info.position_secs.unwrap_or(0.) + offset;
+                if self.can_seek() && (offset < 0. || self.reachable(target, cx)) {
                     self.player.seek_by(offset);
                 }
             }
@@ -826,7 +866,9 @@ impl PlayerView {
             Command::Tracks => {}
             Command::Monitor => Monitor::toggle(cx),
             Command::SkipIntro => {
-                if let Some(intro) = self.intro_now() {
+                if let Some(intro) = self.intro_now()
+                    && self.reachable(intro.end_secs, cx)
+                {
                     self.player.seek_to(intro.end_secs);
                 }
             }
@@ -1078,7 +1120,9 @@ impl PlayerView {
             let drag = Drag::new(drag.slider, drag.bounds, event.position.x);
             match drag.slider {
                 Slider::Progress => {
-                    if let Some(duration) = self.duration().filter(|_| self.can_seek()) {
+                    if let Some(duration) = self.duration().filter(|_| self.can_seek())
+                        && self.reachable(duration * drag.value, cx)
+                    {
                         self.player.seek_to(duration * drag.value);
                     }
                 }

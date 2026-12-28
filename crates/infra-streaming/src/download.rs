@@ -4,14 +4,20 @@
 //! torrents por hash. No se guarda estado: al continuar se comprueba el hash de lo que haya.
 
 use crate::storage::DownloadFactory;
-use crate::{OPEN_TIMEOUT, RqbitEngine, bounded, choose, list, lock};
-use application::{DownloadError, Progress, TorrentError};
+use crate::{
+    Cancel, OPEN_TIMEOUT, ReadSeek, RqbitEngine, bounded, choose, interrupted, list, lock,
+};
+use application::{DownloadError, MediaSource, Progress, TorrentError};
 use domain::TorrentFile;
 use librqbit::storage::StorageFactoryExt;
 use librqbit::{AddTorrent, AddTorrentOptions, ManagedTorrent, Session, SessionOptions};
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio::runtime::Handle;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
@@ -39,6 +45,8 @@ impl RqbitEngine {
                 running.downloads.clone(),
             )
         };
+        // Se suelta al volver: despierta a quien siga leyendo.
+        let (_running, ended) = watch::channel(());
         let result = runtime.block_on(async {
             let session = session.get_or_try_init(|| self.start_downloads());
             let limit = Instant::now() + OPEN_TIMEOUT;
@@ -79,7 +87,7 @@ impl RqbitEngine {
             let handle = added
                 .into_handle()
                 .ok_or_else(|| DownloadError::Source("el torrent no se añadió".into()))?;
-            let received = video.receive(&handle, progress, &mut stopped).await;
+            let received = video.receive(&handle, progress, &mut stopped, ended).await;
             // Con el motor apagándose, la sesión entera se cierra sin tocar el archivo.
             if received != Err(DownloadError::EngineOff) {
                 release(session, &handle).await;
@@ -113,6 +121,51 @@ async fn release(session: &Arc<Session>, handle: &Arc<ManagedTorrent>) {
     }
 }
 
+/// El vídeo leído mientras se baja: la posición de lectura decide qué piezas se piden primero
+/// (AD-185). Se usa desde hilos que no son del runtime, así que `block_on` es válido.
+struct LiveFile {
+    runtime: Handle,
+    stream: Box<dyn ReadSeek>,
+    size: u64,
+    /// Avisa de que la descarga terminó, bien o mal.
+    ended: watch::Receiver<()>,
+    cancel: Arc<Cancel>,
+}
+
+impl MediaSource for LiveFile {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.cancel.cancelled.load(Ordering::SeqCst) {
+            return Err(interrupted());
+        }
+        let (stream, ended, cancel) = (&mut self.stream, &mut self.ended, &self.cancel);
+        self.runtime.block_on(async {
+            tokio::select! {
+                biased;
+                _ = ended.changed() => Err(io::Error::other("la descarga terminó")),
+                () = cancel.notify.notified() => Err(interrupted()),
+                read = stream.read(buf) => read,
+            }
+        })
+    }
+
+    fn seek(&mut self, offset: u64) -> io::Result<u64> {
+        let seek = self.stream.seek(io::SeekFrom::Start(offset));
+        self.runtime.block_on(seek)
+    }
+
+    fn size(&self) -> Option<u64> {
+        Some(self.size)
+    }
+
+    fn canceller(&self) -> Box<dyn Fn() + Send + Sync> {
+        let cancel = self.cancel.clone();
+        Box::new(move || {
+            cancel.cancelled.store(true, Ordering::SeqCst);
+            cancel.notify.notify_one();
+        })
+    }
+}
+
 /// El archivo que se baja, dentro de su torrent.
 struct Video {
     index: usize,
@@ -126,6 +179,7 @@ impl Video {
         handle: &Arc<ManagedTorrent>,
         progress: &Progress,
         stopped: &mut watch::Receiver<()>,
+        ended: watch::Receiver<()>,
     ) -> Result<(), DownloadError> {
         progress.check();
         let mut checked = false;
@@ -145,9 +199,24 @@ impl Video {
                     checked = true;
                     since = Instant::now();
                     progress.begin(received, Some(self.size));
+                    let (handle, index) = (handle.clone(), self.index);
+                    let (runtime, ended) = (Handle::current(), ended.clone());
+                    progress.lend(Box::new(move || {
+                        let opening = handle.clone().stream(index);
+                        let stream = runtime.block_on(opening).map_err(io::Error::other)?;
+                        Ok(Box::new(LiveFile {
+                            runtime: runtime.clone(),
+                            size: stream.len(),
+                            stream: Box::new(stream),
+                            ended: ended.clone(),
+                            cancel: Arc::default(),
+                        }))
+                    }));
                 }
                 if stats.finished {
                     progress.advance(self.size);
+                    // Antes de quitar el torrent: quien lo lee sigue en el archivo (CA-136.7).
+                    progress.complete();
                     return Ok(());
                 }
                 progress.advance(received);

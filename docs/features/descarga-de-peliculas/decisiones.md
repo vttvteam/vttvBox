@@ -65,6 +65,9 @@ Decision: A.
 - Mientras se descarga, la misma fuente lee del `.part` y espera por lo que falta. En un torrent, la posición de lectura decide qué piezas se piden primero. En un enlace directo, la descarga es seguida y solo se puede leer hasta lo recibido.
 - Al completarse, la fuente sigue leyendo del archivo sin depender del torrent. Así se deja de compartir aunque se esté viendo.
 - Los subtítulos guardados se añaden como los externos de hoy.
+- En un enlace directo, los saltos llegan hasta 15 segundos antes de lo recibido, calculado por tamaño. La proporción entre bytes y minutos no es exacta, y sin ese margen un salto podría quedarse esperando.
+- Un MP4 con el índice detrás del vídeo no se abre hasta terminar: se sabe leyendo sus primeras cajas.
+- Un MKV guarda su índice al final, y el reproductor lo busca al cambiar de pista. Si aún no ha llegado, la última quincuagésima parte del archivo se lee como vacía: el reproductor sigue sin índice y salta leyendo el archivo. Esperarla dejaba el vídeo parado hasta el final de la descarga (visto el 2026-12-27).
 Consequences: no cambia la lista de protocolos de libmpv. Comprobado (2026-12-27, Windows 11): un archivo abierto para leer y escribir se puede renombrar, y la lectura abierta sigue, si todas las aperturas comparten el borrado, que es lo que hace `std::fs::File`. Se renombra al terminar, aunque se esté viendo.
 Status: active
 

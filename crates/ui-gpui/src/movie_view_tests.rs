@@ -389,6 +389,29 @@ fn reopening_sources_starts_the_list_at_the_top(cx: &mut TestAppContext) {
     focus_is("sources/row/0-0", cx);
 }
 
+/// Regresión: tras mover la lista y llegar más fuentes, se podía desplazar hasta un hueco vacío.
+#[gpui::test]
+fn the_list_cannot_be_scrolled_past_its_last_row(cx: &mut TestAppContext) {
+    let (page, cx, _) = movie_page(cx);
+    cx.simulate_keystrokes("enter");
+    update_sources(&page, ready(vec![http(); 20]), cx);
+    let list = cx.debug_bounds("sources-list").unwrap();
+    let scroll = |pixels: f32, cx: &mut VisualTestContext| {
+        cx.simulate_event(gpui::ScrollEvent {
+            position: list.center(),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(pixels))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    };
+    scroll(-200., cx);
+    update_sources(&page, ready(vec![http(); 30]), cx);
+    cx.run_until_parked();
+    scroll(-20_000., cx);
+    let last = cx.debug_bounds("source-0-29").unwrap();
+    assert!(last.bottom() > list.top() && last.top() < list.bottom());
+}
+
 #[gpui::test]
 fn six_sources_fit_without_scrolling_at_1280_by_720(cx: &mut TestAppContext) {
     let (page, cx, _) = movie_page(cx);

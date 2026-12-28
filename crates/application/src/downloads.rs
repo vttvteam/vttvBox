@@ -2,6 +2,7 @@
 
 use crate::{ExternalSubtitle, MediaSource, SavedTitle, TorrentError, Torrents};
 use domain::StreamSource;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -15,6 +16,8 @@ const DISK_FULL: u64 = 64_000_000;
 const PACE: Duration = Duration::from_secs(1);
 /// Cada cuánto se guarda lo recibido, por si la aplicación se cierra.
 const SAVE_EVERY: Duration = Duration::from_secs(5);
+/// Cada cuánto mira una lectura si ya llegó lo que espera.
+const ARRIVAL: Duration = Duration::from_millis(50);
 
 /// Por qué no se guarda una película.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -43,6 +46,9 @@ pub enum DownloadError {
     /// Ya está en la lista con el mismo destino.
     #[error("la película ya está en la lista")]
     Duplicate,
+    /// No se puede ver hasta que termine.
+    #[error("no se puede abrir hasta que termine")]
+    NotYet,
     /// No se pudo leer o escribir en el dispositivo. Lleva el motivo.
     #[error("no se pudo guardar: {0}")]
     Storage(String),
@@ -191,7 +197,7 @@ pub trait DownloadStore: Send + Sync {
     fn delete(&self, download: &Download) -> Result<(), DownloadError>;
     /// El vídeo de una descarga terminada, si sigue en el disco.
     fn file(&self, download: &Download) -> Option<PathBuf>;
-    /// Abre el vídeo de una descarga terminada para reproducirlo (AD-185).
+    /// Abre para leer el vídeo de una descarga, también si está incompleto (AD-185).
     ///
     /// # Errors
     ///
@@ -238,7 +244,16 @@ pub struct Progress {
     restarted: AtomicBool,
     pace: Mutex<Pace>,
     save: Box<dyn Fn(u64, Option<u64>) + Send + Sync>,
+    /// Ya está entero en su archivo.
+    complete: AtomicBool,
+    /// Terminó, bien o mal: no llegará nada más.
+    ended: AtomicBool,
+    /// Con qué leer cualquier parte y pedirla primero. Solo lo dan los torrents.
+    live: Mutex<Option<LiveReader>>,
 }
+
+/// Abre una lectura de lo que se está descargando.
+pub type LiveReader = Box<dyn Fn() -> io::Result<Box<dyn MediaSource>> + Send + Sync>;
 
 impl Progress {
     /// Empieza con lo ya recibido. `save` recibe de vez en cuando el avance y el tamaño.
@@ -261,7 +276,38 @@ impl Progress {
                 saved: now,
             }),
             save: Box::new(save),
+            complete: AtomicBool::new(false),
+            ended: AtomicBool::new(false),
+            live: Mutex::default(),
         }
+    }
+
+    /// El archivo ya está entero: quien lo lea deja de depender de la fuente.
+    pub fn complete(&self) {
+        self.complete.store(true, Ordering::SeqCst);
+    }
+
+    /// Ofrece leer lo que se descarga en cualquier orden.
+    pub fn lend(&self, reader: LiveReader) {
+        *lock(&self.live) = Some(reader);
+    }
+
+    /// Terminó: ya no se espera por lo que falte.
+    fn end(&self, complete: bool) {
+        if complete {
+            self.complete();
+        }
+        self.ended.store(true, Ordering::SeqCst);
+        *lock(&self.live) = None;
+    }
+
+    /// Parte recibida, de 0 a 1.
+    fn portion(&self) -> f64 {
+        if self.complete.load(Ordering::SeqCst) {
+            return 1.;
+        }
+        self.size()
+            .map_or(0., |size| self.received() as f64 / size as f64)
     }
 
     /// Pide parar.
@@ -372,6 +418,154 @@ struct Inner {
     /// Se conoce después de abrir los datos.
     torrents: OnceLock<Torrents>,
     queue: Mutex<Queue>,
+}
+
+/// Dice qué parte del vídeo se recibió, de 0 a 1.
+pub type Received = Arc<dyn Fn() -> f64 + Send + Sync>;
+
+/// Una película abierta para verla.
+pub struct OpenFilm {
+    /// El vídeo.
+    pub source: Box<dyn MediaSource>,
+    /// Los subtítulos que se guardaron con ella.
+    pub subtitles: Vec<ExternalSubtitle>,
+    /// Hasta dónde se puede saltar, si llega en orden y aún no terminó (CA-136.4).
+    pub received: Option<Received>,
+}
+
+/// Un vídeo que se lee mientras se descarga (AD-185). Lo que falta se espera; al completarse se
+/// lee solo del archivo.
+struct Arriving {
+    file: Box<dyn MediaSource>,
+    /// La lectura del torrent; sin ella el archivo llega en orden.
+    live: Option<Box<dyn MediaSource>>,
+    progress: Arc<Progress>,
+    at: u64,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl MediaSource for Arriving {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        loop {
+            if self.cancelled.load(Ordering::SeqCst) {
+                return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelada"));
+            }
+            let size = self.progress.size();
+            if buf.is_empty() || size.is_some_and(|size| self.at >= size) {
+                return Ok(0);
+            }
+            let complete = self.progress.complete.load(Ordering::SeqCst);
+            if let Some(live) = self.live.as_mut().filter(|_| !complete) {
+                match live.read(buf) {
+                    Ok(read) => {
+                        self.at += read as u64;
+                        return Ok(read);
+                    }
+                    // Terminó mientras se leía: lo que falta está en el archivo.
+                    Err(_) if self.progress.complete.load(Ordering::SeqCst) => continue,
+                    Err(error) => return Err(error),
+                }
+            }
+            // Suelta el torrent en cuanto deja de hacer falta.
+            self.live = None;
+            let received = self.progress.received();
+            let ready = received.saturating_sub(self.at);
+            let most = if complete { u64::MAX } else { ready };
+            let most = usize::try_from(most).unwrap_or(usize::MAX).min(buf.len());
+            if most > 0 {
+                self.file.seek(self.at)?;
+                let read = self.file.read(&mut buf[..most])?;
+                if read > 0 || complete {
+                    self.at += read as u64;
+                    return Ok(read);
+                }
+            }
+            if !complete && size.is_some_and(|size| index_ahead(self.at, received, size)) {
+                return Ok(0);
+            }
+            if self.progress.ended.load(Ordering::SeqCst) && !complete {
+                return Err(io::Error::other("la descarga se detuvo"));
+            }
+            std::thread::sleep(ARRIVAL);
+        }
+    }
+
+    fn seek(&mut self, offset: u64) -> io::Result<u64> {
+        if let Some(live) = &mut self.live
+            && let Err(error) = live.seek(offset)
+        {
+            if !self.progress.complete.load(Ordering::SeqCst) {
+                return Err(error);
+            }
+            self.live = None;
+        }
+        self.at = offset;
+        Ok(offset)
+    }
+
+    fn size(&self) -> Option<u64> {
+        self.progress.size()
+    }
+
+    fn canceller(&self) -> Box<dyn Fn() + Send + Sync> {
+        let live = self.live.as_ref().map(|live| live.canceller());
+        let cancelled = self.cancelled.clone();
+        Box::new(move || {
+            cancelled.store(true, Ordering::SeqCst);
+            if let Some(live) = &live {
+                live();
+            }
+        })
+    }
+}
+
+/// Si se pide la cola de un archivo que llega en orden y aún no la tiene. Ahí guarda un MKV su índice,
+/// y el reproductor lo busca al cambiar de pista: esperarlo pararía el vídeo hasta el final de la
+/// descarga. Sin él, el reproductor avanza leyendo el archivo.
+const fn index_ahead(at: u64, received: u64, size: u64) -> bool {
+    at > received && size.saturating_sub(at) <= size / 50
+}
+
+/// Si un archivo que llega en orden se puede abrir con sus primeros `received` bytes. Un MP4 con el
+/// índice detrás del vídeo, no (CA-136.5).
+fn opens_early(file: &mut dyn MediaSource, received: u64) -> io::Result<bool> {
+    let mut at = 0_u64;
+    loop {
+        let mut head = [0; 16];
+        if at.saturating_add(head.len() as u64) > received {
+            return Ok(false);
+        }
+        file.seek(at)?;
+        let mut filled = 0;
+        while filled < head.len() {
+            match file.read(&mut head[filled..])? {
+                0 => return Ok(false),
+                read => filled += read,
+            }
+        }
+        let [a, b, c, d, kind @ .., _, _, _, _, _, _, _, _] = head;
+        if at == 0 && &kind != b"ftyp" {
+            // No es un MP4: los demás se abren por el principio.
+            return Ok(true);
+        }
+        match &kind {
+            b"moov" => return Ok(true),
+            b"mdat" => return Ok(false),
+            _ => {}
+        }
+        let long = u64::from_be_bytes([
+            head[8], head[9], head[10], head[11], head[12], head[13], head[14], head[15],
+        ]);
+        let length = match u32::from_be_bytes([a, b, c, d]) {
+            1 => long,
+            length => length.into(),
+        };
+        if length < 8 {
+            // Dañado o hasta el final: que lo diga el reproductor cuando esté entero.
+            return Ok(false);
+        }
+        at = at.saturating_add(length);
+    }
 }
 
 /// Caso de uso de las descargas: una a la vez y las demás en orden (CA-134.6).
@@ -559,18 +753,58 @@ impl ManageDownloads {
         done.into_iter().map(|download| download.id).collect()
     }
 
-    /// Abre una terminada con los subtítulos que se guardaron con ella.
+    /// Abre una terminada o en curso, con los subtítulos que se guardaron con ella. Puede tardar.
     ///
     /// # Errors
     ///
-    /// [`DownloadError::Storage`] si el archivo no está o no se puede leer.
-    pub fn open(
-        &self,
-        id: i64,
-    ) -> Result<(Box<dyn MediaSource>, Vec<ExternalSubtitle>), DownloadError> {
-        let download = download_of(&lock(&self.0.queue), id)?;
-        let source = self.0.store.open(&download)?;
-        Ok((source, self.0.store.extras(&download).subtitles))
+    /// [`DownloadError::NotYet`] si no se puede ver sin terminar y [`DownloadError::Storage`] si el
+    /// archivo no está o no se puede leer.
+    pub fn open(&self, id: i64) -> Result<OpenFilm, DownloadError> {
+        let (download, mut file, progress) = {
+            // Con el candado: al terminar, el archivo cambia de nombre.
+            let queue = lock(&self.0.queue);
+            let download = download_of(&queue, id)?;
+            let running = queue.running.as_ref().filter(|(of, _)| *of == id);
+            let progress = running.map(|(_, progress)| progress.clone());
+            if download.state != DownloadState::Done && progress.is_none() {
+                return Err(DownloadError::NotYet);
+            }
+            let file = self.0.store.open(&download)?;
+            (download, file, progress)
+        };
+        let subtitles = self.0.store.extras(&download).subtitles;
+        let Some(progress) = progress.filter(|_| download.state != DownloadState::Done) else {
+            return Ok(OpenFilm {
+                source: file,
+                subtitles,
+                received: None,
+            });
+        };
+        let failed = |error: io::Error| DownloadError::Storage(error.to_string());
+        let live = (lock(&progress.live).as_ref().map(|open| open()))
+            .transpose()
+            .map_err(failed)?;
+        let mut received: Option<Received> = None;
+        if live.is_none() && !progress.complete.load(Ordering::SeqCst) {
+            // Un torrent sin lectura propia aún comprueba el disco, y lo suyo no llega en orden.
+            let ordered = matches!(self.0.store.source(id)?, StreamSource::Url(_));
+            if !ordered || !opens_early(file.as_mut(), progress.received()).map_err(failed)? {
+                return Err(DownloadError::NotYet);
+            }
+            let progress = progress.clone();
+            received = Some(Arc::new(move || progress.portion()));
+        }
+        Ok(OpenFilm {
+            source: Box::new(Arriving {
+                file,
+                live,
+                progress,
+                at: 0,
+                cancelled: Arc::default(),
+            }),
+            subtitles,
+            received,
+        })
     }
 
     /// Guarda junto a la película lo que haga falta sin internet, si sigue en la lista y dentro de
@@ -669,7 +903,9 @@ impl Inner {
             queue.running = Some((id, progress.clone()));
             (download, progress)
         };
-        let result = self.fetch(&download, &progress).map_err(|error| {
+        let result = self.fetch(&download, &progress);
+        progress.end(result.is_ok());
+        let result = result.map_err(|error| {
             let full = || {
                 let free = self.store.free_space(download.folder.as_deref());
                 free.is_some_and(|free| free < DISK_FULL)
@@ -957,6 +1193,114 @@ mod tests {
         assert_eq!(*t.disk.deleted.lock().unwrap(), [0]);
         assert_eq!(*t.disk.discarded.lock().unwrap(), [1]);
         assert!(t.states().is_empty());
+    }
+
+    /// Un archivo en memoria.
+    struct Bytes(io::Cursor<Vec<u8>>);
+
+    impl MediaSource for Bytes {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            io::Read::read(&mut self.0, buf)
+        }
+        fn seek(&mut self, offset: u64) -> io::Result<u64> {
+            self.0.set_position(offset);
+            Ok(offset)
+        }
+        fn size(&self) -> Option<u64> {
+            None
+        }
+        fn canceller(&self) -> Box<dyn Fn() + Send + Sync> {
+            Box::new(|| {})
+        }
+    }
+
+    fn bytes(data: &[u8]) -> Box<Bytes> {
+        Box::new(Bytes(io::Cursor::new(data.to_vec())))
+    }
+
+    /// CA-136.3 y CA-136.7: espera por lo que falta y, al completarse, lee del archivo.
+    #[test]
+    fn a_film_being_downloaded_waits_for_what_is_missing() {
+        let progress = Arc::new(Progress::new(0, Some(6), |_, _| {}));
+        progress.begin(3, Some(6));
+        let mut film = Arriving {
+            file: bytes(b"abcdef"),
+            live: None,
+            progress: progress.clone(),
+            at: 0,
+            cancelled: Arc::default(),
+        };
+        let mut buf = [0; 10];
+        assert_eq!(film.read(&mut buf).unwrap(), 3);
+        let later = std::thread::spawn(move || {
+            std::thread::sleep(ARRIVAL * 2);
+            progress.advance(5);
+            std::thread::sleep(ARRIVAL * 2);
+            progress.end(true);
+        });
+        let mut rest = Vec::new();
+        while let read @ 1.. = film.read(&mut buf).unwrap() {
+            rest.extend_from_slice(&buf[..read]);
+        }
+        assert_eq!(rest, b"def");
+        later.join().unwrap();
+    }
+
+    /// Regresión: el índice de un MKV va al final, y esperarlo paraba el vídeo hasta tenerlo entero.
+    #[test]
+    fn the_tail_of_a_film_being_downloaded_is_not_waited_for() {
+        let progress = Arc::new(Progress::new(0, Some(200), |_, _| {}));
+        progress.begin(100, Some(200));
+        let mut film = Arriving {
+            file: bytes(&[7; 200]),
+            live: None,
+            progress: progress.clone(),
+            at: 0,
+            cancelled: Arc::default(),
+        };
+        film.seek(197).unwrap();
+        assert_eq!(film.read(&mut [0; 4]).unwrap(), 0);
+        film.seek(0).unwrap();
+        assert_eq!(film.read(&mut [0; 4]).unwrap(), 4);
+        // Al llegar a la cola leyendo en orden sí se espera.
+        assert!(!index_ahead(197, 197, 200));
+        progress.complete();
+        film.seek(197).unwrap();
+        assert_eq!(film.read(&mut [0; 4]).unwrap(), 3);
+    }
+
+    /// Una descarga que se detiene, o cerrar el reproductor, termina la espera.
+    #[test]
+    fn a_stopped_download_ends_the_wait() {
+        let progress = Arc::new(Progress::new(0, Some(6), |_, _| {}));
+        let mut film = Arriving {
+            file: bytes(b""),
+            live: None,
+            progress: progress.clone(),
+            at: 0,
+            cancelled: Arc::default(),
+        };
+        progress.end(false);
+        assert!(film.read(&mut [0; 4]).is_err());
+        film.canceller()();
+        let error = film.read(&mut [0; 4]).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+    }
+
+    /// CA-136.5: el índice de un MP4 puede ir detrás del vídeo.
+    #[test]
+    fn an_mp4_with_its_index_at_the_end_does_not_open_early() {
+        let mp4 = |second: &[u8; 4]| {
+            let mut data = b"\0\0\0\x10ftypisom\0\0\0\0\0\0\0\x20".to_vec();
+            data.extend_from_slice(second);
+            data.extend_from_slice(&[0; 24]);
+            data
+        };
+        let early = |data: &[u8], received| opens_early(bytes(data).as_mut(), received).unwrap();
+        assert!(early(&mp4(b"moov"), 48));
+        assert!(!early(&mp4(b"mdat"), 48));
+        assert!(!early(&mp4(b"moov"), 20));
+        assert!(early(b"\x1a\x45\xdf\xa3 matroska y mas", 16));
     }
 
     /// CA-134.4: sin sitio no empieza, y si el disco se llena se pausa.

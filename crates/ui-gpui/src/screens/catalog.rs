@@ -564,7 +564,7 @@ impl CatalogView {
         }
     }
 
-    /// Reproduce una película descargada; al salir se vuelve a «Descargas» (CA-135.2).
+    /// Reproduce una película descargada o en curso; al salir se vuelve a «Descargas» (CA-135.2).
     pub(super) fn play_download(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         if let Err(why) = &self.player {
             self.library.download_failed(why.clone());
@@ -574,7 +574,8 @@ impl CatalogView {
             return;
         };
         let art = home::backdrop(&self.art, &self.posters, title.kind, title.id).or(poster);
-        input::open_screen(window, cx);
+        // Pudo abrirse desde el aviso, que ya no está.
+        input::open_screen_from(library::play_key(id), cx);
         let movie = self.movie(Watch::Movie(title), window, cx);
         movie.update(cx, |movie, cx| movie.play_film(id, art, window, cx));
         self.opened = Some(Opened::Movie(movie));
@@ -605,6 +606,7 @@ impl CatalogView {
             Some(library::COLLECTION_DIALOG) => self.library.dismiss_collection_dialog(cx),
             Some(library::REMOVE) => self.library.dismiss(cx),
             Some(library::DISCARD) => self.library.keep_download(cx),
+            Some(library::WATCH) => self.library.leave_watch(cx),
             Some(addons::DIALOG) => self.addons.update(cx, |panel, cx| panel.dismiss(cx)),
             Some(torrent_panel::DIALOG) => self.torrents.update(cx, |panel, cx| panel.reject(cx)),
             Some(settings::video::DIALOG) => {

@@ -1,5 +1,5 @@
 //! Pestaña «Descargas»: el avance de cada una y sus botones (CA-134.5), y las terminadas, que se
-//! ven sin internet (HU-135).
+//! ven sin internet (HU-135) o mientras se descargan (HU-136).
 
 use super::{ActiveLibrary, CatalogView, Library, Tab, openable};
 use crate::input::{self, Spot};
@@ -13,8 +13,8 @@ use crate::widgets::icon;
 use application::{Download, DownloadState, DownloadStatus};
 use domain::{Title, TitleKind};
 use gpui::{
-    AnyElement, App, Context, Div, FontWeight, Image, accesskit::Role, div, prelude::*, px,
-    relative, rems,
+    AnyElement, AnyWindowHandle, App, Context, Div, FontWeight, Image, SharedString, Window,
+    accesskit::Role, div, prelude::*, px, relative, rems,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -22,6 +22,8 @@ use std::time::Duration;
 
 /// Diálogo que confirma una cancelación o un borrado.
 pub(in crate::screens) const DISCARD: &str = "download-discard";
+/// Diálogo que avisa antes de ver una película que se está descargando.
+pub(in crate::screens) const WATCH: &str = "download-watch";
 /// Cada cuánto se actualiza el avance.
 const REFRESH: Duration = Duration::from_secs(1);
 
@@ -32,6 +34,8 @@ pub(super) struct DownloadsTab {
     ticking: bool,
     discard: Option<Discard>,
     error: Option<String>,
+    /// La que se va a ver sin terminar: su id, su nombre y la ventana del reproductor.
+    watch: Option<(i64, String, AnyWindowHandle)>,
     /// Por qué no se hizo lo último que se pidió en la lista.
     notice: Option<String>,
     /// Las terminadas cuyo archivo ya no está.
@@ -115,15 +119,14 @@ impl Library {
         self.downloads.notice = Some(why);
     }
 
-    /// El título de una terminada y su póster, si ya cargó.
+    /// El título de una terminada o en curso y su póster, si ya cargó.
     pub(in crate::screens) fn downloaded(
         &self,
         id: i64,
         cx: &App,
     ) -> Option<(Title, Option<Arc<Image>>)> {
         let list = Downloads::get(cx)?.list();
-        let done = |of: &Download| of.id == id && of.state == DownloadState::Done;
-        let film = (list.into_iter()).find_map(|of| Some(of.download).filter(done))?;
+        let film = (list.into_iter().map(|of| of.download)).find(|of| of.id == id)?;
         let title = Title {
             year: film.year,
             ..openable(&film.title)
@@ -276,14 +279,15 @@ impl Library {
         let key = format!("library/downloads/{id}");
         let toggle = match download.state {
             DownloadState::Active | DownloadState::Waiting => Some((icon::PAUSE, "Pausar")),
-            DownloadState::Paused(_) => Some((icon::PLAY, "Reanudar")),
+            DownloadState::Paused(_) => Some((icon::DOWNLOAD, "Reanudar")),
             DownloadState::Failed(_) => Some((icon::ROTATE_CW, "Reintentar")),
             DownloadState::Removing | DownloadState::Done => None,
         };
         let toggle = toggle.map(|(glyph, action)| {
             input::clickable(
                 icon_button(
-                    ("download-toggle", index),
+                    // Con la acción: si no, la ayuda abierta seguiría diciendo la anterior.
+                    SharedString::from(format!("download-{action}-{index}")),
                     glyph,
                     format!("{action} {name}"),
                     Some(&format!("{key}/toggle")),
@@ -362,18 +366,28 @@ impl Library {
             .rounded_md()
             .child(Self::framed(poster).w(rems(3.)).h(rems(4.5)))
             .child(info);
-        let play = playable.then(|| {
+        let early = download.state == DownloadState::Active && !status.checking;
+        let play = (playable || early).then(|| {
+            let film = name.clone();
             input::clickable(
                 icon_button(
                     ("download-play", index),
                     icon::PLAY,
                     format!("Reproducir {name}"),
-                    Some(&format!("{key}/play")),
+                    Some(&play_key(id)),
                     theme::text(),
                 ),
-                Spot::new(format!("{key}/play")).in_list(&self.scroll, index),
+                Spot::new(play_key(id)).in_list(&self.scroll, index),
                 cx,
-                move |view, _, window, cx| view.play_download(id, window, cx),
+                move |view, _, window, cx| {
+                    if !early {
+                        return view.play_download(id, window, cx);
+                    }
+                    let window = window.window_handle();
+                    view.library.downloads.watch = Some((id, film.clone(), window));
+                    input::open_dialog(WATCH, cx);
+                    cx.notify();
+                },
             )
         });
         div()
@@ -430,6 +444,42 @@ impl Library {
         cx.notify();
     }
 
+    /// Cierra el aviso sin reproducir.
+    pub(in crate::screens) fn leave_watch(&mut self, cx: &mut Context<CatalogView>) {
+        self.downloads.watch = None;
+        input::close_dialog(WATCH, cx);
+        cx.notify();
+    }
+
+    /// Avisa de lo que cuesta ver una película mientras se descarga (CA-136.1).
+    pub(super) fn watch_dialog(&self, cx: &mut Context<CatalogView>) -> Option<AnyElement> {
+        let (id, name, window) = self.downloads.watch.as_ref()?;
+        let (id, window) = (*id, *window);
+        Some(modal(
+            WATCH,
+            format!("¿Ver «{name}» mientras se descarga?"),
+            div()
+                .text_color(theme::text_secondary())
+                .child("La descarga puede tardar más y el vídeo puede tener pausas o cortes.")
+                .into_any_element(),
+            "Reproducir",
+            false,
+            None,
+            move |view: &mut CatalogView, cx| {
+                view.library.leave_watch(cx);
+                let view = cx.entity();
+                cx.defer(move |cx| {
+                    let play = |_, window: &mut Window, cx: &mut App| {
+                        view.update(cx, |view, cx| view.play_download(id, window, cx));
+                    };
+                    window.update(cx, play).ok();
+                });
+            },
+            |view, cx| view.library.leave_watch(cx),
+            cx,
+        ))
+    }
+
     fn discard_download(&mut self, cx: &mut Context<CatalogView>) {
         let (Some(chosen), Some(downloads)) = (&self.downloads.discard, Downloads::get(cx)) else {
             return;
@@ -476,6 +526,11 @@ impl Library {
             cx,
         ))
     }
+}
+
+/// El botón de reproducir de una descarga.
+pub(in crate::screens) fn play_key(id: i64) -> String {
+    format!("library/downloads/{id}/play")
 }
 
 /// Cuántas películas hay en la aplicación y cuánto ocupan (CA-135.1).
