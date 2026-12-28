@@ -187,9 +187,9 @@ impl ImageCache for DiskImages {
 
     fn set_limit(&self, bytes: u64) {
         let mut index = self.index();
-        self.limit.store(bytes, Ordering::Relaxed);
+        let opening = self.limit.swap(bytes, Ordering::Relaxed) == u64::MAX;
         // Al abrir el programa espera a la primera imagen, que ya se pide fuera de la interfaz.
-        if index.is_some() {
+        if index.is_some() || !opening {
             *index = Some(self.trim(bytes));
         }
     }
@@ -332,6 +332,17 @@ mod tests {
         images.set_limit(600);
         assert_eq!(images.trim(u64::MAX).used, 600);
         assert_eq!(images.get("c"), None);
+    }
+
+    /// CA-103.2: también antes de pedir la primera imagen de la sesión.
+    #[test]
+    fn lowering_the_limit_frees_space_before_any_image_is_asked_for() {
+        let folder = Folder::new("early");
+        folder.open(1000).put("a", &jpeg(300));
+        let images = folder.open(1000);
+        assert_eq!(folder.names().len(), 1, "al abrir no se borra");
+        images.set_limit(100);
+        assert!(folder.names().is_empty());
     }
 
     #[test]

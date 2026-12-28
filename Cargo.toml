@@ -41,7 +41,7 @@ smallvec = "1"
 unicode-segmentation = "1"
 # Motor de torrents integrado en el proceso, sin puertos de escucha (AD-34).
 librqbit = "9.1"
-# Espacio libre en disco para la ventana de caché de torrents (AD-78).
+# Espacio del disco: ventana de caché de torrents (AD-78) y lo que ocupa la aplicación (AD-186).
 fs4 = "1"
 # Tipo de error que exige el trait de almacenamiento de librqbit (AD-69).
 anyhow = "1"

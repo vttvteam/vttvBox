@@ -1,5 +1,5 @@
-//! Sección Almacenamiento (HU-98 a HU-100, HU-135 y HU-136): dónde se guarda todo, cómo cambiarlo y
-//! cómo borrarlo.
+//! Sección Almacenamiento (HU-98 a HU-100, HU-135 a HU-137): cuánto ocupa todo, dónde se
+//! guarda, cómo cambiarlo y cómo borrarlo.
 
 use super::{group, label, note, rows, switch};
 use crate::input::{self, Spot};
@@ -8,11 +8,13 @@ use crate::widgets::button::{RING_ROOM, button};
 use crate::widgets::selectable::chip;
 use crate::widgets::{collection_name::modal, side_panel::over_window};
 use application::{
-    IMAGE_CHOICES_MB, ImageSpace, ManageProfiles, ManageStorage, Places, StorageError, Unwiped,
+    Contents, Disk, IMAGE_CHOICES_MB, ImageSpace, ManageProfiles, ManageStorage, Places,
+    StorageError, Unwiped, Usage,
 };
 use domain::Profile;
 use gpui::{
-    ClickEvent, Context, Div, EventEmitter, PathPromptOptions, Task, Window, div, prelude::*, px,
+    ClickEvent, Context, Div, EventEmitter, FontWeight, PathPromptOptions, Rgba, Role,
+    SharedString, Stateful, Task, Window, div, prelude::*, px, relative, rems,
 };
 use std::path::{Path, PathBuf};
 
@@ -61,6 +63,10 @@ pub struct StoragePanel {
     refused: Option<&'static str>,
     /// Ya se avisó de que la clave de TMDB no se puede quitar: se borra el resto.
     keep_key: bool,
+    /// Lo que ocupa la aplicación; `None` hasta la primera medida.
+    usage: Option<Usage>,
+    /// Medida en curso. Al empezar otra se descarta.
+    measuring: Option<Task<()>>,
 }
 
 impl StoragePanel {
@@ -77,7 +83,29 @@ impl StoragePanel {
             asking: None,
             refused: None,
             keep_key: false,
+            usage: None,
+            measuring: None,
         }
+    }
+
+    /// Mide lo que ocupa la aplicación fuera del hilo de la interfaz. Hasta que termina se ve la
+    /// medida anterior (HU-137).
+    pub fn measure(&mut self, cx: &mut Context<Self>) {
+        let Some(service) = self.service.clone() else {
+            return;
+        };
+        self.measuring = Some(cx.spawn(async move |this, cx| {
+            let usage = cx
+                .background_executor()
+                .spawn(async move { service.usage() })
+                .await;
+            this.update(cx, |this, cx| {
+                this.usage = Some(usage);
+                this.measuring = None;
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     /// Permite restablecer `profile`, que es el activo (HU-135).
@@ -331,6 +359,7 @@ impl StoragePanel {
                     Ok(()) => {
                         this.image_mb = Some(mb);
                         this.error = None;
+                        this.measure(cx);
                     }
                     Err(error) => {
                         tracing::warn!(%error, "no se pudo guardar el espacio para imágenes");
@@ -348,12 +377,8 @@ impl StoragePanel {
 
     fn image_space(&self, chosen: u32, cx: &mut Context<Self>) -> Div {
         let choices = IMAGE_CHOICES_MB.map(|mb| {
-            let text = match mb {
-                1024.. => format!("{} GB", mb / 1024),
-                _ => format!("{mb} MB"),
-            };
             input::clickable(
-                chip(format!("settings-images-{mb}"), text, mb == chosen),
+                chip(format!("settings-images-{mb}"), space(mb), mb == chosen),
                 Spot::new(format!("settings/images/{mb}")),
                 cx,
                 move |this, _, _, cx| this.choose_space(mb, cx),
@@ -402,6 +427,8 @@ impl StoragePanel {
                     tracing::warn!(kind = ?std::mem::discriminant(&error), "no se cambió la carpeta");
                     (key, message(&error))
                 });
+                // Dejar una carpeta borra sus imágenes.
+                this.measure(cx);
                 cx.notify();
             })
             .ok();
@@ -466,6 +493,271 @@ impl StoragePanel {
             cx.open_with_system(&dir)
         })
     }
+}
+
+/// Una parte de lo que ocupa la aplicación.
+struct Part {
+    name: &'static str,
+    detail: String,
+    color: theme::Chart,
+    /// En bytes; `None` si no se pudo medir.
+    size: Option<u64>,
+}
+
+/// Las partes, siempre en el mismo orden y con el mismo color. `image_mb` es el límite elegido.
+fn parts(usage: &Usage, image_mb: Option<u32>) -> [Part; 4] {
+    [
+        Part {
+            name: "Aplicación",
+            detail: "Programa y reproductor.".into(),
+            color: theme::Chart::Neutral,
+            size: usage.app,
+        },
+        Part {
+            name: "Imágenes",
+            detail: image_mb.map_or_else(
+                || "Carátulas y fondos.".into(),
+                |mb| format!("Carátulas y fondos. Límite: {}.", space(mb)),
+            ),
+            color: theme::Chart::Blue,
+            size: usage.images,
+        },
+        Part {
+            name: "Vídeo temporal",
+            detail: "Se borra al terminar la reproducción.".into(),
+            color: theme::Chart::Orange,
+            size: usage.video,
+        },
+        Part {
+            name: "Datos",
+            detail: usage.contents.map_or_else(
+                || "Perfiles, biblioteca, progreso y addons.".into(),
+                contents,
+            ),
+            color: theme::Chart::Teal,
+            size: usage.data,
+        },
+    ]
+}
+
+/// Qué hay en los datos.
+fn contents(saved: Contents) -> String {
+    let count = |n: u32, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    format!(
+        "{} y {}. Biblioteca y progreso: {} y {}.",
+        count(saved.profiles, "perfil", "perfiles"),
+        count(saved.addons, "addon", "addons"),
+        count(saved.movies, "película", "películas"),
+        count(saved.series, "serie", "series"),
+    )
+}
+
+/// Un límite de los que se ofrecen.
+fn space(mb: u32) -> String {
+    match mb {
+        1024.. => format!("{} GB", mb / 1024),
+        _ => format!("{mb} MB"),
+    }
+}
+
+/// Un peso con la unidad que le toca, contada de 1024 en 1024 como los límites.
+fn weight(bytes: u64) -> String {
+    let kb = bytes as f64 / 1024.;
+    let mb = kb / 1024.;
+    // Los cortes van tras el redondeo: ninguno se escribe «1024».
+    if kb < 1023.5 {
+        format!("{} KB", kb.ceil())
+    } else if mb < 1023.95 {
+        format!("{mb:.1} MB").replace('.', ",")
+    } else if mb < 1023.95 * 1024. {
+        format!("{:.1} GB", mb / 1024.).replace('.', ",")
+    } else {
+        format!("{:.1} TB", mb / 1024. / 1024.).replace('.', ",")
+    }
+}
+
+/// Qué parte de `total` es `part`.
+fn share(part: u64, total: u64) -> String {
+    let percent = part as f64 / total.max(1) as f64 * 100.;
+    if part > 0 && percent < 0.01 {
+        "menos del 0,01 %".into()
+    } else if percent < 1. {
+        format!("{percent:.2} %").replace('.', ",")
+    } else {
+        format!("{percent:.1} %").replace('.', ",")
+    }
+}
+
+/// Una barra dividida en partes con su color. Vacía, guarda su sitio.
+fn split_bar(parts: impl IntoIterator<Item = (Rgba, u64)>) -> Div {
+    let parts: Vec<_> = (parts.into_iter()).filter(|(_, size)| *size > 0).collect();
+    let total: u64 = parts.iter().map(|(_, size)| size).sum();
+    let last = parts.len().saturating_sub(1);
+    div()
+        .flex()
+        .gap(px(2.))
+        .h(rems(0.5))
+        .mb_2()
+        .when(parts.is_empty(), |bar| {
+            bar.rounded_full().bg(theme::surface_2())
+        })
+        .children(parts.into_iter().enumerate().map(|(i, (color, size))| {
+            div()
+                .h_full()
+                .w(relative(size as f32 / total as f32))
+                // Lo muy pequeño también se ve; el peso exacto está escrito.
+                .min_w(px(4.))
+                .bg(color)
+                .when(i == 0, |part| part.rounded_l_full())
+                .when(i == last, |part| part.rounded_r_full())
+        }))
+}
+
+/// La muestra de color que une un nombre con su parte de la barra.
+fn swatch(color: Rgba) -> Div {
+    div()
+        .flex_none()
+        .size(rems(0.625))
+        .rounded(rems(0.1875))
+        .bg(color)
+}
+
+/// Un disco: lo que ocupan los demás, lo que ocupa la aplicación y lo libre. `None` hasta la
+/// primera medida.
+fn disk_row(disk: Option<&Disk>) -> Stateful<Div> {
+    let name = disk.map_or_else(|| "Disco".to_owned(), |disk| format!("Disco {}", disk.name));
+    let space = disk.and_then(|disk| Some((disk.ours, disk.space?)));
+    let size = match (disk, space) {
+        (None, _) => "Calculando…".into(),
+        (_, None) => "No disponible".into(),
+        (_, Some((_, (total, _)))) => weight(total),
+    };
+    let parts = space.map(|(ours, (total, free))| {
+        let others = total.saturating_sub(free).saturating_sub(ours);
+        [
+            ("Otros archivos", theme::progress_track(), others, None),
+            ("vttvBox", theme::ivory(), ours, Some(share(ours, total))),
+            ("Libre", theme::hover(), free, None),
+        ]
+    });
+    let legend: Vec<_> = (parts.iter().flatten())
+        .map(|(name, color, size, share)| {
+            let size = weight(*size);
+            let text = match share {
+                Some(share) => format!("{name}: {size} ({share})"),
+                None => format!("{name}: {size}"),
+            };
+            (*color, text)
+        })
+        .collect();
+    let spoken: Vec<_> = legend.iter().map(|(_, text)| text.as_str()).collect();
+    let bar = split_bar((parts.iter().flatten()).map(|(_, color, size, _)| (*color, *size)));
+    div()
+        .id(SharedString::from(format!("storage-{name}")))
+        .role(Role::ListItem)
+        .aria_label(format!("{name}, {size}. {}", spoken.join(". ")))
+        .flex()
+        .flex_col()
+        .pb_3()
+        .child(
+            div()
+                .flex()
+                .justify_between()
+                .gap_4()
+                .py_2()
+                .child(
+                    div()
+                        .min_w_0()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(name),
+                )
+                .child(div().flex_none().child(size)),
+        )
+        .child(bar)
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_x_4()
+                .gap_y_1()
+                .min_h(rems(1.25))
+                .text_sm()
+                .text_color(theme::text_secondary())
+                .children(legend.into_iter().map(|(color, text)| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(swatch(color))
+                        .child(text)
+                })),
+        )
+}
+
+/// Los discos con lo que ocupa en ellos la aplicación y, debajo, en qué se reparte (HU-137).
+fn disk_usage(usage: Option<&Usage>, image_mb: Option<u32>) -> Div {
+    let unknown = Usage::default();
+    let parts = parts(usage.unwrap_or(&unknown), image_mb);
+    let total: u64 = parts.iter().filter_map(|part| part.size).sum();
+    let partial = usage.is_some() && parts.iter().any(|part| part.size.is_none());
+    let title = if partial {
+        "Total parcial de vttvBox"
+    } else {
+        "Total de vttvBox"
+    };
+    let sum = match usage {
+        None => "Calculando…".to_owned(),
+        Some(_) if total == 0 && partial => "No disponible".into(),
+        Some(_) => weight(total),
+    };
+    let bar = split_bar((parts.iter()).filter_map(|part| Some((part.color.fill(), part.size?))));
+    let disks: Vec<_> = match usage {
+        None => vec![disk_row(None)],
+        Some(usage) => usage
+            .disks
+            .iter()
+            .map(|disk| disk_row(Some(disk)))
+            .collect(),
+    };
+    let measured = usage.is_some();
+    let list = parts.into_iter().map(|part| {
+        let size = match part.size {
+            Some(size) => weight(size),
+            None if measured => "No disponible".into(),
+            None => String::new(),
+        };
+        div()
+            .id(part.name)
+            // Con `Label` Windows no expone el nombre.
+            .role(Role::ListItem)
+            .aria_label(format!("{}: {size}. {}", part.name, part.detail))
+            .flex()
+            .items_start()
+            .gap_3()
+            .child(swatch(part.color.fill()).mt(rems(1.)))
+            .child(label(part.name, part.detail))
+            .child(div().flex_none().py_2().child(size))
+    });
+    group("Espacio en disco").child(
+        rows()
+            .id("storage-usage")
+            .role(Role::List)
+            .aria_label("Espacio en disco")
+            .children(disks)
+            .child(
+                div()
+                    .id("storage-total")
+                    .role(Role::ListItem)
+                    .aria_label(format!("{title}: {sum}"))
+                    .flex()
+                    .justify_between()
+                    .py_2()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                    .child(sum),
+            )
+            .child(bar)
+            .children(list),
+    )
 }
 
 /// Quita la clave de TMDB del almacén del sistema, si hay alguna.
@@ -605,6 +897,7 @@ impl Render for StoragePanel {
             .flex()
             .flex_col()
             .gap_6()
+            .child(disk_usage(self.usage.as_ref(), self.image_mb))
             .child(data)
             .child(downloads)
             .child(deletions)
@@ -625,6 +918,12 @@ mod tests {
     impl StoragePlaces for Fake {
         fn places(&self) -> Places {
             self.0.lock().unwrap().clone()
+        }
+        fn usage(&self) -> Usage {
+            Usage {
+                images: Some(5 << 20),
+                ..Usage::default()
+            }
         }
         fn set_portable(&self, on: bool) -> Result<(), StorageError> {
             self.0.lock().unwrap().portable_next = on;
@@ -792,6 +1091,40 @@ mod tests {
         assert!(!panel.read_with(cx, |panel, _| panel.busy));
     }
 
+    #[test]
+    fn weights_and_counts_read_as_text() {
+        for (bytes, text) in [
+            (0, "0 KB"),
+            (1, "1 KB"),
+            (111_445, "109 KB"),
+            ((1 << 20) - 1, "1,0 MB"),
+            (133_665_792, "127,5 MB"),
+            ((1 << 30) - 1, "1,0 GB"),
+            (3 << 30, "3,0 GB"),
+            ((1 << 40) - 1, "1,0 TB"),
+        ] {
+            assert_eq!(weight(bytes), text);
+        }
+        for (part, text) in [
+            (0, "0,00 %"),
+            (1, "menos del 0,01 %"),
+            (4_000, "0,40 %"),
+            (125_000, "12,5 %"),
+        ] {
+            assert_eq!(share(part, 1_000_000), text);
+        }
+        let saved = Contents {
+            profiles: 1,
+            addons: 0,
+            movies: 14,
+            series: 1,
+        };
+        assert_eq!(
+            contents(saved),
+            "1 perfil y 0 addons. Biblioteca y progreso: 14 películas y 1 serie."
+        );
+    }
+
     #[gpui::test]
     fn the_image_space_is_chosen_with_the_keyboard_and_remembered(cx: &mut TestAppContext) {
         cx.update(|cx| cx.bind_keys(input::actions::bindings()));
@@ -812,6 +1145,9 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(chosen(cx), Some(1024));
         assert_eq!(settings.image_mb(), Ok(Some(1024)));
+        // CA-137.2: cambiar el límite mide otra vez.
+        let usage = host.read_with(cx, |h, cx| h.0.read(cx).usage.clone());
+        assert_eq!(usage.and_then(|usage| usage.images), Some(5 << 20));
         cx.update(|window, cx| assert!(input::is_focused("settings/images/1024", window, cx)));
         // Al reabrir se lee lo elegido.
         let reopened = StoragePanel::new(None).with_images(Some(saved));

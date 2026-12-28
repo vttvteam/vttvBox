@@ -1,5 +1,5 @@
 > Estado: aprobado (el usuario aprobó todos los documentos el 2026-12-24)
-> Última actualización: 2026-12-27
+> Última actualización: 2026-12-28
 > Modo: new-project
 
 # Calidad
@@ -775,7 +775,7 @@ El recorrido empezó con la versión anterior a HU-103 a HU-106. Los perfiles, l
 | HU | Criterio | Resultado | Fecha | Evidencia |
 | --- | --- | --- | --- | --- |
 | HU-103 | CA-103.1: Configuración → Almacenamiento ofrece el espacio para imágenes (128 MB, 256 MB, 512 MB y 1 GB) con el actual marcado, y Catálogo ya no lo muestra. | pass | 2026-12-24 | Observado en la aplicación en Windows: el espacio está en Almacenamiento, con el actual marcado, y Catálogo ya no lo muestra. |
-| HU-103 | CA-103.2: Elegir otro espacio se conserva al reabrir, y bajarlo libera el espacio en el momento. | blocked | 2026-12-24 | Se eligió 128 MB y se conservó al reabrir. Falta ver que bajarlo libera el espacio en el momento. |
+| HU-103 | CA-103.2: Elegir otro espacio se conserva al reabrir, y bajarlo libera el espacio en el momento. | pass | 2026-12-28 | Se eligió 128 MB y se conservó al reabrir (2026-12-24). El 2026-12-28, al pasar de 512 a 128 MB, la carpeta de imágenes bajó de 200 a 128 MB en el momento. Antes se corrigió un fallo: si aún no se había pedido ninguna imagen en la sesión, no se liberaba nada. |
 | HU-103 | CA-103.3: Si no se puede guardar la elección, se dice junto a las opciones y sigue marcada la anterior. | blocked | 2026-12-24 | No se provocó un fallo al guardar. Con prueba automática. |
 | HU-104 | CA-104.1: Con 10 perfiles no se ofrece «Agregar perfil». Al eliminar uno vuelve a ofrecerse. | pass | 2026-12-24 | Observado en la aplicación en Windows: con 10 no sale «Agregar perfil», y al eliminar uno vuelve. |
 | HU-104 | CA-104.2: Crear un undécimo perfil se rechaza también fuera de la pantalla, sin guardar nada. | blocked | 2026-12-24 | Desde la pantalla no se puede intentar. Solo con la prueba de `application/src/profiles.rs`. |
@@ -959,3 +959,10 @@ Con «Ventana aparte» se observaron además salto, cambio de la pista de audio 
 | HU-136 | CA-136.6: Clave que no se puede quitar. | blocked | 2026-12-28 | Falta un almacén de credenciales que rechace el borrado. |
 | HU-136 | CA-136.7: Tres sistemas. | blocked | 2026-12-28 | Faltan un equipo con Linux y otro con macOS. |
 | HU-136 | CA-136.8: Entradas. | blocked | 2026-12-28 | Se usó con clics; las pruebas de GPUI recorren el diálogo con el teclado. Falta un mando físico. |
+| HU-137 | CA-137.1: Tamaños reales. | pass | 2026-12-28 | Observado en Windows con la compilación de desarrollo en una copia portable aislada: las cuatro partes coincidieron con los bytes de los archivos (programa 153,6 MB, imágenes 200,0 MB, vídeo temporal 57,2 MB y datos 197 KB) y su suma, con el total de 411,0 MB. |
+| HU-137 | CA-137.2: Cuándo se mide. | pass | 2026-12-28 | Observado en Windows con la compilación de desarrollo en una copia portable aislada: al bajar el límite, Imágenes pasó de 200,0 a 128,0 MB, y al volver a entrar se vio el vídeo temporal añadido. Con 5000 archivos en la carpeta, la ventana tardó como mucho 3,5 ms en responder mientras medía. |
+| HU-137 | CA-137.3: Cantidades. | pass | 2026-12-28 | Observado en Windows con la compilación de desarrollo en una copia portable aislada: con la misma película en la biblioteca y el progreso de dos perfiles, y una serie en uno, mostró 2 perfiles, 1 addon, 1 película y 1 serie. |
+| HU-137 | CA-137.4: Parte sin medir. | pass | 2026-12-28 | Observado en Windows con la compilación de desarrollo en una copia portable aislada: con un archivo en el lugar de la carpeta de imágenes, su fila dijo «No disponible» y el total pasó a «Total parcial». |
+| HU-137 | CA-137.5: Lector de pantalla. | pass | 2026-12-28 | Observado en Windows con la compilación de desarrollo en una copia portable aislada: con el Narrador se recorrió la lista entera y su texto dictado incluyó cada disco, el total y cada parte, con su tamaño, su descripción y su posición (de 1 a 7). |
+| HU-137 | CA-137.6: Discos. | pass | 2026-12-28 | Observado en Windows con la compilación de desarrollo en una copia portable aislada: con el programa y los datos en C: y los archivos temporales en E:, salieron los dos discos con la capacidad y el espacio libre que da Windows (475,9 y 953,9 GB) y lo que ocupa vttvBox en cada uno (153,9 y 128,0 MB). |
+| HU-137 | CA-137.7: Tres sistemas. | blocked | 2026-12-28 | Faltan un equipo con Linux y otro con macOS. |

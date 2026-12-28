@@ -420,6 +420,30 @@ pub fn error() -> Rgba {
 pub fn warning() -> Rgba {
     rgb(0xF2C66D)
 }
+/// Partes de un gráfico. El color acompaña siempre a un nombre: nunca informa solo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Chart {
+    /// Lo que no se puede cambiar.
+    Neutral,
+    /// Primera parte.
+    Blue,
+    /// Segunda parte.
+    Orange,
+    /// Tercera parte.
+    Teal,
+}
+
+impl Chart {
+    /// Relleno de la parte: 3:1 sobre las tarjetas.
+    pub fn fill(self) -> Rgba {
+        rgb(match self {
+            Self::Neutral => 0x808080,
+            Self::Blue => 0x338CED,
+            Self::Orange => 0xE76624,
+            Self::Teal => 0x00A888,
+        })
+    }
+}
 /// Relleno del texto seleccionado en un campo.
 pub fn selection_fill() -> Rgba {
     rgb(0x293746)
@@ -504,6 +528,13 @@ mod tests {
         };
         assert!(contrast(shown, page) >= 3.);
         assert!(contrast(ivory(), shown) >= 3.);
+    }
+
+    #[test]
+    fn every_part_of_a_chart_is_told_apart_from_its_card() {
+        for part in [Chart::Neutral, Chart::Blue, Chart::Orange, Chart::Teal] {
+            assert!(contrast(part.fill(), surface_color()) >= 3., "{part:?}");
+        }
     }
 
     #[test]

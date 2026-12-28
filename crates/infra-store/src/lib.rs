@@ -17,7 +17,7 @@ pub use home::DiskHome;
 pub use images::DiskImages;
 pub use locations::{DiskPlaces, Locations, Session};
 
-use application::{AddonError, AddonStore};
+use application::{AddonError, AddonStore, Contents};
 use domain::Addon;
 use rusqlite::Connection;
 use std::path::Path;
@@ -48,6 +48,31 @@ impl SqliteStore {
         Ok(Self {
             conn: Mutex::new(conn),
         })
+    }
+
+    /// Cuenta lo guardado entre todos los perfiles. Un título repetido cuenta una vez.
+    fn contents(&self) -> Result<Contents, AddonError> {
+        self.conn()
+            .map_err(storage)?
+            .query_row(
+                "WITH titles AS (
+                    SELECT title_kind, title_id FROM library_entries
+                    UNION SELECT title_kind, title_id FROM collection_titles
+                    UNION SELECT title_kind, title_id FROM playback_progress)
+                 SELECT (SELECT count(*) FROM profiles), (SELECT count(*) FROM addons),
+                    (SELECT count(*) FROM titles WHERE title_kind = 'movie'),
+                    (SELECT count(*) FROM titles WHERE title_kind = 'series')",
+                [],
+                |row| {
+                    Ok(Contents {
+                        profiles: row.get(0)?,
+                        addons: row.get(1)?,
+                        movies: row.get(2)?,
+                        series: row.get(3)?,
+                    })
+                },
+            )
+            .map_err(storage)
     }
 
     /// Toma la conexión. Falla solo si otro hilo entró en pánico mientras la usaba.

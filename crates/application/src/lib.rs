@@ -57,7 +57,9 @@ pub use settings::{
     DEFAULT_TEST_COUNT, DisplayMode, MAX_TEST_COUNT, ManageSettings, NavPlace, SettingsError,
     SettingsStore, SourcePrefs, SourceTab, VideoPath,
 };
-pub use storage::{ManageStorage, Places, Stalled, StorageError, StoragePlaces, Unwiped};
+pub use storage::{
+    Contents, Disk, ManageStorage, Places, Stalled, StorageError, StoragePlaces, Unwiped, Usage,
+};
 pub use streams::{
     AddonStreams, AddonSubtitles, Connection, FoundSubtitle, ListStreams, ReadSource, ReadSources,
     StreamError, StreamProvider, StreamTarget, StreamsError, StreamsQuery, StreamsReport,

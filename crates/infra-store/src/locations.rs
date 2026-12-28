@@ -1,9 +1,10 @@
 //! Dónde guarda la aplicación cada cosa: la única fuente de sus rutas (AD-141 a AD-144).
 
 use crate::{SqliteStore, profiles};
-use application::{Places, Stalled, StorageError, StoragePlaces, Unwiped};
+use application::{Disk, Places, Stalled, StorageError, StoragePlaces, Unwiped, Usage};
 use rusqlite::{Connection, OpenFlags};
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -221,9 +222,9 @@ impl Locations {
             return Some(Unwiped::Everything);
         }
         let mut left = Vec::new();
-        let mut check = |path: PathBuf, result: std::io::Result<()>| {
+        let mut check = |path: PathBuf, result: io::Result<()>| {
             if let Err(error) = result
-                && error.kind() != std::io::ErrorKind::NotFound
+                && error.kind() != io::ErrorKind::NotFound
             {
                 tracing::warn!(%error, "quedó un archivo sin borrar");
                 left.push(path);
@@ -295,7 +296,7 @@ fn saved_dir(conn: &Connection, key: &str) -> Option<PathBuf> {
 
 /// Aparta la base de datos con su diario, o deja las dos cosas como estaban: un diario suelto se
 /// aplicaría a la base nueva.
-fn set_aside(db: &Path, aside: &Path) -> std::io::Result<()> {
+fn set_aside(db: &Path, aside: &Path) -> io::Result<()> {
     remove(aside)?;
     fs::rename(db, aside)?;
     remove(&db.with_file_name(format!("{DB_FILE}-journal"))).inspect_err(|_| {
@@ -427,6 +428,8 @@ pub struct DiskPlaces {
     store: Arc<SqliteStore>,
     /// Donde va lo descargado en esta sesión.
     downloads: PathBuf,
+    /// Los archivos del programa.
+    app: Vec<PathBuf>,
 }
 
 impl DiskPlaces {
@@ -439,7 +442,40 @@ impl DiskPlaces {
             session,
             store,
             downloads,
+            app: Vec::new(),
         }
+    }
+
+    /// Indica los archivos del programa, para medirlos (HU-137).
+    pub fn with_app(mut self, files: Vec<PathBuf>) -> Self {
+        self.app = files;
+        self
+    }
+
+    /// Lo que pesan la base de datos, sus copias y el último Inicio en cada carpeta, también en la
+    /// del otro modo.
+    fn data_sizes(&self) -> io::Result<Vec<(PathBuf, u64)>> {
+        let mut dirs = vec![self.session.data.clone(), self.session.cache.clone()];
+        dirs.extend(self.places().left);
+        dirs.sort();
+        dirs.dedup();
+        dirs.into_iter()
+            .map(|dir| {
+                let size = weigh(&dir, &|name| is_ours(name) || is_database(name))?;
+                Ok((dir, size))
+            })
+            .collect()
+    }
+
+    /// Lo que pesa cada archivo del programa.
+    fn app_sizes(&self) -> io::Result<Vec<(PathBuf, u64)>> {
+        if self.app.is_empty() {
+            // Sin la lista no se sabe lo que pesa: no es cero.
+            return Err(io::Error::other("sin los archivos del programa"));
+        }
+        (self.app.iter())
+            .map(|path| Ok((path.clone(), file_size(path)?)))
+            .collect()
     }
 
     /// Carpeta de las imágenes en esta sesión. Es solo de la aplicación.
@@ -462,7 +498,7 @@ impl DiskPlaces {
         // shortcut: si su disco no está conectado, se queda; guardar varias si llega a pasar.
         if let Some(old) = old.filter(|old| self.locations.owns_torrents(old))
             && let Err(error) = fs::remove_dir_all(&old)
-            && error.kind() != std::io::ErrorKind::NotFound
+            && error.kind() != io::ErrorKind::NotFound
         {
             // Sin anotar la nueva, se reintenta al volver a abrir.
             tracing::warn!(%error, "no se pudo borrar el vídeo temporal anterior");
@@ -493,7 +529,150 @@ fn chosen(store: &SqliteStore) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// Lo que pesan los archivos de `dir` cuyo nombre acepta `ours`, sin entrar en sus carpetas. Lo que
+/// no existe, o se borra mientras se mide, no pesa.
+fn weigh(dir: &Path, ours: &dyn Fn(&str) -> bool) -> io::Result<u64> {
+    let mut sum = 0;
+    for entry in present(fs::read_dir(dir))?.into_iter().flatten() {
+        let entry = entry?;
+        if entry.file_name().to_str().is_some_and(ours) {
+            sum += present(file_size(&entry.path()))?.unwrap_or(0);
+        }
+    }
+    Ok(sum)
+}
+
+/// Lo que pesa la carpeta `dir` entera. No sigue enlaces.
+fn weigh_all(dir: &Path) -> io::Result<u64> {
+    let mut sum = 0;
+    for entry in present(fs::read_dir(dir))?.into_iter().flatten() {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            sum += weigh_all(&entry.path())?;
+        } else if kind.is_file() {
+            sum += present(file_size(&entry.path()))?.unwrap_or(0);
+        }
+    }
+    Ok(sum)
+}
+
+/// `DirEntry::metadata` puede traer un tamaño atrasado en Windows.
+fn file_size(path: &Path) -> io::Result<u64> {
+    fs::metadata(path).map(|meta| meta.len())
+}
+
+/// `None` si no existe.
+fn present<T>(result: io::Result<T>) -> io::Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Reparte lo medido entre los discos donde está.
+fn disks(sizes: impl Iterator<Item = (PathBuf, u64)>) -> Vec<Disk> {
+    let mut found: Vec<(DiskId, Disk)> = Vec::new();
+    for (path, size) in sizes.filter(|(_, size)| *size > 0) {
+        let Some((id, name)) = measured(disk_of(&path)) else {
+            continue;
+        };
+        if let Some((_, disk)) = found.iter_mut().find(|(known, _)| *known == id) {
+            disk.ours += size;
+            continue;
+        }
+        let space = measured(fs4::statvfs(&path));
+        let disk = Disk {
+            name,
+            ours: size,
+            space: space.map(|space| (space.total_space(), space.available_space())),
+        };
+        found.push((id, disk));
+    }
+    found.into_iter().map(|(_, disk)| disk).collect()
+}
+
+/// Lo que distingue un disco de otro.
+#[cfg(windows)]
+type DiskId = String;
+/// Lo que distingue un disco de otro.
+#[cfg(not(windows))]
+type DiskId = u64;
+
+/// El disco de `path` y su nombre: la letra, o el recurso compartido.
+#[cfg(windows)]
+fn disk_of(path: &Path) -> io::Result<(DiskId, String)> {
+    use std::path::{Component, Prefix};
+    // Resuelve las carpetas que apuntan a otro disco.
+    let real = fs::canonicalize(path)?;
+    let name = match real.components().next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::VerbatimDisk(letter) | Prefix::Disk(letter) => {
+                format!("{}:", char::from(letter).to_ascii_uppercase())
+            }
+            Prefix::VerbatimUNC(server, share) | Prefix::UNC(server, share) => format!(
+                r"\\{}\{}",
+                server.to_string_lossy(),
+                share.to_string_lossy()
+            ),
+            _ => prefix.as_os_str().to_string_lossy().into_owned(),
+        },
+        _ => return Err(io::Error::other("la ruta no dice su disco")),
+    };
+    Ok((name.clone(), name))
+}
+
+/// El disco de `path` y su nombre: la carpeta donde está montado.
+#[cfg(not(windows))]
+fn disk_of(path: &Path) -> io::Result<(DiskId, String)> {
+    use std::os::unix::fs::MetadataExt;
+    let real = fs::canonicalize(path)?;
+    let id = fs::metadata(&real)?.dev();
+    let mount = (real.ancestors())
+        .take_while(|dir| fs::metadata(dir).is_ok_and(|meta| meta.dev() == id))
+        .last()
+        .unwrap_or(&real);
+    // En macOS el disco del sistema se reparte entre `/Users`, `/Applications` y otras.
+    let system = cfg!(target_os = "macos") && !mount.starts_with("/Volumes");
+    let name = if system { Path::new("/") } else { mount };
+    Ok((id, name.display().to_string()))
+}
+
+/// Si `name` es la base de datos en uso o su diario.
+fn is_database(name: &str) -> bool {
+    name.strip_suffix("-journal").unwrap_or(name) == DB_FILE
+}
+
+/// La medida, o `None` si falló.
+fn measured<T, E: std::fmt::Display>(result: Result<T, E>) -> Option<T> {
+    result
+        .inspect_err(|error| tracing::warn!(%error, "no se pudo medir lo que ocupa la aplicación"))
+        .ok()
+}
+
 impl StoragePlaces for DiskPlaces {
+    fn usage(&self) -> Usage {
+        let whole = |dir: PathBuf| weigh_all(&dir).map(|size| vec![(dir, size)]);
+        let parts = [
+            measured(self.app_sizes()),
+            measured(whole(self.images())),
+            measured(whole(self.torrents())),
+            measured(self.data_sizes()),
+        ];
+        let [app, images, video, data] = parts
+            .each_ref()
+            .map(|part| Some(part.as_ref()?.iter().map(|(_, size)| size).sum()));
+        Usage {
+            app,
+            images,
+            video,
+            data,
+            contents: measured(self.store.contents()),
+            disks: disks(parts.into_iter().flatten().flatten()),
+        }
+    }
+
     fn places(&self) -> Places {
         let chosen = chosen(&self.store);
         let changed = downloads(chosen.as_deref(), &self.session) != self.downloads;
@@ -596,9 +775,9 @@ impl StoragePlaces for DiskPlaces {
     }
 }
 
-fn remove(path: &Path) -> std::io::Result<()> {
+fn remove(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
     }
 }
@@ -1058,6 +1237,78 @@ mod tests {
                 assert_eq!(names(&left), ["N"]);
             }
         }
+    }
+
+    /// CA-137.1, CA-137.3 y CA-137.4.
+    #[test]
+    fn usage_adds_up_our_files_and_says_what_it_could_not_measure() {
+        let machine = Machine::new("usage");
+        let (places, store) = machine.start();
+        let empty = places.usage();
+        assert_eq!((empty.images, empty.video), (Some(0), Some(0)));
+        assert_eq!(empty.app, None, "sin saber qué archivos son");
+
+        let data = places.places().data;
+        fill(&data);
+        fs::create_dir_all(places.torrents().join("a")).unwrap();
+        fs::write(places.torrents().join("a").join("b"), [0; 100]).unwrap();
+        // Lo que quedó en la carpeta del otro modo también ocupa.
+        fs::create_dir_all(machine.portable()).unwrap();
+        fs::write(machine.portable().join(DB_FILE), [0; 1000]).unwrap();
+        store.save(&addon("http://a", "A")).unwrap();
+        for (name, id) in [("Ana", 1), ("Luis", 2)] {
+            ManageProfiles::new(store.clone()).create(name).unwrap();
+            let conn = store.conn().unwrap();
+            for (kind, title) in [("movie", "m1"), ("series", "s1")] {
+                conn.execute(
+                    "INSERT INTO library_entries (profile_id, list, title_kind, title_id, name)
+                     VALUES (?1, 'favorites', ?2, ?3, 'T')",
+                    (id, kind, title),
+                )
+                .unwrap();
+            }
+            conn.execute(
+                "INSERT INTO playback_progress
+                    (profile_id, title_kind, title_id, name, position_secs, updated_at_ms)
+                 VALUES (?1, 'movie', ?2, 'T', 1, 1)",
+                (id, format!("m{id}")),
+            )
+            .unwrap();
+        }
+        let exe = machine.0.join("app").join("vttvbox");
+        fs::write(&exe, [0; 50]).unwrap();
+        let places = places.with_app(vec![exe.clone()]);
+        let usage = places.usage();
+        assert_eq!(usage.app, Some(50));
+        assert_eq!((usage.images, usage.video), (Some(1), Some(101)));
+        // Cinco archivos sueltos de un byte, la base en uso y la del otro modo; los ajenos, no.
+        let db = fs::metadata(data.join(DB_FILE)).unwrap().len();
+        assert_eq!(usage.data, Some(db + 5 + 1000));
+        let expected = application::Contents {
+            profiles: 2,
+            addons: 1,
+            movies: 2,
+            series: 1,
+        };
+        assert_eq!(usage.contents, Some(expected));
+        // CA-137.6: todo está en el mismo disco.
+        let [disk] = &usage.disks[..] else {
+            panic!("{:?}", usage.disks);
+        };
+        assert_eq!(disk.ours, 50 + 1 + 101 + db + 5 + 1000);
+        let (total, free) = disk.space.unwrap();
+        assert!(total >= free && total > disk.ours);
+        assert!(!disk.name.is_empty());
+        #[cfg(windows)]
+        assert!(disk.name.ends_with(':'), "{}", disk.name);
+
+        // Un archivo donde iba una carpeta no se puede recorrer, y eso no es cero.
+        fs::remove_dir_all(places.images()).unwrap();
+        fs::write(places.images(), "x").unwrap();
+        fs::remove_file(exe).unwrap();
+        let broken = places.usage();
+        assert_eq!((broken.app, broken.images), (None, None));
+        assert_eq!(broken.video, Some(101));
     }
 
     #[test]

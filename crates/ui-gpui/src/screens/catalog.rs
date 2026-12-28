@@ -97,6 +97,8 @@ pub struct CatalogView {
     pub(crate) metadata: Entity<settings::metadata::MetadataPanel>,
     /// Sección Almacenamiento de Configuración.
     pub(crate) storage: Entity<settings::storage::StoragePanel>,
+    /// Almacenamiento está a la vista: al entrar se mide otra vez (HU-137).
+    storage_shown: bool,
     home_scroll: ScrollHandle,
     /// Fichas de los títulos de Inicio; se piden después de medir la conexión (`art_ready`).
     art: home::Art,
@@ -247,6 +249,7 @@ impl CatalogView {
             addons,
             metadata,
             storage,
+            storage_shown: false,
             home_scroll: ScrollHandle::new(),
             art: home::Art::new(),
             art_ready: false,
@@ -741,6 +744,12 @@ impl Render for CatalogView {
         for image in std::mem::take(&mut self.stale) {
             release(image, window, cx);
         }
+        let shown =
+            self.opened.is_none() && self.place() == (Destination::Settings, Section::Storage);
+        if shown && !self.storage_shown {
+            self.storage.update(cx, |panel, cx| panel.measure(cx));
+        }
+        self.storage_shown = shown;
         let tv = self.mode == DisplayMode::Television;
         let playback = match &self.opened {
             Some(Opened::Movie(movie)) => movie.read(cx).playback(),

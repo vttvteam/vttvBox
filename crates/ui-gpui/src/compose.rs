@@ -55,7 +55,8 @@ pub fn compose() -> (Services, Result<ManageLibrary, String>, OpenStore) {
             })?;
         let library = ManageLibrary::new(store.clone());
         let settings = ManageSettings::new(store.clone());
-        let places = DiskPlaces::new(locations.clone(), session.clone(), store.clone());
+        let places = DiskPlaces::new(locations.clone(), session.clone(), store.clone())
+            .with_app(app_files());
         // Vacía cuando el motor ya existe: al reintentar no se borra una carpeta en uso.
         let mut dir = chosen_dir.lock().unwrap_or_else(PoisonError::into_inner);
         if dir.is_some() {
@@ -118,6 +119,17 @@ pub fn compose() -> (Services, Result<ManageLibrary, String>, OpenStore) {
         torrents,
     };
     (services, library, open_store)
+}
+
+/// El ejecutable y la biblioteca del reproductor, si va con él: la del sistema no es de la
+/// aplicación (HU-137).
+fn app_files() -> Vec<PathBuf> {
+    let Ok(exe) = std::env::current_exe() else {
+        return Vec::new();
+    };
+    let library = infra_player::default_library_path();
+    let ours = library.parent() == exe.parent() && library.exists();
+    [exe].into_iter().chain(ours.then_some(library)).collect()
 }
 
 /// En Windows la tarjeta gráfica pone el vídeo debajo de la interfaz sin pasar por la CPU (AD-157).

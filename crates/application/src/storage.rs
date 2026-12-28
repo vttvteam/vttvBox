@@ -40,6 +40,47 @@ pub enum Unwiped {
     Files(Vec<PathBuf>),
 }
 
+/// Cuánto ocupa la aplicación en el equipo, en bytes. `None` es lo que no se pudo medir.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Usage {
+    /// El programa y la biblioteca del reproductor que lo acompaña.
+    pub app: Option<u64>,
+    /// Las imágenes de catálogo guardadas.
+    pub images: Option<u64>,
+    /// El vídeo temporal de los torrents.
+    pub video: Option<u64>,
+    /// La base de datos, sus copias y el último Inicio.
+    pub data: Option<u64>,
+    /// Qué hay en la base de datos.
+    pub contents: Option<Contents>,
+    /// Los discos donde hay algo de la aplicación.
+    pub disks: Vec<Disk>,
+}
+
+/// Un disco con archivos de la aplicación.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Disk {
+    /// Como lo llama el sistema: `C:`, `/` o `/media/usb`.
+    pub name: String,
+    /// Lo que ocupa en él la aplicación, en bytes.
+    pub ours: u64,
+    /// Capacidad y espacio libre, en bytes; `None` si no se pudo leer.
+    pub space: Option<(u64, u64)>,
+}
+
+/// Cuántas cosas hay guardadas entre todos los perfiles.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Contents {
+    /// Perfiles creados.
+    pub profiles: u32,
+    /// Addons instalados.
+    pub addons: u32,
+    /// Películas distintas en bibliotecas, colecciones y progreso.
+    pub movies: u32,
+    /// Series distintas en bibliotecas, colecciones y progreso.
+    pub series: u32,
+}
+
 /// Por qué no se ha hecho un cambio de modo al abrir la aplicación (AD-144).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stalled {
@@ -67,6 +108,8 @@ pub enum StorageError {
 pub trait StoragePlaces: Send + Sync {
     /// Las carpetas en uso y las elegidas.
     fn places(&self) -> Places;
+    /// Mide lo que ocupa la aplicación. Recorre el disco: puede tardar.
+    fn usage(&self) -> Usage;
     /// Pide guardar los datos junto a la aplicación, o en la carpeta del sistema.
     ///
     /// # Errors
@@ -106,6 +149,11 @@ impl ManageStorage {
     /// Las carpetas en uso y las elegidas.
     pub fn places(&self) -> Places {
         self.places.places()
+    }
+
+    /// Mide lo que ocupa la aplicación (HU-137). Recorre el disco: puede tardar.
+    pub fn usage(&self) -> Usage {
+        self.places.usage()
     }
 
     /// Activa o quita el modo portable al volver a abrir.
@@ -165,6 +213,12 @@ mod tests {
         fn places(&self) -> Places {
             self.0.lock().unwrap().clone()
         }
+        fn usage(&self) -> Usage {
+            Usage {
+                data: Some(7),
+                ..Usage::default()
+            }
+        }
         fn set_portable(&self, on: bool) -> Result<(), StorageError> {
             self.0.lock().unwrap().portable_next = on;
             Ok(())
@@ -216,6 +270,7 @@ mod tests {
         storage.set_downloads(None).unwrap();
         assert_eq!(limit(), full);
 
+        assert_eq!(storage.usage().data, Some(7));
         assert_eq!(storage.request_wipe(), Err(StorageError::NotWritable));
         let refused = storage.set_downloads(Some(Path::new("ajena")));
         assert_eq!(refused, Err(StorageError::Taken));
