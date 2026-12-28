@@ -61,7 +61,7 @@ impl StorageFactory for VideoOnlyFactory {
 }
 
 /// Crea el almacenamiento de una descarga: escribe entero en `to` el archivo `index` y nada más
-/// (AD-183).
+/// (AD-192).
 #[derive(Clone)]
 pub(crate) struct DownloadFactory {
     /// Posición del vídeo dentro del torrent.

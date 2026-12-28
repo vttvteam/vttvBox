@@ -1,4 +1,4 @@
-//! Películas y episodios que la persona pide descargar (HU-134, HU-138, AD-182): la cola, sus
+//! Películas y episodios que la persona pide descargar (HU-141, HU-138, AD-191): la cola, sus
 //! estados y los puertos.
 
 use crate::{ExternalSubtitle, MediaSource, SavedTitle, TorrentError, Torrents};
@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-/// Lo que se deja libre en el disco (CA-134.4).
+/// Lo que se deja libre en el disco (CA-141.4).
 pub const DOWNLOAD_RESERVE: u64 = 1_000_000_000;
 /// Con menos que esto libre, un fallo al escribir es que el disco se llenó.
 const DISK_FULL: u64 = 64_000_000;
@@ -606,12 +606,12 @@ fn opens_early(file: &mut dyn MediaSource, received: u64) -> io::Result<bool> {
     }
 }
 
-/// Caso de uso de las descargas: una a la vez y las demás en orden (CA-134.6).
+/// Caso de uso de las descargas: una a la vez y las demás en orden (CA-141.6).
 #[derive(Clone)]
 pub struct ManageDownloads(Arc<Inner>);
 
 impl ManageDownloads {
-    /// Lee las guardadas. Las que no terminaron quedan en pausa (CA-134.8).
+    /// Lee las guardadas. Las que no terminaron quedan en pausa (CA-141.8).
     ///
     /// # Errors
     ///
@@ -1228,7 +1228,7 @@ mod tests {
         }
     }
 
-    /// CA-134.6: una a la vez y en orden.
+    /// CA-141.6: una a la vez y en orden.
     #[test]
     fn downloads_run_one_at_a_time_in_order() {
         let t = bench();
@@ -1247,7 +1247,7 @@ mod tests {
         t.starts("1");
     }
 
-    /// CA-134.8 y CA-134.10: pausar conserva; cancelar borra solo la suya.
+    /// CA-141.8 y CA-141.10: pausar conserva; cancelar borra solo la suya.
     #[test]
     fn pausing_keeps_the_data_and_cancelling_discards_only_that_one() {
         let t = bench();
@@ -1462,7 +1462,7 @@ mod tests {
         assert!(early(b"\x1a\x45\xdf\xa3 matroska y mas", 16));
     }
 
-    /// CA-134.4: sin sitio no empieza, y si el disco se llena se pausa.
+    /// CA-141.4: sin sitio no empieza, y si el disco se llena se pausa.
     #[test]
     fn a_film_that_does_not_fit_is_refused_and_a_full_disk_pauses() {
         let t = bench();

@@ -315,7 +315,7 @@ pub(crate) struct TableKey {
     pub last: Option<Remembered>,
     /// Las que no respondieron van al final de toda la lista (HU-124).
     pub discard: bool,
-    /// Se elige qué descargar (HU-133), con el motor de torrents encendido o no.
+    /// Se elige qué descargar (HU-140), con el motor de torrents encendido o no.
     pub download: Option<bool>,
 }
 
@@ -366,7 +366,7 @@ pub(crate) struct Table {
     tested: Tested,
 }
 
-/// Las fuentes que no se ofrecen para descargar (HU-133).
+/// Las fuentes que no se ofrecen para descargar (HU-140).
 #[derive(Default)]
 struct Tested {
     /// Se están probando o esperan turno.
@@ -496,7 +496,7 @@ impl Found {
     }
 
     /// Las que respondieron y son un archivo: primero las del idioma preferente y, dentro de cada
-    /// grupo, de la más rápida a la más lenta (CA-133.3). No se quita ninguna por su idioma.
+    /// grupo, de la más rápida a la más lenta (CA-140.3). No se quita ninguna por su idioma.
     fn download_table(&mut self, key: TableKey, engine_on: bool, checks: &Checks) -> Rc<Table> {
         let report = &*self.read.get_or_insert_with(|| self.report.read());
         let mut tested = Tested::default();
@@ -534,7 +534,7 @@ impl Found {
             .map(|(after, probe, source)| Source {
                 link: Some(Link::Alive(after)),
                 fastest: most == Some(after),
-                // El que declara el archivo, no el texto del addon (CA-133.5).
+                // El que declara el archivo, no el texto del addon (CA-140.5).
                 size: probe.size.map(video_size),
                 checkable: false,
                 download: true,
@@ -1035,7 +1035,7 @@ impl Panel<'_> {
         self.table.rows.iter().find(|source| source.id == row)
     }
 
-    /// Lo que pesa la fuente en la que se está y lo que cabe (CA-133.5).
+    /// Lo que pesa la fuente en la que se está y lo que cabe (CA-140.5).
     fn sizes(&self, download: Download, cx: &mut App) -> Div {
         let size = self.current(cx).map(|source| match &source.size {
             Some(size) => format!("Tamaño: {size}"),

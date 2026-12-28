@@ -1,4 +1,4 @@
-//! Pestaña «Descargas»: el avance de cada una y sus botones (CA-134.5), y las terminadas, que se
+//! Pestaña «Descargas»: el avance de cada una y sus botones (CA-141.5), y las terminadas, que se
 //! ven sin internet (HU-135) o mientras se descargan (HU-136). Los episodios de una serie van
 //! juntos en su fila (HU-138).
 
@@ -901,7 +901,7 @@ mod tests {
     use super::*;
     use application::{DownloadError, SavedTitle};
 
-    /// CA-134.5 y CA-134.9: qué dice cada estado.
+    /// CA-141.5 y CA-141.9: qué dice cada estado.
     #[test]
     fn each_state_says_where_the_download_is() {
         let mut status = DownloadStatus {

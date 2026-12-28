@@ -260,7 +260,7 @@ pub trait TorrentEngine: Send + Sync {
         Err(TorrentError::Open("no se puede probar la fuente".into()))
     }
     /// Baja entero a `to` el archivo del torrent, y nada más de él. Sigue desde lo que ya tenga y
-    /// deja de compartirlo al volver (AD-183). Bloquea hasta terminar.
+    /// deja de compartirlo al volver (AD-192). Bloquea hasta terminar.
     ///
     /// # Errors
     ///

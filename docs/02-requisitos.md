@@ -272,7 +272,7 @@ Fuente: declaración del usuario del 2026-12-20 (todo en el mismo sistema, para 
 
 Característica ISO/IEC 25010: eficiencia de desempeño (utilización de recursos). Clasificación propuesta por el asistente.
 
-Los datos temporales de torrents en disco, sin contar lo que la persona pide descargar (RF-39, AD-181), deben ocupar como máximo el límite de caché elegido (4 GB por defecto) más la tolerancia registrada en AD-78, sea cual sea el tamaño del torrent.
+Los datos temporales de torrents en disco, sin contar lo que la persona pide descargar (RF-39, AD-190), deben ocupar como máximo el límite de caché elegido (4 GB por defecto) más la tolerancia registrada en AD-78, sea cual sea el tamaño del torrent.
 Fuente: declaración del usuario del 2026-12-21.
 
 ### Interfaz adaptativa (RNF-06 a RNF-12)

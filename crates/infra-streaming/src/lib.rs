@@ -81,7 +81,7 @@ struct Running {
     users: Arc<Users>,
     /// Se crean con la primera comprobación de pistas.
     probes: Arc<OnceCell<Probes>>,
-    /// La sesión de las descargas (AD-183). Se crea con la primera.
+    /// La sesión de las descargas (AD-192). Se crea con la primera.
     downloads: Arc<OnceCell<Arc<Session>>>,
 }
 
@@ -328,7 +328,7 @@ impl TorrentEngine for RqbitEngine {
         if let Some(probes) = running.probes.get() {
             running.runtime.block_on(probes.session.stop());
         }
-        // Sus archivos no están en `data_dir`: se conservan (AD-181).
+        // Sus archivos no están en `data_dir`: se conservan (AD-190).
         if let Some(downloads) = running.downloads.get() {
             running.runtime.block_on(downloads.stop());
         }

@@ -12,7 +12,7 @@
 
 ## Dependencias
 
-- La cola, el disco y la lectura de `descarga-de-peliculas` (AD-182 a AD-186).
+- La cola, el disco y la lectura de `descarga-de-peliculas` (AD-184 a AD-186, AD-191 y AD-192).
 - [AD-128](../interfaz-adaptativa/decisiones.md#ad-128-seguir-con-la-misma-fuente-al-cambiar-de-episodio): la regla que ya decide con qué fuente se sigue en otro episodio.
 - [Decisiones de este corte](decisiones.md): AD-188 y AD-189.
 

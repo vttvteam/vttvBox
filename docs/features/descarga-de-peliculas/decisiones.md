@@ -4,9 +4,9 @@
 
 # Decisiones: descarga de películas
 
-Todas las propuso el asistente y las aprobó el usuario el 2026-12-27, a partir de los requisitos aprobados y del código. Ninguna añade dependencias. [AD-181](../streams-por-torrent/decisiones.md#ad-181-las-descargas-que-pide-la-persona-se-conservan-al-cerrar-el-torrent), ya aprobada, permite conservar los torrents que se piden descargar.
+Todas las propuso el asistente y las aprobó el usuario el 2026-12-27, a partir de los requisitos aprobados y del código. Ninguna añade dependencias. [AD-190](../streams-por-torrent/decisiones.md#ad-190-las-descargas-que-pide-la-persona-se-conservan-al-cerrar-el-torrent), ya aprobada, permite conservar los torrents que se piden descargar.
 
-## AD-182: La cola vive en `application` y cada adaptador descarga lo suyo
+## AD-191: La cola vive en `application` y cada adaptador descarga lo suyo
 
 Date: 2026-12-27
 Context: hay dos formas de descargar, torrent y enlace directo, y una sola cola con pausa, espacio y avance.
@@ -18,7 +18,7 @@ Decision: A.
 Consequences: la cola se prueba sin red ni disco. Crece el puerto de torrents, y los enlaces directos tienen el suyo, `LinkDownloader`, en lugar de ampliar el de streams. La descarga usa un hilo propio, sin ocupar los de imágenes y fichas.
 Status: active
 
-## AD-183: Cada torrent que se descarga va en una sesión aparte y a un archivo completo
+## AD-192: Cada torrent que se descarga va en una sesión aparte y a un archivo completo
 
 Date: 2026-12-27
 Context: el motor reproduce con una ventana que olvida piezas (AD-78), y `librqbit` comparte un mismo torrent por hash dentro de una sesión. Ver y descargar la misma película chocarían.
@@ -74,7 +74,7 @@ Status: active
 ## AD-186: La prueba de una fuente dice también su tamaño y si es HLS
 
 Date: 2026-12-27
-Context: HU-133 pide el tamaño exacto y apartar HLS. La prueba de HU-122 ya abre cada fuente, pero solo devuelve cuánto tardó.
+Context: HU-140 pide el tamaño exacto y apartar HLS. La prueba de HU-122 ya abre cada fuente, pero solo devuelve cuánto tardó.
 Alternatives considered:
 - A) Ampliar esa prueba. En un torrent, el tamaño es el del archivo elegido. En un enlace directo, el de `Content-Range` o `Content-Length`. HLS se reconoce por el tipo de contenido o por `#EXTM3U` al principio.
 - B) Una segunda petición solo para el tamaño. Gasta otra petición por fuente, y algunos servicios las limitan.

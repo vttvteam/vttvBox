@@ -826,7 +826,7 @@ fn many() -> Vec<Stream> {
         .collect()
 }
 
-/// CA-133.2 y CA-133.3: solo salen las que responden, de cualquier idioma, y sin el ajuste de
+/// CA-140.2 y CA-140.3: solo salen las que responden, de cualquier idioma, y sin el ajuste de
 /// probar encendido. Elegir una no reproduce.
 #[gpui::test]
 fn only_the_sources_that_answer_can_be_downloaded(cx: &mut TestAppContext) {
@@ -847,7 +847,7 @@ fn only_the_sources_that_answer_can_be_downloaded(cx: &mut TestAppContext) {
     assert!(!t.played());
 }
 
-/// CA-133.2: la del idioma preferente va primero aunque sea más lenta, y no falta ninguna.
+/// CA-140.2: la del idioma preferente va primero aunque sea más lenta, y no falta ninguna.
 #[gpui::test]
 fn downloads_put_the_preferred_language_first_without_hiding_the_rest(cx: &mut TestAppContext) {
     let mut t = setup(cx, true);
@@ -861,7 +861,7 @@ fn downloads_put_the_preferred_language_first_without_hiding_the_rest(cx: &mut T
     assert!(top("source-0-1") < top("source-0-0"));
 }
 
-/// CA-133.3 y CA-133.4: 20 primero y las demás al pedirlas.
+/// CA-140.3 y CA-140.4: 20 primero y las demás al pedirlas.
 #[gpui::test]
 fn downloads_test_twenty_sources_and_more_on_request(cx: &mut TestAppContext) {
     let mut t = setup(cx, true);
@@ -877,7 +877,7 @@ fn downloads_test_twenty_sources_and_more_on_request(cx: &mut TestAppContext) {
     t.until("Reintentar", |t| !t.painted("sources-more"));
 }
 
-/// CA-133.7: sin motor no se prueba ningún torrent, y al encenderlo sí.
+/// CA-140.7: sin motor no se prueba ningún torrent, y al encenderlo sí.
 #[gpui::test]
 fn downloads_do_not_turn_the_engine_on(cx: &mut TestAppContext) {
     let mut t = setup(cx, false);
@@ -888,7 +888,7 @@ fn downloads_do_not_turn_the_engine_on(cx: &mut TestAppContext) {
     assert_eq!(t.tested(1), hashes("a"));
 }
 
-/// CA-133.8: cerrar cancela, y Reproducir vuelve a abrir la lista de siempre.
+/// CA-140.8: cerrar cancela, y Reproducir vuelve a abrir la lista de siempre.
 #[gpui::test]
 fn closing_the_download_panel_cancels_its_tests(cx: &mut TestAppContext) {
     let mut t = setup(cx, true);
@@ -902,7 +902,7 @@ fn closing_the_download_panel_cancels_its_tests(cx: &mut TestAppContext) {
     assert!(t.painted("source-0-0") && !t.painted("sources-sizes"));
 }
 
-/// CA-133.6: una lista HLS que responde no sale, y se dice.
+/// CA-140.6: una lista HLS que responde no sale, y se dice.
 #[gpui::test]
 fn hls_sources_are_left_out_and_counted(cx: &mut TestAppContext) {
     let mut t = setup(cx, true);

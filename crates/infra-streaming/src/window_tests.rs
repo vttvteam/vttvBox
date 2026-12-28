@@ -935,7 +935,7 @@ fn free_torrents_list_their_tracks() {
     remove_dir(&work);
 }
 
-/// CA-134.8, CA-134.12, CA-134.13 y CA-134.14: solo el vídeo llega a su archivo, continuar repara
+/// CA-141.8, CA-141.12, CA-141.13 y CA-141.14: solo el vídeo llega a su archivo, continuar repara
 /// lo que falte y apagar el motor no lo borra.
 #[test]
 fn a_download_writes_only_the_video_and_resumes_by_checking_it() {

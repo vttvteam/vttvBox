@@ -1,4 +1,4 @@
-//! Las descargas: su lista en SQLite y sus archivos en el disco (HU-134, AD-184).
+//! Las descargas: su lista en SQLite y sus archivos en el disco (HU-141, AD-184).
 
 use crate::SqliteStore;
 use application::{
@@ -13,7 +13,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// Extensión de un archivo incompleto: no es de vídeo (CA-134.11).
+/// Extensión de un archivo incompleto: no es de vídeo (CA-141.11).
 const PARTIAL: &str = "part";
 /// Largo máximo del nombre de un archivo, sin su extensión, en caracteres.
 const MAX_NAME: usize = 120;
@@ -489,7 +489,7 @@ fn partial_name(file: &str) -> String {
 }
 
 /// `name`, o con un número si en `dir` ya hay un archivo que se llama así, con la extensión que
-/// sea (CA-134.3). Los que tengan la extensión `except` no cuentan.
+/// sea (CA-141.3). Los que tengan la extensión `except` no cuentan.
 fn free_name(dir: &Path, name: &str, except: &str) -> Result<String, DownloadError> {
     let mut taken = Vec::new();
     for entry in fs::read_dir(dir).map_err(storage)? {
@@ -584,7 +584,7 @@ mod tests {
         }
     }
 
-    /// CA-134.2, CA-134.11 y CA-134.13: carpeta con el id, `.part` hasta el final y sigue ahí al
+    /// CA-141.2, CA-141.11 y CA-141.13: carpeta con el id, `.part` hasta el final y sigue ahí al
     /// volver a abrir, sin la fuente.
     #[test]
     fn a_film_stays_partial_until_finished_and_then_forgets_its_source() {
@@ -707,7 +707,7 @@ mod tests {
         assert!(!folder.exists());
     }
 
-    /// CA-134.3 y CA-134.10: no pisa lo que haya y, al cancelar, borra solo lo suyo.
+    /// CA-141.3 y CA-141.10: no pisa lo que haya y, al cancelar, borra solo lo suyo.
     #[test]
     fn a_chosen_folder_keeps_every_other_file() {
         let temp = Temp::new("chosen");

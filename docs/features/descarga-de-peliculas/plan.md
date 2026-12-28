@@ -6,17 +6,17 @@
 
 ## Orden
 
-1. HU-133: responde la mayor duda, si se puede saber qué responde y cuánto pesa, sin escribir nada en el disco.
-2. HU-134: necesita la fuente elegida en HU-133.
-3. HU-135: necesita archivos terminados por HU-134.
+1. HU-140: responde la mayor duda, si se puede saber qué responde y cuánto pesa, sin escribir nada en el disco.
+2. HU-141: necesita la fuente elegida en HU-140.
+3. HU-135: necesita archivos terminados por HU-141.
 4. HU-136: añade a la lectura de archivos de HU-135 la espera por lo que aún no llega.
 
 Después, el corte `descarga-de-series`, ya aprobado en líneas generales por el usuario (2026-12-27): solo dentro de la aplicación, con toda la serie marcada y opción de elegir temporadas, la fuente más parecida que responda en cada episodio con aviso de los que falten, y el peso total. Se documenta al terminar este.
 
 ## Dependencias
 
-- [AD-181](../streams-por-torrent/decisiones.md#ad-181-las-descargas-que-pide-la-persona-se-conservan-al-cerrar-el-torrent): permite conservar los torrents que se piden descargar.
-- [Decisiones de arquitectura](decisiones.md) AD-182 a AD-186, aprobadas. HU-133 usa AD-186; HU-134, AD-182 a AD-184; HU-135 y HU-136, AD-185.
+- [AD-190](../streams-por-torrent/decisiones.md#ad-190-las-descargas-que-pide-la-persona-se-conservan-al-cerrar-el-torrent): permite conservar los torrents que se piden descargar.
+- [Decisiones de arquitectura](decisiones.md) AD-184 a AD-186, AD-191 y AD-192, aprobadas. HU-140 usa AD-186; HU-141, AD-184, AD-191 y AD-192; HU-135 y HU-136, AD-185.
 
 ## Fuera de este corte
 
@@ -32,4 +32,4 @@ Después, el corte `descarga-de-series`, ya aprobado en líneas generales por el
 
 ## Autorización
 
-Autorizado al agente (2026-12-27): documentar este corte. El usuario aprobó los requisitos, las historias y este plan el 2026-12-27. Después aprobó las decisiones y autorizó a programar, empezando por HU-133, con pruebas y `cargo run`, sin saturar su equipo. Reservado al usuario: el push.
+Autorizado al agente (2026-12-27): documentar este corte. El usuario aprobó los requisitos, las historias y este plan el 2026-12-27. Después aprobó las decisiones y autorizó a programar, empezando por HU-140, con pruebas y `cargo run`, sin saturar su equipo. Reservado al usuario: el push.

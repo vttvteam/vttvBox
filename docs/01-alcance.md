@@ -51,7 +51,7 @@ Aprobado el 2026-12-24 y todavía sin hacer: medir y reducir lo que gasta dibuja
 
 Corte `omitir-intros`, pedido y aprobado por el usuario el 2026-12-24: un botón para saltar la intro de películas y episodios, con los tiempos de TheIntroDB (RF-32, HU-101 y HU-102, `docs/features/omitir-intros/`). El 2026-12-26 el usuario añadió que el aviso del siguiente episodio salga al empezar los créditos (HU-125).
 
-Alcance pedido el 2026-12-27: descargar películas y series para verlas sin internet (RF-39). El usuario eligió empezar por las películas (HU-133 a HU-136, `docs/features/descarga-de-peliculas/`, aprobado) y seguir con las series en otro corte (HU-137 a HU-139, `docs/features/descarga-de-series/`), cuyos detalles delegó en el asistente.
+Alcance pedido el 2026-12-27: descargar películas y series para verlas sin internet (RF-39). El usuario eligió empezar por las películas (HU-135, HU-136, HU-140 y HU-141, `docs/features/descarga-de-peliculas/`, aprobado) y seguir con las series en otro corte (HU-137 a HU-139, `docs/features/descarga-de-series/`), cuyos detalles delegó en el asistente.
 
 ## Fuera del alcance
 

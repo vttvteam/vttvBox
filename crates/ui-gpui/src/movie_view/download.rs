@@ -1,5 +1,5 @@
-//! Elegir qué fuente se descarga (HU-133), en el diálogo de fuentes con solo las que responden, y
-//! dónde se guarda (HU-134).
+//! Elegir qué fuente se descarga (HU-140), en el diálogo de fuentes con solo las que responden, y
+//! dónde se guarda (HU-141).
 
 use super::checks::LinkKey;
 use super::{MovieView, Step as Next, Switch, Watch};
@@ -23,7 +23,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// Cuántas se prueban al abrir y con cada «Probar más» (CA-133.3, CA-133.4).
+/// Cuántas se prueban al abrir y con cada «Probar más» (CA-140.3, CA-140.4).
 const BATCH: usize = 20;
 
 /// Las carpetas de la aplicación, para saber cuánto espacio queda.
@@ -217,7 +217,7 @@ impl MovieView {
         (self.saving.as_ref()).is_some_and(|saving| matches!(saving.step, Step::Asking(_)))
     }
 
-    /// Abre el selector del sistema; cancelarlo deja el diálogo como estaba (CA-134.1).
+    /// Abre el selector del sistema; cancelarlo deja el diálogo como estaba (CA-141.1).
     fn choose_folder(&mut self, cx: &mut Context<Self>) {
         self.saving_step(Step::Busy, cx);
         let picked = cx.prompt_for_paths(PathPromptOptions {

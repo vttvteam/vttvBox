@@ -1,4 +1,4 @@
-//! Descarga entera de un vídeo a un archivo de la persona (HU-134, AD-183).
+//! Descarga entera de un vídeo a un archivo de la persona (HU-141, AD-192).
 //!
 //! Va en una sesión aparte: la de reproducción olvida las piezas ya vistas y comparte los
 //! torrents por hash. No se guarda estado: al continuar se comprueba el hash de lo que haya.
@@ -25,7 +25,7 @@ use tokio::time::Instant;
 const DIR: &str = "descargas";
 /// Cada cuánto se mira el avance.
 const POLL: Duration = Duration::from_millis(500);
-/// Sin recibir nada durante este tiempo, la descarga se detiene (CA-134.9).
+/// Sin recibir nada durante este tiempo, la descarga se detiene (CA-141.9).
 const STALLED: Duration = Duration::from_secs(180);
 
 impl RqbitEngine {
@@ -114,7 +114,7 @@ impl RqbitEngine {
     }
 }
 
-/// Deja de compartir el torrent y suelta su archivo, sin borrarlo (CA-134.12).
+/// Deja de compartir el torrent y suelta su archivo, sin borrarlo (CA-141.12).
 async fn release(session: &Arc<Session>, handle: &Arc<ManagedTorrent>) {
     if session.delete(handle.id().into(), false).await.is_err() {
         tracing::warn!("no se pudo quitar el torrent de una descarga");

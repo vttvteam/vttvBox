@@ -1,4 +1,4 @@
-//! Descarga de un enlace directo a un archivo, con continuación (HU-134, AD-182).
+//! Descarga de un enlace directo a un archivo, con continuación (HU-141, AD-191).
 
 use crate::{ATTEMPTS, FIRST_BACKOFF, StremioAddons, client, whole_size};
 use application::{DownloadError, LinkDownloader, Progress};

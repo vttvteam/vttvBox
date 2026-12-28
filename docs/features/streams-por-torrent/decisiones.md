@@ -174,7 +174,7 @@ Decision: A (pedido del usuario el 2026-12-22).
 Consequences: con la casilla marcada, la aplicación se conecta a redes de torrents en cada sesión aunque no se vea ningún torrent; la casilla y Privacidad dicen que se activa solo. Mientras el motor arranca, el avatar no cambia de perfil, como ya pasaba al activarlo a mano.
 Status: active
 
-## AD-181: Las descargas que pide la persona se conservan al cerrar el torrent
+## AD-190: Las descargas que pide la persona se conservan al cerrar el torrent
 
 Date: 2026-12-27
 Context: AD-36 quita el torrent y borra sus datos al cerrar el stream, y descartó conservarlos (su opción C). El usuario pidió descargar películas y series para verlas sin internet.

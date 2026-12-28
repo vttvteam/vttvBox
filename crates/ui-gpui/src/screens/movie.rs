@@ -49,7 +49,7 @@ pub(crate) struct Controls {
     pub play: AnyElement,
     /// Botón de favoritos, pendientes y colecciones.
     pub add: Option<AnyElement>,
-    /// Botón de descargar; solo en una película (CA-133.1).
+    /// Botón de descargar; solo en una película (CA-140.1).
     pub download: Option<AnyElement>,
     /// Avance de lo que se dejó a medias: la barra bajo el botón y lo que queda en los datos.
     pub resume: Option<Resume>,

@@ -349,9 +349,9 @@ pub struct MovieView {
     #[cfg(test)]
     delays: Vec<Duration>,
     sources_open: bool,
-    /// Las fuentes se abrieron para descargar (HU-133).
+    /// Las fuentes se abrieron para descargar (HU-140).
     download: Option<download::Download>,
-    /// Se eligió qué descargar y falta decir dónde (HU-134).
+    /// Se eligió qué descargar y falta decir dónde (HU-141).
     saving: Option<download::Saving>,
     /// Los episodios de una serie que se van a descargar juntos (HU-137).
     batch: Option<Vec<Episode>>,
