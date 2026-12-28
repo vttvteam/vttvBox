@@ -241,3 +241,9 @@ Según ISO/IEC/IEEE 42010. La lista la propuso el asistente a partir de `00-cont
 - [AD-178](features/interfaz-adaptativa/decisiones.md#ad-178-resaltar-las-opciones-sin-marca-de-verificación) Resaltar las opciones sin marca de verificación
 - [AD-179](features/menu-de-reproduccion/decisiones.md#ad-179-valores-de-reproducción-del-perfil) Valores de reproducción del perfil
 - [AD-180](features/auditoria-de-seguridad/decisiones.md#ad-180-limitar-la-excepción-de-zbus-a-30-días) Limitar la excepción de zbus a 30 días
+- [AD-181](features/streams-por-torrent/decisiones.md#ad-181-las-descargas-que-pide-la-persona-se-conservan-al-cerrar-el-torrent) Las descargas que pide la persona se conservan al cerrar el torrent
+- [AD-182](features/descarga-de-peliculas/decisiones.md#ad-182-la-cola-vive-en-application-y-cada-adaptador-descarga-lo-suyo) La cola vive en `application` y cada adaptador descarga lo suyo
+- [AD-183](features/descarga-de-peliculas/decisiones.md#ad-183-cada-torrent-que-se-descarga-va-en-una-sesión-aparte-y-a-un-archivo-completo) Cada torrent que se descarga va en una sesión aparte y a un archivo completo
+- [AD-184](features/descarga-de-peliculas/decisiones.md#ad-184-el-estado-va-en-la-base-de-datos-y-el-vídeo-en-download) El estado va en la base de datos y el vídeo en `download`
+- [AD-185](features/descarga-de-peliculas/decisiones.md#ad-185-el-reproductor-lee-los-archivos-locales-a-través-de-la-aplicación) El reproductor lee los archivos locales a través de la aplicación
+- [AD-186](features/descarga-de-peliculas/decisiones.md#ad-186-la-prueba-de-una-fuente-dice-también-su-tamaño-y-si-es-hls) La prueba de una fuente dice también su tamaño y si es HLS

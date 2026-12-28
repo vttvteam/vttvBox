@@ -1,5 +1,5 @@
 //! Iconos de línea (Hugeicons, MIT, AD-114; licencia en `assets/`). El de borrar en el teclado, el de
-//! comprobar el idioma y los de cambiar de episodio son propios. GPUI los pinta como máscara con el color del texto.
+//! comprobar el idioma, los de descargar y los de cambiar de episodio son propios. GPUI los pinta como máscara con el color del texto.
 
 /// Icono de trazo de 24 × 24, como SVG listo para dibujar.
 macro_rules! line_icon {
@@ -144,6 +144,14 @@ pub(crate) const ARROW_UP: &[u8] = line_icon!(
 /// Bajar.
 pub(crate) const ARROW_DOWN: &[u8] = line_icon!(
     r#"<path d="M12 18.502V5.00195"/><path d="M18 13.002C18 13.002 13.5811 19.0019 12 19.002C10.4188 19.002 6 13.002 6 13.002"/>"#
+);
+/// Descargar.
+pub(crate) const DOWNLOAD: &[u8] = line_icon!(
+    r#"<path d="M12 4V15"/><path d="M7.5 11C7.5 11 10.8 15 12 15C13.2 15 16.5 11 16.5 11"/><path d="M4 16C4 18.8 5.2 20 8 20H16C18.8 20 20 18.8 20 16"/>"#
+);
+/// Ya descargada: la bandeja de descargar con la marca de elegido.
+pub(crate) const DOWNLOADED: &[u8] = line_icon!(
+    r#"<path d="M6.5 9.5L10.5 13.5L17.5 5"/><path d="M4 16C4 18.8 5.2 20 8 20H16C18.8 20 20 18.8 20 16"/>"#
 );
 
 /// Ajustes de reproducción.

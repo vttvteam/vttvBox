@@ -1,6 +1,6 @@
 //! Dónde guarda la aplicación cada cosa: la única fuente de sus rutas (AD-141 a AD-144).
 
-use crate::{SqliteStore, profiles};
+use crate::{DiskDownloads, SqliteStore, profiles};
 use application::{Places, Stalled, StorageError, StoragePlaces};
 use rusqlite::{Connection, OpenFlags};
 use std::fs;
@@ -25,6 +25,8 @@ const OURS: &str = "vttvBox.txt";
 const OURS_TEXT: &str =
     "vttvBox guarda aquí imágenes y vídeo temporal, y los borra solo. No guardes nada aquí.\n";
 const IMAGES: &str = "images";
+/// Películas que la persona pidió guardar. Va con los datos: no se borra sola (AD-184).
+const FILMS: &str = "download";
 const TORRENTS: &str = "torrents";
 /// Carpeta elegida para lo descargado, en la tabla de preferencias.
 const DOWNLOADS_KEY: &str = "downloads_dir";
@@ -317,6 +319,20 @@ impl DiskPlaces {
         self.downloads.join(TORRENTS)
     }
 
+    /// Las películas descargadas: las de este modo y, si no están ahí, las del otro.
+    pub fn films(&self) -> DiskDownloads {
+        let other = if self.session.portable {
+            &self.locations.data
+        } else {
+            &self.locations.portable
+        };
+        DiskDownloads::new(
+            self.store.clone(),
+            self.session.data.join(FILMS),
+            other.as_ref().map(|dir| dir.join(FILMS)),
+        )
+    }
+
     /// Borra el vídeo temporal que quedara en la carpeta de la vez anterior, si era otra. Hay que
     /// llamarla antes de crear el motor de torrents.
     pub fn drop_old_torrents(&self) {
@@ -394,6 +410,12 @@ impl StoragePlaces for DiskPlaces {
             downloads_chosen: chosen,
             left,
         }
+    }
+
+    fn free_space(&self) -> Option<u64> {
+        fs4::available_space(&self.session.data)
+            .inspect_err(|error| tracing::warn!(%error, "no se pudo saber el espacio libre"))
+            .ok()
     }
 
     fn set_portable(&self, on: bool) -> Result<(), StorageError> {

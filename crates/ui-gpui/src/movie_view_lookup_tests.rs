@@ -145,9 +145,9 @@ impl StreamProvider for Fakes {
     ) -> Result<Vec<FoundSubtitle>, StreamError> {
         Ok(vec![spanish()])
     }
-    fn answers(&self, _: &str, _: Duration) -> Result<(), StreamError> {
+    fn answers(&self, _: &str, _: Duration) -> Result<application::SourceProbe, StreamError> {
         match *self.alive.lock().unwrap() {
-            true => Ok(()),
+            true => Ok(application::SourceProbe::default()),
             false => Err(StreamError::TimedOut),
         }
     }

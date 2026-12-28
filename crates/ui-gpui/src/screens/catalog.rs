@@ -8,7 +8,9 @@ mod shelves;
 use self::browse::Browse;
 use crate::compose::Services;
 use crate::input::{self, actions::GoBack};
-use crate::movie_view::{Back, MovieView, OpenAddons, OpenTitle, PlaybackChanged, Watch};
+use crate::movie_view::{
+    Back, MovieView, OpenAddons, OpenDownloads, OpenTitle, PlaybackChanged, Watch,
+};
 use crate::player::controls::{NextEpisode, PreviousEpisode, Step};
 use crate::player::monitor::Monitor;
 use crate::screens::library::{self, Languages, Library, SkipIntros};
@@ -160,6 +162,15 @@ impl CatalogView {
         let setup = store.as_ref().ok().and_then(|s| s.setup.clone());
         let storage = store.as_ref().ok().and_then(|store| store.storage.clone());
         let images = setup.as_ref().and_then(|setup| setup.images.clone());
+        if let Some(storage) = storage.clone() {
+            cx.set_global(crate::movie_view::download::Disk(storage));
+        }
+        if let Some(downloads) = store.as_ref().ok().and_then(|s| s.downloads.clone()) {
+            if let Ok(torrents) = &torrents {
+                downloads.use_torrents(torrents.clone());
+            }
+            cx.set_global(crate::movie_view::download::Downloads(downloads));
+        }
         let storage = cx.new(|_| settings::storage::StoragePanel::new(storage).with_images(images));
         let metadata = cx.new(|cx| settings::metadata::MetadataPanel::new(setup, cx));
         let (addons, streams, settings, progress) = match store {
@@ -506,6 +517,12 @@ impl CatalogView {
         });
         cx.subscribe(&movie, |this, _, _: &OpenAddons, cx| this.open_addons(cx))
             .detach();
+        cx.subscribe(&movie, |this, _, _: &OpenDownloads, cx| {
+            this.library.show_downloads();
+            this.go(Destination::Library, cx);
+            input::focus_initial(cx);
+        })
+        .detach();
         cx.subscribe(&movie, |this, _, _: &Back, cx| this.close(cx))
             .detach();
         cx.subscribe(&movie, |_, _, _: &PlaybackChanged, cx| cx.notify())
@@ -547,6 +564,23 @@ impl CatalogView {
         }
     }
 
+    /// Reproduce una película descargada; al salir se vuelve a «Descargas» (CA-135.2).
+    pub(super) fn play_download(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        if let Err(why) = &self.player {
+            self.library.download_failed(why.clone());
+            return cx.notify();
+        }
+        let Some((title, poster)) = self.library.downloaded(id, cx) else {
+            return;
+        };
+        let art = home::backdrop(&self.art, &self.posters, title.kind, title.id).or(poster);
+        input::open_screen(window, cx);
+        let movie = self.movie(Watch::Movie(title), window, cx);
+        movie.update(cx, |movie, cx| movie.play_film(id, art, window, cx));
+        self.opened = Some(Opened::Movie(movie));
+        cx.notify();
+    }
+
     /// Va directo a las fuentes, desde una acción del Historial.
     pub(super) fn resume(
         &mut self,
@@ -570,6 +604,7 @@ impl CatalogView {
         match input::top_dialog(cx) {
             Some(library::COLLECTION_DIALOG) => self.library.dismiss_collection_dialog(cx),
             Some(library::REMOVE) => self.library.dismiss(cx),
+            Some(library::DISCARD) => self.library.keep_download(cx),
             Some(addons::DIALOG) => self.addons.update(cx, |panel, cx| panel.dismiss(cx)),
             Some(torrent_panel::DIALOG) => self.torrents.update(cx, |panel, cx| panel.reject(cx)),
             Some(settings::video::DIALOG) => {
@@ -587,6 +622,11 @@ impl CatalogView {
             },
             Some(_) => cx.propagate(),
         }
+    }
+
+    /// Si se ve la biblioteca, sin ninguna ficha encima.
+    pub(super) fn shows_library(&self) -> bool {
+        self.opened.is_none() && self.destination == Destination::Library
     }
 
     fn open_addons(&mut self, cx: &mut Context<Self>) {
@@ -1243,6 +1283,7 @@ mod tests {
                 collections: application::ManageCollections::new(database.clone()),
                 progress: application::ManageProgress::new(database.clone()),
                 settings,
+                downloads: None,
                 storage: None,
                 languages: database.clone(),
                 streams: Ok(ListStreams::new(

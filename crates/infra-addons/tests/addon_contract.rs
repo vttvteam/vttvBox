@@ -3,8 +3,8 @@
 #![allow(clippy::unwrap_used)] // archivo de pruebas: unwrap es la aserción.
 
 use application::{
-    AddonError, AddonSource, FoundSubtitle, StreamError, StreamProvider, StreamTarget,
-    SubtitleFinder,
+    AddonError, AddonSource, DownloadError, FoundSubtitle, LinkDownloader, Progress, SourceProbe,
+    StreamError, StreamProvider, StreamTarget, SubtitleFinder,
 };
 use domain::Addon;
 use infra_addons::{FallbackSubtitles, StremioAddons};
@@ -586,6 +586,20 @@ async fn a_direct_source_answers_with_the_start_of_its_video() {
         ),
         ("/no-esta", video(404, "video/mp4", vec![7])),
         (
+            "/parte",
+            video(206, "video/mp4", vec![7; 65536])
+                .insert_header("content-range", "bytes 0-65535/5000000000"),
+        ),
+        (
+            "/sin-total",
+            video(206, "video/mp4", vec![7]).insert_header("content-range", "bytes 0-0/*"),
+        ),
+        ("/lista", video(200, "text/plain", b"#EXTM3U\n".to_vec())),
+        (
+            "/lista-corta",
+            video(200, "application/vnd.apple.mpegURL", b"#EXT".to_vec()),
+        ),
+        (
             "/lento",
             video(200, "video/mp4", vec![7]).set_delay(Duration::from_secs(5)),
         ),
@@ -603,7 +617,17 @@ async fn a_direct_source_answers_with_the_start_of_its_video() {
             .await
             .unwrap()
     };
-    assert_eq!(answers(format!("{}/entero", server.uri())).await, Ok(()));
+    // AD-186: el tamaño entero, no el del trozo pedido, y si es HLS.
+    for (at, size, hls) in [
+        ("/entero", Some(3 << 20), false),
+        ("/parte", Some(5_000_000_000), false),
+        ("/sin-total", None, false),
+        ("/lista", None, true),
+        ("/lista-corta", None, true),
+    ] {
+        let found = answers(format!("{}{at}", server.uri())).await;
+        assert_eq!(found, Ok(SourceProbe { size, hls }), "{at}");
+    }
     for at in ["/vacio", "/pagina", "/no-esta"] {
         let result = answers(format!("{}{at}", server.uri())).await;
         assert!(matches!(result, Err(StreamError::Unavailable(_))), "{at}");
@@ -612,4 +636,61 @@ async fn a_direct_source_answers_with_the_start_of_its_video() {
     assert_eq!(slow, Err(StreamError::TimedOut));
     let file = answers("file:///C:/video.mp4".into()).await;
     assert!(matches!(file, Err(StreamError::InvalidResponse(_))));
+}
+
+/// Baja `url` a `to`, con lo que ya tenga, y dice cómo acabó y cuánto recibió.
+async fn save(url: String, to: std::path::PathBuf) -> (Result<(), DownloadError>, u64) {
+    tokio::task::spawn_blocking(move || {
+        let progress = Progress::new(0, None, |_, _| {});
+        let result = StremioAddons.download(&url, &to, &progress);
+        (result, progress.received())
+    })
+    .await
+    .unwrap()
+}
+
+/// CA-134.8: sigue desde lo recibido si el servidor deja; si no, empieza de cero.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_direct_download_continues_or_starts_again() {
+    let server = MockServer::start().await;
+    let part = ResponseTemplate::new(206)
+        .insert_header("Content-Range", "bytes 4-9/10")
+        .set_body_bytes(b"456789");
+    let other = ResponseTemplate::new(206)
+        .insert_header("Content-Range", "bytes 0-9/10")
+        .set_body_bytes(b"0123456789");
+    let whole = ResponseTemplate::new(200).set_body_bytes(b"0123456789");
+    let done = ResponseTemplate::new(416).insert_header("Content-Range", "bytes */4");
+    for (at, response) in [
+        ("/sigue", part),
+        ("/otro", other),
+        ("/entero", whole),
+        ("/completo", done),
+        ("/caducado", ResponseTemplate::new(403)),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(at))
+            .and(header("Range", "bytes=4-"))
+            .respond_with(response)
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    let to = std::env::temp_dir().join(format!("vttvbox-enlace-{}.part", std::process::id()));
+    let cases = [
+        ("/sigue", true, "0123456789"),
+        ("/entero", true, "0123456789"),
+        ("/completo", true, "0123"),
+        // Lo recibido no se toca si lo nuevo no se puede unir.
+        ("/otro", false, "0123"),
+        ("/caducado", false, "0123"),
+    ];
+    for (at, ok, left) in cases {
+        std::fs::write(&to, "0123").unwrap();
+        let (result, received) = save(format!("{}{at}", server.uri()), to.clone()).await;
+        assert_eq!(result.is_ok(), ok, "{at}: {result:?}");
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), left, "{at}");
+        assert_eq!(received, left.len() as u64, "{at}");
+    }
+    std::fs::remove_file(&to).unwrap();
 }

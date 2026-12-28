@@ -5,6 +5,7 @@ mod addons;
 mod browse;
 mod collections;
 mod details;
+mod downloads;
 mod home;
 mod images;
 mod intros;
@@ -33,6 +34,10 @@ pub use collections::{
     Collection, CollectionError, CollectionId, CollectionStore, ManageCollections,
 };
 pub use details::{MetadataError, MetadataProvider};
+pub use downloads::{
+    DOWNLOAD_RESERVE, Download, DownloadError, DownloadState, DownloadStatus, DownloadStore,
+    Extras, LinkDownloader, ManageDownloads, NewDownload, Progress,
+};
 pub use home::{HomeCache, SavedHome};
 pub use images::{IMAGE_CHOICES_MB, ImageCache, ImageSpace};
 pub use intros::{Credits, Intro, IntroFinder, Timings};
@@ -59,8 +64,8 @@ pub use settings::{
 pub use storage::{ManageStorage, Places, Stalled, StorageError, StoragePlaces};
 pub use streams::{
     AddonStreams, AddonSubtitles, Connection, FoundSubtitle, ListStreams, ReadSource, ReadSources,
-    StreamError, StreamProvider, StreamTarget, StreamsError, StreamsQuery, StreamsReport,
-    SubtitleFinder, TabSources,
+    SourceProbe, StreamError, StreamProvider, StreamTarget, StreamsError, StreamsQuery,
+    StreamsReport, SubtitleFinder, TabSources,
 };
 pub use torrents::{
     CACHE_CHOICES_GB, LanguageMemory, SourceCodes, SourceLanguages, TORRENT_WARNING, TorrentEngine,

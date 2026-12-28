@@ -880,6 +880,7 @@ impl Render for SeriesView {
                 false => div().into_any_element(),
             }),
             add: Some(add_button.into_any_element()),
+            download: None,
             resume,
             body: Some(body),
             show: match tab {

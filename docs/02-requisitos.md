@@ -224,6 +224,11 @@ Al reproducir por torrent se debe poder consultar la transferencia, el búfer y 
 
 Cada perfil conserva sus ajustes para todos sus vídeos. Los cambios en el reproductor solo afectan al medio actual. Se admiten límites de transferencia personalizados.
 
+### RF-39: Descargar para ver sin internet
+
+La persona debe poder descargar películas y series de las fuentes de sus addons, conocer el tamaño antes de empezar y ver sin conexión, desde Biblioteca, lo que guardó dentro de la aplicación. Las películas también se pueden guardar en una carpeta que elija.
+Fuente: petición del usuario (2026-12-27). Primero las películas (`docs/features/descarga-de-peliculas/`) y después las series.
+
 ## No funcionales
 
 Cada requisito no funcional indica su característica de ISO/IEC 25010:2023, como exige `AGENTS.md`. La clasificación la propuso el asistente y la aprobó el usuario el 2026-12-18.
@@ -267,7 +272,7 @@ Fuente: declaración del usuario del 2026-12-20 (todo en el mismo sistema, para 
 
 Característica ISO/IEC 25010: eficiencia de desempeño (utilización de recursos). Clasificación propuesta por el asistente.
 
-Los datos de torrents en disco deben ocupar como máximo el límite de caché elegido (4 GB por defecto) más la tolerancia registrada en AD-78, sea cual sea el tamaño del torrent.
+Los datos temporales de torrents en disco, sin contar lo que la persona pide descargar (RF-39, AD-181), deben ocupar como máximo el límite de caché elegido (4 GB por defecto) más la tolerancia registrada en AD-78, sea cual sea el tamaño del torrent.
 Fuente: declaración del usuario del 2026-12-21.
 
 ### Interfaz adaptativa (RNF-06 a RNF-12)

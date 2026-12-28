@@ -1,8 +1,8 @@
 //! Streams de una película (HU-03) o de un episodio (HU-06): puerto de los addons y caso de uso.
 
 use crate::{
-    AddonError, AddonStore, ConnectionMonitor, IntroFinder, MetadataError, MetadataProvider,
-    SourceTab, Timings,
+    AddonError, AddonStore, ConnectionMonitor, ExternalSubtitle, IntroFinder, MetadataError,
+    MetadataProvider, SourceTab, Timings,
 };
 use domain::{Addon, Episode, Language, Stream, StreamSource, Subtitle, Title, TitleKind, is_sdh};
 use std::cmp::Reverse;
@@ -103,9 +103,18 @@ pub trait StreamProvider: Send + Sync {
     ///
     /// [`StreamError`] si no entrega nada a tiempo o lo que entrega no es un vídeo. Un proveedor
     /// que no sabe probar devuelve siempre [`StreamError::Unavailable`].
-    fn answers(&self, _url: &str, _wait: Duration) -> Result<(), StreamError> {
+    fn answers(&self, _url: &str, _wait: Duration) -> Result<SourceProbe, StreamError> {
         Err(StreamError::Unavailable("no se puede probar".into()))
     }
+}
+
+/// Lo que se sabe de una fuente al probarla (AD-186).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SourceProbe {
+    /// Tamaño del archivo en bytes, si se declara. No es el del texto del addon.
+    pub size: Option<u64>,
+    /// Es una lista HLS y no un archivo.
+    pub hls: bool,
 }
 
 /// Subtítulo de un addon o del servicio de respaldo, con el nombre de su archivo (puede venir vacío).
@@ -627,6 +636,15 @@ pub struct StreamsQuery {
 }
 
 impl StreamsQuery {
+    /// Id de IMDb del título; `None` si no había ningún addon al que preguntar.
+    pub fn imdb_id(&self) -> Option<&str> {
+        self.target.as_ref().map(|target| match target {
+            StreamTarget::Movie { imdb_id } | StreamTarget::Episode { imdb_id, .. } => {
+                imdb_id.as_str()
+            }
+        })
+    }
+
     /// Cuántos addons hay que preguntar.
     pub fn len(&self) -> usize {
         self.addons.len()
@@ -830,15 +848,82 @@ impl ListStreams {
         self.provider.subtitle(subtitle, connection.addon_wait())
     }
 
-    /// Lo que tarda una fuente directa en entregar sus primeros datos (HU-122). Bloquea.
+    /// Los subtítulos externos que se ofrecerían al reproducir `stream`, ya descargados y en su
+    /// orden, y cuántas peticiones fallaron (CA-135.3). Pregunta también al respaldo si ninguno es
+    /// del idioma `wanted`: aún no se sabe cuáles trae el vídeo. Bloquea.
+    pub fn external_subtitles(
+        &self,
+        title: &Title,
+        stream: &Stream,
+        wanted: Option<Language>,
+        connection: Connection,
+    ) -> (Vec<ExternalSubtitle>, usize) {
+        let release = format!("{} {}", stream.name, stream.description);
+        let mut failed = 0;
+        let own = stream.subtitles.iter().cloned();
+        let mut found: Vec<_> = own.map(|subtitle| (None, subtitle)).collect();
+        let (sender, replies) = std::sync::mpsc::channel();
+        let asked = self.addon_subtitles(title, None, &release, wanted, |reply| {
+            // El receptor vive más que la llamada.
+            let _ = sender.send(reply);
+        });
+        drop(sender);
+        failed += usize::from(asked.is_err());
+        for AddonSubtitles { addon, result } in replies {
+            match result {
+                Ok(list) => {
+                    found.extend(list.into_iter().map(|of| (Some(addon.clone()), of)));
+                }
+                Err(_) => failed += 1,
+            }
+        }
+        let helps = |(_, subtitle): &(Option<String>, Subtitle)| {
+            wanted.is_none_or(|wanted| {
+                let spoken = Language::of_track(Some(&subtitle.lang), None);
+                wanted.distance(spoken.as_slice()) < 3
+            })
+        };
+        if !found.iter().any(helps) {
+            match self.fallback_subtitles(title, None, &release, wanted, connection) {
+                Ok(list) => {
+                    let origin = Some(crate::FALLBACK_ORIGIN.to_owned());
+                    found.extend(list.into_iter().map(|of| (origin.clone(), of)));
+                }
+                Err(_) => failed += 1,
+            }
+        }
+        // Varios addons reparten los mismos archivos.
+        let mut seen = HashSet::new();
+        found.retain(|(_, subtitle)| seen.insert(subtitle.url.clone()));
+        let texts: Vec<_> = std::thread::scope(|scope| {
+            let tasks: Vec<_> = (found.iter())
+                .map(|(_, subtitle)| scope.spawn(move || self.subtitle(subtitle, connection)))
+                .collect();
+            tasks.into_iter().map(|task| task.join().ok()).collect()
+        });
+        let mut ready = Vec::new();
+        for ((origin, subtitle), text) in found.into_iter().zip(texts) {
+            match text {
+                Some(Ok(text)) => ready.push(ExternalSubtitle {
+                    text,
+                    lang: Some(subtitle.lang).filter(|lang| !lang.is_empty()),
+                    title: origin,
+                }),
+                _ => failed += 1,
+            }
+        }
+        (ready, failed)
+    }
+
+    /// Lo que tarda una fuente directa en entregar sus primeros datos (HU-122) y qué es. Bloquea.
     ///
     /// # Errors
     ///
     /// Los de [`StreamProvider::answers`].
-    pub fn answers(&self, url: &str) -> Result<Duration, StreamError> {
+    pub fn answers(&self, url: &str) -> Result<(Duration, SourceProbe), StreamError> {
         let start = Instant::now();
-        self.provider.answers(url, ANSWER_WAIT)?;
-        Ok(start.elapsed())
+        let probe = self.provider.answers(url, ANSWER_WAIT)?;
+        Ok((start.elapsed(), probe))
     }
 
     /// Mide la conexión y consulta después a todos los addons a la vez, para que uno lento
@@ -1894,5 +1979,37 @@ mod tests {
             service.subtitle(&subtitle, Connection::Slow).unwrap(),
             "http://127.0.0.1:1/a.srt|45"
         );
+    }
+
+    /// CA-135.3: primero los de la fuente, sin repetidos, y el respaldo solo si ninguno sirve.
+    #[test]
+    fn a_download_takes_the_subtitles_it_would_offer_online() {
+        let addons = ["sub-a", "sub-caido"];
+        let finder = Arc::new(FakeFinder::default());
+        let (service, _) = service(Some("tt1"), &addons, FakeProvider::default());
+        let service = service.with_fallback_subtitles(finder.clone());
+        let mut film = stream("fuentes", "http://127.0.0.1:1/v");
+        film.subtitles = vec![Subtitle {
+            url: "comun".into(),
+            lang: "spa".into(),
+        }];
+        let (kept, failed) = service.external_subtitles(
+            &movie(),
+            &film,
+            Some(Language::SpanishLatam),
+            Connection::Stable,
+        );
+        let texts: Vec<_> = (kept.iter())
+            .map(|of| (of.text.as_str(), of.title.as_deref()))
+            .collect();
+        assert_eq!(texts, [("comun|45", None), ("sub-a|45", Some("sub-a"))]);
+        assert_eq!(failed, 1);
+        assert!(finder.0.lock().unwrap().is_empty());
+        film.subtitles.clear();
+        let (service, _) = super::tests::service(Some("tt1"), &[], FakeProvider::default());
+        let service = service.with_fallback_subtitles(finder.clone());
+        let (kept, failed) = service.external_subtitles(&movie(), &film, None, Connection::Stable);
+        assert_eq!((kept.len(), failed), (4, 0));
+        assert_eq!(kept[0].title.as_deref(), Some(crate::FALLBACK_ORIGIN));
     }
 }

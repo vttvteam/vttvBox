@@ -224,11 +224,11 @@ impl Render for StoragePanel {
         let portable = if let Some(stalled) = places.stalled {
             crate::messages::stalled(stalled)
         } else if places.portable_next == places.portable {
-            "Datos en la carpeta de la aplicación. La clave de TMDB permanece en este equipo."
+            "Datos en la carpeta de la aplicación. La clave de TMDB permanece en este equipo. Las películas descargadas no se transfieren."
         } else if places.portable_next {
-            "Al reiniciar, los datos se copian a la carpeta de la aplicación."
+            "Al reiniciar, los datos se copian a la carpeta de la aplicación. Las películas descargadas no se transfieren."
         } else {
-            "Al reiniciar, los datos se copian a la carpeta de este equipo."
+            "Al reiniciar, los datos se copian a la carpeta de este equipo. Las películas descargadas no se transfieren."
         };
         let data = group("Datos")
             .child(rows().child(label(

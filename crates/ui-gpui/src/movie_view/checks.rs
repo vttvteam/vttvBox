@@ -7,7 +7,8 @@ use crate::screens::library::{Languages, TestCount, TestSources};
 use crate::screens::sources::{self, StreamsState};
 use crate::torrent_panel::{Engine, category};
 use application::{
-    SourceLanguages, SourceTab, TorrentError, Torrents, Track, TrackInfo, Tracks, source_codes,
+    SourceLanguages, SourceProbe, SourceTab, TorrentError, Torrents, Track, TrackInfo, Tracks,
+    source_codes,
 };
 use domain::{Language, Stream, StreamSource, TorrentFile};
 use futures::channel::oneshot;
@@ -87,8 +88,8 @@ impl Link {
 
 /// En qué quedó la prueba de una fuente.
 enum Tested {
-    /// Respondió: cuánto tardó y, si se pidieron y se leyeron, sus idiomas.
-    Alive(Duration, Option<SourceLanguages>),
+    /// Respondió: cuánto tardó, qué es y, si se pidieron y se leyeron, sus idiomas.
+    Alive(Duration, SourceProbe, Option<SourceLanguages>),
     Silent,
     /// No se pudo probar por algo que no es de la fuente.
     Untested,
@@ -139,7 +140,13 @@ fn test_torrent(
     flag: &AtomicBool,
 ) -> Tested {
     match torrents.answers(file, languages, flag) {
-        Ok((after, found)) => Tested::Alive(after, found),
+        Ok((after, size, found)) => {
+            let probe = SourceProbe {
+                size: Some(size),
+                hls: false,
+            };
+            Tested::Alive(after, probe, found)
+        }
         Err(TorrentError::Off | TorrentError::Start(_) | TorrentError::NoSpace) => Tested::Untested,
         Err(error) => {
             // El texto del motor puede traer nombres o direcciones: solo la categoría.
@@ -168,6 +175,8 @@ pub(crate) struct Checks {
     settled: HashMap<FileKey, Instant>,
     /// Pruebas de conexión.
     pub(crate) links: HashMap<LinkKey, Link>,
+    /// Tamaño y formato de las que respondieron (AD-186).
+    pub(crate) probes: HashMap<LinkKey, SourceProbe>,
     link_queue: VecDeque<StreamSource>,
     link_running: HashMap<LinkKey, Job>,
     /// Las que se prueban solas y los idiomas con que se eligieron.
@@ -253,7 +262,7 @@ pub(crate) fn known(states: &HashMap<FileKey, Check>, stream: &Stream) -> Option
 }
 
 impl MovieView {
-    fn torrents_on(&self, cx: &App) -> Option<Torrents> {
+    pub(super) fn torrents_on(&self, cx: &App) -> Option<Torrents> {
         let panel = self.torrents.read(cx);
         (*panel.engine() == Engine::On)
             .then(|| panel.torrents())
@@ -294,6 +303,9 @@ impl MovieView {
     /// Prueba las primeras de la lista, tal como la dejan los filtros, con todas las respuestas ya
     /// recibidas (CA-122.2). Las de torrent, solo con el motor encendido.
     pub(super) fn auto_test(&mut self, cx: &mut Context<Self>) {
+        if self.download.is_some() {
+            return self.test_downloads(cx);
+        }
         if !TestSources::on(cx)
             || !self.sources_open
             || self.choosing
@@ -369,7 +381,7 @@ impl MovieView {
                     test_torrent(&torrents, file, languages, flag)
                 }
                 (StreamSource::Url(url), _, Some(service)) => match service.answers(url) {
-                    Ok(after) => Tested::Alive(after, None),
+                    Ok((after, probe)) => Tested::Alive(after, probe, None),
                     Err(error) => {
                         tracing::warn!(%error, "una fuente directa no respondió");
                         Tested::Silent
@@ -393,7 +405,8 @@ impl MovieView {
         self.checks.link_running.remove(&key);
         let before = self.checks.links.remove(&key);
         let link = match result {
-            Tested::Alive(after, found) => {
+            Tested::Alive(after, probe, found) => {
+                self.checks.probes.insert(key.clone(), probe);
                 if let (true, LinkKey::File(file)) = (languages, &key) {
                     let now = cx.background_executor().now();
                     self.checks.settled.insert(file.clone(), now);
@@ -415,6 +428,10 @@ impl MovieView {
     /// (CA-65.1, CA-66.5). Sin motor, con lo del idioma apagado o sin la automática, ninguna.
     pub(super) fn auto_check(&mut self, cx: &mut Context<Self>) {
         self.auto_test(cx);
+        // Para descargar, la prueba de conexión ya dice el idioma.
+        if self.download.is_some() {
+            return;
+        }
         let StreamsState::Ready(found) = &self.streams else {
             return;
         };

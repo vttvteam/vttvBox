@@ -7,7 +7,7 @@ use application::{
     BrowseCatalog, ConnectionMonitor, DiscoverCatalog, ListStreams, ManageAddons, ManageProfiles,
     ManageSettings, ManageStorage, Player, PlayerError, SearchProvider, Torrents, VideoPath,
 };
-use application::{ManageCollections, ManageLibrary, ManageProgress};
+use application::{ManageCollections, ManageDownloads, ManageLibrary, ManageProgress};
 use infra_addons::{FallbackSubtitles, StremioAddons};
 use infra_meta::{ConfigError, IntroDbClient, TmdbClient};
 use infra_player::MpvPlayer;
@@ -64,6 +64,9 @@ pub fn compose() -> (Services, Result<ManageLibrary, String>, OpenStore) {
         }
         drop(dir);
         let images = ImageSpace::new(Arc::new(DiskImages::new(places.images())), settings.clone());
+        let downloads = ManageDownloads::new(Arc::new(places.films()), Arc::new(StremioAddons))
+            .inspect_err(|error| tracing::error!(%error, "no se pudieron leer las descargas"))
+            .ok();
         let services = StoreServices {
             addons: ManageAddons::new(Arc::new(StremioAddons), store.clone())
                 .with_file(Arc::new(JsonAddons)),
@@ -72,6 +75,7 @@ pub fn compose() -> (Services, Result<ManageLibrary, String>, OpenStore) {
             collections: ManageCollections::new(store.clone()),
             settings,
             languages: store.clone(),
+            downloads,
             storage: Some(ManageStorage::new(Arc::new(places), images.clone())),
             setup: Some(
                 ProviderSetup::new(store)
@@ -167,6 +171,8 @@ pub struct StoreServices {
     pub collections: ManageCollections,
     /// Preferencias del dispositivo.
     pub settings: ManageSettings,
+    /// Descargas, comunes a todos los perfiles; `None` si no se pudieron leer.
+    pub downloads: Option<ManageDownloads>,
     /// Carpetas de la aplicación; `None` en las pruebas que no las usan.
     pub storage: Option<ManageStorage>,
     /// Idiomas ya comprobados de cada fuente.

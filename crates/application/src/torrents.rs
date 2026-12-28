@@ -1,7 +1,8 @@
 //! Motor de torrents integrado (HU-07, HU-08, AD-34): puerto y caso de uso.
 
-use crate::{ManageSettings, MediaSource, SettingsError};
+use crate::{DownloadError, ManageSettings, MediaSource, Progress, SettingsError};
 use domain::{Language, TorrentFile, is_commentary, is_forced};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
@@ -11,7 +12,7 @@ pub const CACHE_CHOICES_GB: [u32; 4] = [2, 4, 8, 16];
 const DEFAULT_CACHE_GB: u32 = 4;
 
 /// Aviso que se muestra antes de activar el motor (CA-07.1).
-pub const TORRENT_WARNING: &str = "Mientras esté activo, vttvBox se conecta a redes de torrents y comparte con otros equipos las partes que descarga. También se conecta a algunas fuentes que no reproduces, solo para comprobar su idioma o si responden. Lo usas bajo tu responsabilidad.";
+pub const TORRENT_WARNING: &str = "Mientras esté activo, vttvBox se conecta a redes de torrents y comparte con otros equipos las partes que descarga. También se conecta a algunas fuentes que no reproduces, solo para comprobar su idioma o si responden. Las descargas también comparten mientras duran. Lo usas bajo tu responsabilidad.";
 
 /// Error del motor, sin detalles de la biblioteca concreta.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -242,8 +243,8 @@ pub trait TorrentEngine: Send + Sync {
     fn tracks(&self, _file: &TorrentFile, _cancelled: &AtomicBool) -> Result<Tracks, TorrentError> {
         Err(TorrentError::Open("no se pueden leer las pistas".into()))
     }
-    /// Lo que tarda el archivo en entregar sus primeros datos y, con `read_tracks`, sus pistas si
-    /// se entienden (HU-122). Bloquea unos 20 s si nadie da el contenido del torrent, 45 s como mucho
+    /// Lo que tarda el archivo en entregar sus primeros datos, su tamaño en bytes y, con
+    /// `read_tracks`, sus pistas si se entienden (HU-122). Bloquea unos 20 s si nadie da el contenido del torrent, 45 s como mucho
     /// si es lento, y antes si `cancelled` pasa a `true`.
     ///
     /// # Errors
@@ -255,8 +256,23 @@ pub trait TorrentEngine: Send + Sync {
         _file: &TorrentFile,
         _read_tracks: bool,
         _cancelled: &AtomicBool,
-    ) -> Result<(Duration, Option<Tracks>), TorrentError> {
+    ) -> Result<(Duration, u64, Option<Tracks>), TorrentError> {
         Err(TorrentError::Open("no se puede probar la fuente".into()))
+    }
+    /// Baja entero a `to` el archivo del torrent, y nada más de él. Sigue desde lo que ya tenga y
+    /// deja de compartirlo al volver (AD-183). Bloquea hasta terminar.
+    ///
+    /// # Errors
+    ///
+    /// [`DownloadError`] si se pide parar, se apaga el motor, nadie lo entrega o no se puede
+    /// escribir. Un motor que no sabe descargar devuelve siempre [`DownloadError::Source`].
+    fn download(
+        &self,
+        _file: &TorrentFile,
+        _to: &Path,
+        _progress: &Progress,
+    ) -> Result<(), DownloadError> {
+        Err(DownloadError::Source("no se puede descargar".into()))
     }
 }
 
@@ -356,7 +372,7 @@ impl Torrents {
         Ok(SourceLanguages::from(&source_codes(&tracks)))
     }
 
-    /// Lo que tarda `file` en entregar sus primeros datos (HU-122). Con `languages` da también sus
+    /// Lo que tarda `file` en entregar sus primeros datos (HU-122) y su tamaño en bytes. Con `languages` da también sus
     /// idiomas, que quedan recordados; `None` si no se pudieron leer.
     ///
     /// # Errors
@@ -367,14 +383,14 @@ impl Torrents {
         file: &TorrentFile,
         languages: bool,
         cancelled: &AtomicBool,
-    ) -> Result<(Duration, Option<SourceLanguages>), TorrentError> {
-        let (after, tracks) = self.engine.answers(file, languages, cancelled)?;
+    ) -> Result<(Duration, u64, Option<SourceLanguages>), TorrentError> {
+        let (after, size, tracks) = self.engine.answers(file, languages, cancelled)?;
         let found = tracks.map(|tracks| {
             // Si no se puede guardar, el resultado sigue valiendo ahora.
             let _ = self.remember_languages(file, &tracks);
             SourceLanguages::from(&source_codes(&tracks))
         });
-        Ok((after, found))
+        Ok((after, size, found))
     }
 
     /// Guarda el espacio elegido en las preferencias del dispositivo y aplica el guardado.
@@ -460,6 +476,24 @@ impl Torrents {
             return Err(TorrentError::Off);
         }
         self.engine.open(file)
+    }
+
+    /// Baja `file` entero a `to`, como [`TorrentEngine::download`]. Con el motor apagado no lo
+    /// enciende.
+    ///
+    /// # Errors
+    ///
+    /// [`DownloadError::EngineOff`] con el motor apagado y los de [`TorrentEngine::download`].
+    pub fn download(
+        &self,
+        file: &TorrentFile,
+        to: &Path,
+        progress: &Progress,
+    ) -> Result<(), DownloadError> {
+        if !self.engine.is_on() {
+            return Err(DownloadError::EngineOff);
+        }
+        self.engine.download(file, to, progress)
     }
 
     /// Como `open`: con el motor apagado no lo enciende (CA-81.2).

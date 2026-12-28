@@ -49,6 +49,8 @@ pub(crate) struct Controls {
     pub play: AnyElement,
     /// Botón de favoritos, pendientes y colecciones.
     pub add: Option<AnyElement>,
+    /// Botón de descargar; solo en una película (CA-133.1).
+    pub download: Option<AnyElement>,
     /// Avance de lo que se dejó a medias: la barra bajo el botón y lo que queda en los datos.
     pub resume: Option<Resume>,
     /// Contenido propio de la vista (en una serie, temporadas y episodios), tras la cabecera.
@@ -752,16 +754,20 @@ fn header(
         .items_start()
         .gap_2();
     let buttons = if waiting {
-        let add = controls.add.map(|_| {
-            div()
-                .p(px(RING_ROOM))
-                .child(skeleton::pill().size(rems(3.)))
-        });
-        buttons.child(primary_blocks("Reproducir")).children(add)
+        let round = [controls.add, controls.download]
+            .into_iter()
+            .flatten()
+            .map(|_| {
+                div()
+                    .p(px(RING_ROOM))
+                    .child(skeleton::pill().size(rems(3.)))
+            });
+        buttons.child(primary_blocks("Reproducir")).children(round)
     } else {
         buttons
             .child(with_bar(controls.play, controls.resume))
             .children(controls.add)
+            .children(controls.download)
     };
     let name = div()
         .debug_selector(|| "sheet-title".into())

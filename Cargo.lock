@@ -3557,6 +3557,7 @@ version = "0.1.0"
 dependencies = [
  "application",
  "domain",
+ "fs4",
  "rusqlite",
  "serde",
  "serde_json",

@@ -3,7 +3,8 @@
 
 use crate::input::{self, Spot, nav::Dir};
 use crate::movie_view::MovieView;
-use crate::movie_view::checks::{self, Check, Checks, Link};
+use crate::movie_view::checks::{self, Check, Checks, Link, LinkKey};
+use crate::movie_view::download::{self, Download};
 use crate::movie_view::labels::{self, Label};
 use crate::theme;
 use crate::torrent_panel::Engine;
@@ -19,6 +20,7 @@ use gpui::{
     Window, canvas, div, point, prelude::*, px, rems,
 };
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -313,6 +315,8 @@ pub(crate) struct TableKey {
     pub last: Option<Remembered>,
     /// Las que no respondieron van al final de toda la lista (HU-124).
     pub discard: bool,
+    /// Se elige qué descargar (HU-133), con el motor de torrents encendido o no.
+    pub download: Option<bool>,
 }
 
 /// La huella de una fuente ya usada y de dónde viene (HU-75).
@@ -358,6 +362,19 @@ pub(crate) struct Table {
     pub counts: Vec<(Language, usize)>,
     /// Las del idioma del perfil y de los elegidos que ninguna declara tal cual.
     own: Vec<(Language, usize)>,
+    /// Al descargar, lo que no está en las filas.
+    tested: Tested,
+}
+
+/// Las fuentes que no se ofrecen para descargar (HU-133).
+#[derive(Default)]
+struct Tested {
+    /// Se están probando o esperan turno.
+    pending: usize,
+    /// Se pueden probar y no se ha pedido.
+    left: usize,
+    /// Respondieron y son HLS.
+    hls: usize,
 }
 
 impl Table {
@@ -411,6 +428,9 @@ impl Found {
         {
             return table.clone();
         }
+        if let Some(engine_on) = key.download {
+            return self.download_table(key, engine_on, checks);
+        }
         let report = &*self.read.get_or_insert_with(|| self.report.read());
         let known = |stream: &Stream| checks::known(&checks.states, stream);
         let mut rows = report.in_tab(&key.tab, &known);
@@ -453,6 +473,7 @@ impl Found {
             total: report.len(),
             counts,
             own,
+            tested: Tested::default(),
             rows: rows
                 .shown
                 .into_iter()
@@ -467,6 +488,64 @@ impl Found {
                     ..Source::new(source, checks::state(&checks.states, &source.stream), &key)
                 })
                 .collect(),
+        });
+        self.table = Some((key, table.clone()));
+        table
+    }
+
+    /// Las que respondieron y son un archivo: primero las del idioma preferente y, dentro de cada
+    /// grupo, de la más rápida a la más lenta (CA-133.3). No se quita ninguna por su idioma.
+    fn download_table(&mut self, key: TableKey, engine_on: bool, checks: &Checks) -> Rc<Table> {
+        let report = &*self.read.get_or_insert_with(|| self.report.read());
+        let mut tested = Tested::default();
+        let mut seen = HashSet::new();
+        let mut alive = Vec::new();
+        for source in report.in_tab(&SourceTab::All, &|_| None).shown {
+            let of = LinkKey::from(&source.stream.source);
+            let probe = checks.probes.get(&of).copied().unwrap_or_default();
+            let testable = engine_on || matches!(of, LinkKey::Url(_));
+            // Varios addons pueden dar la misma.
+            if !seen.insert(of) {
+                continue;
+            }
+            match checks.link(&source.stream) {
+                Some(Link::Alive(_)) if probe.hls => tested.hls += 1,
+                Some(Link::Alive(after)) => alive.push((after, probe, source)),
+                Some(Link::Testing { .. }) => tested.pending += 1,
+                Some(Link::Silent) => {}
+                None => tested.left += usize::from(testable),
+            }
+        }
+        let preferred: Vec<_> = (key.tab.languages().iter().chain(&key.profile)).collect();
+        // Lo cerca que queda del preferente que mejor sirve; 3 es de ninguno.
+        let far = |source: &ReadSource| {
+            let found = source.languages(checks::known(&checks.states, &source.stream));
+            let far = preferred.iter().map(|language| language.distance(&found));
+            far.min().unwrap_or(3)
+        };
+        alive.sort_by_cached_key(|&(after, _, source)| (far(source), after));
+        let most = (tested.pending == 0 && alive.len() > 1)
+            .then(|| alive.iter().map(|&(after, ..)| after).min())
+            .flatten();
+        let rows: Vec<_> = (alive.into_iter())
+            .map(|(after, probe, source)| Source {
+                link: Some(Link::Alive(after)),
+                fastest: most == Some(after),
+                // El que declara el archivo, no el texto del addon (CA-133.5).
+                size: probe.size.map(video_size),
+                checkable: false,
+                download: true,
+                ..Source::new(source, checks::state(&checks.states, &source.stream), &key)
+            })
+            .collect();
+        let table = Rc::new(Table {
+            shown: rows.len(),
+            top: rows.len(),
+            quiet: rows.len(),
+            total: report.len(),
+            rows,
+            tested,
+            ..Table::default()
         });
         self.table = Some((key, table.clone()));
         table
@@ -580,6 +659,8 @@ pub(crate) struct Source {
     link: Option<Link>,
     /// Es la que antes respondió.
     pub(crate) fastest: bool,
+    /// Elegirla la descarga en vez de reproducirla.
+    download: bool,
 }
 
 impl Source {
@@ -632,6 +713,7 @@ impl Source {
             last: None,
             link: None,
             fastest: false,
+            download: false,
             stream: stream.clone(),
         }
     }
@@ -706,6 +788,8 @@ pub(crate) struct Panel<'a> {
     pub waiting: bool,
     /// Fallo de la última fuente elegida.
     pub error: Option<&'a str>,
+    /// Se elige qué descargar.
+    pub download: Option<Download>,
 }
 
 impl Panel<'_> {
@@ -766,6 +850,10 @@ impl Panel<'_> {
         content.extend(self.error.map(|error| error_box(error).into_any_element()));
         content
             .extend((fixed && !self.tabs.is_empty()).then(|| self.tab_row(cx).into_any_element()));
+        content.extend(
+            (self.download.filter(|_| fixed))
+                .map(|download| self.sizes(download, cx).into_any_element()),
+        );
         content.push(body);
         if fixed {
             content.push(self.detail(cx).into_any_element());
@@ -773,7 +861,11 @@ impl Panel<'_> {
         SidePanel {
             dialog: DIALOG,
             subject: self.title,
-            title: "Elegir fuente",
+            title: if self.download.is_some() {
+                "Descargar"
+            } else {
+                "Elegir fuente"
+            },
             close_key: "sources/close",
             note: (self.searching && rows).then_some("Buscando más fuentes…"),
         }
@@ -930,17 +1022,101 @@ impl Panel<'_> {
         })
     }
 
-    /// Texto completo de la fuente enfocada o bajo el puntero, según con qué se esté moviendo.
-    fn detail(&self, cx: &mut Context<MovieView>) -> gpui::Stateful<Div> {
+    /// La fuente enfocada o bajo el puntero, según con qué se esté moviendo.
+    fn current(&self, cx: &mut App) -> Option<&Source> {
         let row = if input::ring_visible(cx) {
             self.focused.or(self.pointed)
         } else {
             self.pointed.or(self.focused)
-        };
-        let text = row.and_then(|row| {
-            let source = self.table.rows.iter().find(|source| source.id == row)?;
-            Some(full_text(&source.stream))
+        }?;
+        self.table.rows.iter().find(|source| source.id == row)
+    }
+
+    /// Lo que pesa la fuente en la que se está y lo que cabe (CA-133.5).
+    fn sizes(&self, download: Download, cx: &mut App) -> Div {
+        let size = self.current(cx).map(|source| match &source.size {
+            Some(size) => format!("Tamaño: {size}"),
+            None => "Tamaño desconocido".to_owned(),
         });
+        let free = (download.free).map(|free| format!("Espacio libre: {}", video_size(free)));
+        div()
+            .debug_selector(|| "sources-sizes".into())
+            .flex()
+            .flex_shrink_0()
+            .justify_between()
+            .gap_4()
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(size.unwrap_or_else(|| "Tamaño: elige una fuente".to_owned())),
+            )
+            .children(free.map(|free| secondary().child(free)))
+    }
+
+    /// Tras las filas para descargar: lo que falta por probar y lo que no se ofrece.
+    fn untested(&self, cx: &mut Context<MovieView>) -> Div {
+        let Tested { pending, left, hls } = self.table.tested;
+        let none = self.table.rows.is_empty();
+        let done = !self.searching && pending == 0;
+        let status = if self.searching {
+            Some("Las fuentes se prueban al terminar la búsqueda.".to_owned())
+        } else if pending > 0 {
+            Some(match pending {
+                1 => "Falta 1 por probar.".to_owned(),
+                _ => format!("Faltan {pending} por probar."),
+            })
+        } else if none && hls == 0 {
+            Some(if self.engine == Engine::On {
+                "Ninguna fuente respondió.".to_owned()
+            } else {
+                "Ninguna fuente directa respondió. Activa el motor para probar los torrents."
+                    .to_owned()
+            })
+        } else {
+            None
+        };
+        let hls = match hls {
+            0 => None,
+            1 => Some("1 fuente HLS no se puede descargar.".to_owned()),
+            _ => Some(format!("{hls} fuentes HLS no se pueden descargar.")),
+        };
+        let more = (done && left > 0).then(|| {
+            // Va tras la última fila: sin búsqueda en curso no hay nada antes de la primera.
+            let spot = Spot::new(download::MORE)
+                .in_dialog(DIALOG)
+                .in_list(self.scroll, self.table.rows.len());
+            input::clickable(
+                button("sources-more", "Probar más", theme::surface_2())
+                    .debug_selector(|| "sources-more".into())
+                    .role(gpui::accesskit::Role::Button)
+                    .aria_label("Probar más fuentes"),
+                if none { spot.initial() } else { spot },
+                cx,
+                |view, _, _, cx| view.test_more(cx),
+            )
+        });
+        let again = (done && none && left == 0).then(|| retry(cx));
+        div()
+            .debug_selector(|| "sources-untested".into())
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .items_start()
+            .gap_2()
+            .py_1()
+            .children(status.map(|text| secondary().child(text)))
+            .children(hls.map(|text| {
+                secondary()
+                    .debug_selector(|| "sources-hls".into())
+                    .child(text)
+            }))
+            .children(more)
+            .children(again)
+    }
+
+    /// Texto completo de la fuente en la que se está.
+    fn detail(&self, cx: &mut Context<MovieView>) -> gpui::Stateful<Div> {
+        let text = self.current(cx).map(|source| full_text(&source.stream));
         secondary()
             .id("sources-detail")
             .debug_selector(|| "sources-detail".into())
@@ -981,7 +1157,7 @@ impl Panel<'_> {
         // shortcut: una pantalla de hueco al final deja sitio para no mover la fila en listas
         // cortas, y permite desplazar hasta ese vacío. Medirlo justo si molesta.
         let room = self.touched.then(|| self.scroll.bounds().size.height);
-        let notice = self.table.none_in(&self.tab, self.searching);
+        let notice = self.download.is_none() && self.table.none_in(&self.tab, self.searching);
         let painted = self.painted_rows();
         let slots = self.table.slots(lead(report, self.searching), notice);
         let mut shown: Vec<_> = (self.table.rows.iter().zip(slots).enumerate())
@@ -1039,6 +1215,9 @@ impl Panel<'_> {
             .children(quiet)
             .when(self.table.total == 0, |list| {
                 list.child(self.nothing(report, cx))
+            })
+            .when(self.download.is_some() && self.table.total > 0, |list| {
+                list.child(self.untested(cx))
             })
             .children(room.map(|height| div().h(height).flex_shrink_0()))
             .child(watch.absolute().size_0());
@@ -1131,7 +1310,7 @@ impl Panel<'_> {
                 if !view.listing.stale_click(event, id, now)
                     && !view.checks.just_settled(&chosen, event, now)
                 {
-                    view.play(&chosen, window, cx);
+                    view.choose_source(&chosen, window, cx);
                 }
             },
         );
@@ -1464,7 +1643,9 @@ fn seeds_text(seeders: u32) -> String {
 /// Lo que oye un lector de pantalla: los mismos datos que se ven en la fila, enteros.
 fn accessible_name(source: &Source, engine_on: bool) -> String {
     let torrent = matches!(source.stream.source, StreamSource::Torrent(_));
-    let action = if torrent && !engine_on {
+    let action = if source.download {
+        "Descargar"
+    } else if torrent && !engine_on {
         "Activar motor para ver"
     } else {
         "Reproducir"
@@ -1531,7 +1712,8 @@ fn full_text(stream: &Stream) -> String {
     parts.join("\n")
 }
 
-fn video_size(bytes: u64) -> String {
+/// Un tamaño para leerlo, en unidades de 1000.
+pub(crate) fn video_size(bytes: u64) -> String {
     let mut size = bytes as f64;
     for unit in ["B", "KB", "MB", "GB"] {
         if size < 1000. {
@@ -1608,6 +1790,7 @@ mod tests {
             languages: true,
             last: None,
             discard: true,
+            download: None,
         };
         let name = |stream: &Stream, state: Option<&Check>, engine_on| {
             accessible_name(

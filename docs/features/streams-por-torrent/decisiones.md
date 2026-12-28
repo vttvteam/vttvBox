@@ -1,5 +1,5 @@
 > Estado: aprobado
-> Última actualización: 2026-12-21
+> Última actualización: 2026-12-27
 > Modo: new-feature
 
 # Decisiones: streams por torrent
@@ -172,4 +172,15 @@ Decision: A (pedido del usuario el 2026-12-22).
 - «Desactivar» retira el permiso guardado. Así no hace falta otro ajuste, y apagarlo a mano no dura solo hasta el siguiente arranque.
 - Si no se puede leer lo guardado, se vuelve a preguntar.
 Consequences: con la casilla marcada, la aplicación se conecta a redes de torrents en cada sesión aunque no se vea ningún torrent; la casilla y Privacidad dicen que se activa solo. Mientras el motor arranca, el avatar no cambia de perfil, como ya pasaba al activarlo a mano.
+Status: active
+
+## AD-181: Las descargas que pide la persona se conservan al cerrar el torrent
+
+Date: 2026-12-27
+Context: AD-36 quita el torrent y borra sus datos al cerrar el stream, y descartó conservarlos (su opción C). El usuario pidió descargar películas y series para verlas sin internet.
+Alternatives considered:
+- A) Excepción solo para lo que la persona pide descargar: se guarda en una carpeta permanente, separada de la temporal, y se deja de compartir al terminar.
+- B) Conservar también lo que solo se reproduce. Ocuparía disco con algo que nadie pidió guardar.
+Decision: A (propuesta del asistente, aprobada por el usuario el 2026-12-27).
+Consequences: AD-36 y AD-78 siguen igual para la reproducción. Durante la descarga se comparten las piezas recibidas, como en AD-34. El borrado de la carpeta temporal del motor, al arrancar y al apagarlo, no debe alcanzar la carpeta de descargas. Todavía no está implementada: la desarrollan las historias de `docs/features/descarga-de-peliculas/`.
 Status: active

@@ -716,9 +716,10 @@ fn a_probe_asks_only_for_the_pieces_it_reads() {
         // Probar la conexión da lo mismo, y solo lee las pistas si se piden (HU-122).
         let idle = AtomicBool::new(false);
         let answer = local.engine.answers(&local.wanted, true, &idle).unwrap();
-        assert_eq!(answer.1, Some(tracks));
+        let size = std::fs::metadata(&local.video).unwrap().len();
+        assert_eq!((answer.1, answer.2), (size, Some(tracks)));
         let answer = local.engine.answers(&local.wanted, false, &idle).unwrap();
-        assert_eq!(answer.1, None);
+        assert_eq!(answer.2, None);
         local.finish();
     }
 }
@@ -932,4 +933,41 @@ fn free_torrents_list_their_tracks() {
     }
     engine.turn_off();
     remove_dir(&work);
+}
+
+/// CA-134.8, CA-134.12, CA-134.13 y CA-134.14: solo el vídeo llega a su archivo, continuar repara
+/// lo que falte y apagar el motor no lo borra.
+#[test]
+fn a_download_writes_only_the_video_and_resumes_by_checking_it() {
+    let _guard = watchdog(Duration::from_secs(120));
+    let local = Local::with("descarga", 64 * 1024, DEFAULT_CACHE_LIMIT, |video| {
+        write_random(video, 4 * MIB + 1234, 5);
+        write_random(&video.with_file_name("anuncio.txt"), 100_000, 7);
+    });
+    let original = std::fs::read(&local.video).unwrap();
+    let films = local.work.join("films");
+    std::fs::create_dir_all(&films).unwrap();
+    let to = films.join("film.part");
+    let download = || {
+        let progress = Progress::new(0, None, |_, _| {});
+        let result = local.engine.download(&local.wanted, &to, &progress);
+        (result, progress.received(), progress.size())
+    };
+    let size = original.len() as u64;
+    assert_eq!(download(), (Ok(()), size, Some(size)));
+    assert!(std::fs::read(&to).unwrap() == original);
+
+    // Un trozo perdido, como tras un cierre a medias.
+    let mut file = std::fs::OpenOptions::new().write(true).open(&to).unwrap();
+    file.seek(io::SeekFrom::Start(2 * MIB)).unwrap();
+    file.write_all(&[0; 200_000]).unwrap();
+    drop(file);
+    assert_eq!(download(), (Ok(()), size, Some(size)));
+    assert!(std::fs::read(&to).unwrap() == original);
+
+    assert_eq!(std::fs::read_dir(&films).unwrap().count(), 1);
+    local.engine.turn_off();
+    assert_eq!(download().0, Err(DownloadError::EngineOff));
+    assert!(std::fs::read(&to).unwrap() == original);
+    local.finish();
 }

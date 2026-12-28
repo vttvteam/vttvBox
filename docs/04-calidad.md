@@ -939,3 +939,35 @@ Con «Ventana aparte» se observaron además salto, cambio de la pista de audio 
 | HU-131 | CA-131.4: Torrent separa velocidades, pares, búfer y caché de los límites. El título sigue legible con el puntero sobre Volver. | blocked | 2026-12-27 | Falta revisar la disposición con datos reales y el puntero sobre Volver. |
 | HU-132 | CA-132.1: Aviso y alcance. | blocked | 2026-12-27 | En local pasaron cargo audit 0.23.0 y cargo deny 0.22.3 con la excepción. Falta observar el aviso en GitHub Actions tras un push. |
 | HU-132 | CA-132.2: Caducidad y versiones. | pass | 2026-12-27 | test_zbus.py observó aviso el 25 de enero, bloqueo el 26 de enero de 2027 y rechazo de 6.7.0. |
+| HU-133 | CA-133.1: Botón de descarga en la ficha. | blocked | 2026-12-27 | No observado en la aplicación. Falta abrir la ficha con addons reales y el motor encendido. |
+| HU-133 | CA-133.2: Panel «Descargar» sin filtro de idioma y con el preferente primero. | blocked | 2026-12-27 | No observado en la aplicación. Falta abrir la ficha con addons reales y el motor encendido. |
+| HU-133 | CA-133.3: Solo salen las que responden, 20 primero. | blocked | 2026-12-27 | No observado en la aplicación. Falta abrir la ficha con addons reales y el motor encendido. |
+| HU-133 | CA-133.4: Probar más. | blocked | 2026-12-27 | No observado en la aplicación. Falta abrir la ficha con addons reales y el motor encendido. |
+| HU-133 | CA-133.5: Tamaño real y espacio libre. | blocked | 2026-12-27 | No observado en la aplicación. Falta abrir la ficha con addons reales y el motor encendido. |
+| HU-133 | CA-133.6: HLS fuera y contadas. | blocked | 2026-12-27 | No observado en la aplicación. Falta abrir la ficha con addons reales y el motor encendido. |
+| HU-133 | CA-133.7: Motor apagado. | blocked | 2026-12-27 | No observado en la aplicación. Falta abrir la ficha con addons reales y el motor encendido. |
+| HU-133 | CA-133.8: Cerrar cancela. | blocked | 2026-12-27 | No observado en la aplicación. Falta abrir la ficha con addons reales y el motor encendido. |
+| HU-134 | CA-134.1: Elegir dónde se guarda. | blocked | 2026-12-27 | No observado en la aplicación, aunque ya se descargó una película completa. Falta observar este criterio. |
+| HU-134 | CA-134.2: Carpeta `download` con el id de IMDb. | blocked | 2026-12-27 | Observado en parte: una película descargada desde la aplicación quedó completa en `%LOCALAPPDATA%\vttvBox\download`, en su carpeta de IMDb, con el tamaño exacto que declaró la fuente (4 444 767 825 bytes). Falta el modo portable. |
+| HU-134 | CA-134.3: Carpeta elegida sin sobrescribir. | blocked | 2026-12-27 | No observado en la aplicación, aunque ya se descargó una película completa. Falta observar este criterio. |
+| HU-134 | CA-134.4: Espacio insuficiente y disco lleno. | blocked | 2026-12-27 | No observado en la aplicación, aunque ya se descargó una película completa. Falta observar este criterio. |
+| HU-134 | CA-134.5: Pestaña «Descargas» con avance y botones. | blocked | 2026-12-27 | No observado en la aplicación, aunque ya se descargó una película completa. Falta observar este criterio. |
+| HU-134 | CA-134.6: Una a la vez. | blocked | 2026-12-27 | No observado en la aplicación, aunque ya se descargó una película completa. Falta observar este criterio. |
+| HU-134 | CA-134.7: La aplicación se puede usar mientras tanto. | blocked | 2026-12-27 | No observado en la aplicación, aunque ya se descargó una película completa. Falta observar este criterio. |
+| HU-134 | CA-134.8: Pausa y continuación tras cerrar o apagar el motor. | blocked | 2026-12-27 | No observado en la aplicación, aunque ya se descargó una película completa. Falta observar este criterio. |
+| HU-134 | CA-134.9: Fuente que deja de responder. | blocked | 2026-12-27 | No observado en la aplicación, aunque ya se descargó una película completa. Falta observar este criterio. |
+| HU-134 | CA-134.10: Cancelar borra solo esa descarga. | blocked | 2026-12-27 | No observado en la aplicación, aunque ya se descargó una película completa. Falta observar este criterio. |
+| HU-134 | CA-134.11: Sin extensión de vídeo hasta terminar. | blocked | 2026-12-27 | No observado en la aplicación, aunque ya se descargó una película completa. Falta observar este criterio. |
+| HU-134 | CA-134.12: Deja de compartir al terminar. | blocked | 2026-12-27 | No observado en la aplicación, aunque ya se descargó una película completa. Falta observar este criterio. |
+| HU-134 | CA-134.13: Lo descargado se conserva. | blocked | 2026-12-27 | No observado en la aplicación, aunque ya se descargó una película completa. Falta observar este criterio. |
+| HU-134 | CA-134.14: Solo el vídeo elegido llega al disco. | blocked | 2026-12-27 | No observado en la aplicación, aunque ya se descargó una película completa. Falta observar este criterio. |
+| HU-135 | CA-135.1: «Descargas» sin conexión, con espacio total. | blocked | 2026-12-27 | No observado. La aplicación compila y abre con el cambio; sus pruebas automáticas están escritas y sin ejecutar. |
+| HU-135 | CA-135.2: Reproducción sin conexión, con saltos y pistas. | blocked | 2026-12-27 | No observado. La aplicación compila y abre con el cambio; sus pruebas automáticas están escritas y sin ejecutar. |
+| HU-135 | CA-135.3: Subtítulos externos guardados con la película. | blocked | 2026-12-27 | No observado. La aplicación compila y abre con el cambio; sus pruebas automáticas están escritas y sin ejecutar. |
+| HU-135 | CA-135.4: Progreso por perfil y continuar. | blocked | 2026-12-27 | No observado. La aplicación compila y abre con el cambio; sus pruebas automáticas están escritas y sin ejecutar. |
+| HU-135 | CA-135.5: Descargas visibles en todos los perfiles. | blocked | 2026-12-27 | No observado. La aplicación compila y abre con el cambio; sus pruebas automáticas están escritas y sin ejecutar. |
+| HU-135 | CA-135.6: Botón marcado en la ficha. | blocked | 2026-12-27 | No observado. La aplicación compila y abre con el cambio; sus pruebas automáticas están escritas y sin ejecutar. |
+| HU-135 | CA-135.7: «Borrar descarga» con confirmación y espacio. | blocked | 2026-12-27 | No observado. La aplicación compila y abre con el cambio; sus pruebas automáticas están escritas y sin ejecutar. |
+| HU-135 | CA-135.8: Archivo que ya no está en el disco. | blocked | 2026-12-27 | No observado. La aplicación compila y abre con el cambio; sus pruebas automáticas están escritas y sin ejecutar. |
+| HU-135 | CA-135.9: Lo guardado fuera sale de la lista. | blocked | 2026-12-27 | No observado. La aplicación compila y abre con el cambio; sus pruebas automáticas están escritas y sin ejecutar. |
+| HU-135 | CA-135.10: «Abrir carpeta». | blocked | 2026-12-27 | No observado. La aplicación compila y abre con el cambio; sus pruebas automáticas están escritas y sin ejecutar. |

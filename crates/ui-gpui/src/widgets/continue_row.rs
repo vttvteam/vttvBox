@@ -254,7 +254,7 @@ pub(crate) fn left_text((position, duration): Resume) -> String {
 }
 
 /// Lo que falta si se conoce la duración; si no, hasta dónde se llegó.
-fn progress_text(position: f64, duration: Option<f64>) -> String {
+pub(crate) fn progress_text(position: f64, duration: Option<f64>) -> String {
     match duration.filter(|duration| *duration > position) {
         Some(duration) => {
             let left = runtime(((duration - position) / 60.).ceil() as u16);

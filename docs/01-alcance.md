@@ -1,5 +1,5 @@
 > Estado: aprobado
-> Última actualización: 2026-12-24
+> Última actualización: 2026-12-27
 > Modo: new-project
 
 # Alcance
@@ -51,6 +51,8 @@ Aprobado el 2026-12-24 y todavía sin hacer: medir y reducir lo que gasta dibuja
 
 Corte `omitir-intros`, pedido y aprobado por el usuario el 2026-12-24: un botón para saltar la intro de películas y episodios, con los tiempos de TheIntroDB (RF-32, HU-101 y HU-102, `docs/features/omitir-intros/`). El 2026-12-26 el usuario añadió que el aviso del siguiente episodio salga al empezar los créditos (HU-125).
 
+Alcance pedido el 2026-12-27: descargar películas y series para verlas sin internet (RF-39). El usuario eligió empezar por las películas (HU-133 a HU-136, `docs/features/descarga-de-peliculas/`, aprobado) y seguir con las series en otro corte, `descarga-de-series`.
+
 ## Fuera del alcance
 
 - **Elementos de los mockups que nadie ha pedido** (2026-12-20): idioma de la interfaz, filtros avanzados y órdenes del catálogo distintos de "Más populares", avatares con imagen propia o incluida, el engranaje de ajustes del reproductor y la sección “Acerca de” en Configuración.
@@ -74,7 +76,7 @@ Corte `omitir-intros`, pedido y aprobado por el usuario el 2026-12-24: un botón
 Cada uno es un riesgo hasta confirmarse.
 
 - El usuario instala por su cuenta al menos un addon que entrega streams para probar la reproducción.
-- La aplicación necesita conexión a internet para metadatos y streams; sin ella solo se ve el último Inicio guardado (AD-112).
+- La aplicación necesita conexión a internet para metadatos y streams; sin ella solo se ve el último Inicio guardado (AD-112) y, cuando se implemente RF-39, lo descargado.
 - "Pista" significa pista de audio. [inferido]
 - La primera prueba es un prototipo de desarrollo y no se distribuye públicamente. Confirmado por el usuario el 2026-12-20: por ahora el código es solo para uso personal (AD-31).
 - Existe un acuerdo de uso de la API de TMDB compatible con un proyecto que será público. [inferido, por verificar]

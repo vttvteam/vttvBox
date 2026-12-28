@@ -99,6 +99,21 @@ const MIGRATIONS: &[&str] = &[
     // Huella de la última fuente usada, sin su dirección (AD-122).
     "ALTER TABLE playback_progress ADD COLUMN source TEXT;",
     "ALTER TABLE profiles ADD COLUMN playback_settings TEXT;",
+    // Películas que se pidió descargar, comunes a todos los perfiles (AD-184). Sin `source`, está
+    // completa. `folder` es la carpeta que eligió la persona; NULL es dentro de la aplicación.
+    "CREATE TABLE downloads (
+        id INTEGER PRIMARY KEY,
+        imdb TEXT NOT NULL,
+        title_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        year INTEGER,
+        poster TEXT,
+        folder TEXT,
+        file TEXT NOT NULL,
+        size INTEGER,
+        received INTEGER NOT NULL DEFAULT 0,
+        source TEXT
+    );",
 ];
 
 /// La versión que deja la última migración publicada.
@@ -213,7 +228,7 @@ mod tests {
 
                 let store = SqliteStore::open(path).unwrap();
                 let conn = store.conn().unwrap();
-                assert_eq!(schema_version(&conn), 16);
+                assert_eq!(schema_version(&conn), 17);
                 assert_eq!(
                     rows(&conn, "SELECT language FROM profiles"),
                     [[Value::Null], [Value::Null]]
@@ -348,7 +363,7 @@ mod tests {
                 // JSON dañado también se lee.
                 assert_eq!(application::ProfileStore::list(&store).unwrap().len(), 3);
                 let conn = store.conn().unwrap();
-                assert_eq!(schema_version(&conn), 16, "{name}");
+                assert_eq!(schema_version(&conn), 17, "{name}");
                 let kept_after: Vec<_> = kept.iter().map(|sql| rows(&conn, sql)).collect();
                 assert_eq!(kept_after, kept_before, "{name}");
                 let ana = if theirs || own >= 1 {
@@ -388,7 +403,7 @@ mod tests {
                 drop(store);
                 let store = SqliteStore::open(path).unwrap();
                 let conn = store.conn().unwrap();
-                assert_eq!(schema_version(&conn), 16, "{name}");
+                assert_eq!(schema_version(&conn), 17, "{name}");
                 let again: Vec<_> = everything.iter().map(|sql| rows(&conn, sql)).collect();
                 assert_eq!(again, first, "{name}");
             });

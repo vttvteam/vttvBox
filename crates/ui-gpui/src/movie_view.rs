@@ -1,6 +1,7 @@
 //! Fuentes de una película (HU-03) o de un episodio (HU-06, AD-33).
 
 pub(crate) mod checks;
+pub(crate) mod download;
 pub(crate) mod labels;
 mod upcoming;
 
@@ -14,7 +15,11 @@ use crate::screens::library::{ActiveLibrary, DiscardSilent, Languages, SkipIntro
 use crate::screens::movie::{Controls, Detail, Show, back_link};
 use crate::screens::sources::{self, StreamsState};
 use crate::torrent_panel::{Engine, TorrentPanel, category};
-use crate::widgets::{add_to_panel::AddToPanel, button::primary_button, continue_row};
+use crate::widgets::{
+    add_to_panel::AddToPanel,
+    button::{primary_button, round_icon_button},
+    continue_row, icon,
+};
 use application::{
     AddonSubtitles, BrowseCatalog, Connection, ExternalSubtitle, FALLBACK_ORIGIN, ListStreams,
     ManageProgress, PlaybackState, Player, ProgressEntry, ProgressError, ReadSource, SourcePrefs,
@@ -290,6 +295,10 @@ impl EventEmitter<Back> for MovieView {}
 pub(crate) struct OpenAddons;
 impl EventEmitter<OpenAddons> for MovieView {}
 
+/// Pide abrir «Descargas» en la biblioteca.
+pub(crate) struct OpenDownloads;
+impl EventEmitter<OpenDownloads> for MovieView {}
+
 /// Avisa de que empezó o terminó una reproducción.
 pub(crate) struct PlaybackChanged;
 
@@ -339,6 +348,12 @@ pub struct MovieView {
     #[cfg(test)]
     delays: Vec<Duration>,
     sources_open: bool,
+    /// Las fuentes se abrieron para descargar (HU-133).
+    download: Option<download::Download>,
+    /// Se eligió qué descargar y falta decir dónde (HU-134).
+    saving: Option<download::Saving>,
+    /// La descarga que se reproduce desde el disco, en lugar de una fuente (HU-135).
+    film: Option<i64>,
     /// Idioma del audio del perfil, leído al abrir las fuentes (HU-64). Con «Idioma original»
     /// es el del título, y sigue vacío si no se sabe.
     language: Option<Language>,
@@ -424,6 +439,9 @@ impl MovieView {
             #[cfg(test)]
             delays: Vec::new(),
             sources_open: false,
+            download: None,
+            saving: None,
+            film: None,
             language: None,
             original: false,
             series_original: None,
@@ -547,6 +565,12 @@ impl MovieView {
 
     /// Abre el diálogo de fuentes y las busca.
     pub(crate) fn open_sources(&mut self, cx: &mut Context<Self>) {
+        self.download = None;
+        self.show_sources(cx);
+    }
+
+    /// Abre el diálogo para reproducir o descargar, según `download`.
+    fn show_sources(&mut self, cx: &mut Context<Self>) {
         input::open_dialog(sources::DIALOG, cx);
         self.sources_open = true;
         self.load_sources(cx);
@@ -689,6 +713,7 @@ impl MovieView {
             languages,
             last: self.last_source.clone(),
             discard: DiscardSilent::on(cx),
+            download: self.download.map(|_| self.torrents_on(cx).is_some()),
         }
     }
 
@@ -811,7 +836,7 @@ impl MovieView {
 
     /// Vuelve a preguntar a los addons; el foco pasa a la primera fuente que llegue.
     pub(crate) fn retry_sources(&mut self, cx: &mut Context<Self>) {
-        self.open_sources(cx);
+        self.show_sources(cx);
         input::focus_initial(cx);
     }
 
@@ -926,7 +951,7 @@ impl MovieView {
         match &stream.source {
             StreamSource::Url(url) => match player.load(url) {
                 Ok(()) => {
-                    self.started(stream, &player, window, cx);
+                    self.started(Some(stream), &player, window, cx);
                     self.fetch_subtitles(stream, cx);
                 }
                 Err(error) => {
@@ -945,7 +970,7 @@ impl MovieView {
                         let ahead = (self.switch.as_mut())
                             .and_then(|switch| switch.ahead.take())
                             .filter(|ahead| ahead.file == *file);
-                        let playback = self.started(stream, &player, window, cx);
+                        let playback = self.started(Some(stream), &player, window, cx);
                         let (counting, wanted) = (torrents.clone(), file.clone());
                         playback.update(cx, |view, cx| {
                             view.wait_for_source(cx);
@@ -970,19 +995,20 @@ impl MovieView {
         cx.notify();
     }
 
+    /// Abre el reproductor o reutiliza el abierto. Sin `stream`, para un archivo descargado.
     fn started(
         &mut self,
-        stream: &Stream,
+        stream: Option<&Stream>,
         player: &Arc<dyn Player>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<PlayerView> {
         self.play_id += 1;
         // Con otra fuente lo preparado ya no sirve (CA-81.5).
-        if self.current.as_ref() != Some(stream) {
+        if self.current.as_ref() != stream {
             self.upcoming = None;
         }
-        self.current = Some(stream.clone());
+        self.current = stream.cloned();
         let switch = self.switch.take();
         let open = self.playing.clone();
         if let Some(view) = &open {
@@ -992,6 +1018,11 @@ impl MovieView {
             }
         }
         self.close_sources(cx);
+        let source = match stream {
+            Some(stream) => ReadSource::new((0, 0), stream).fingerprint(),
+            // Verla descargada no cambia con qué fuente se sigue con conexión.
+            None => self.saved().ok().flatten().and_then(|entry| entry.source),
+        };
         let view = open.unwrap_or_else(|| {
             input::open_screen(window, cx);
             self.open_player(player, window, cx)
@@ -1012,10 +1043,7 @@ impl MovieView {
                         progress,
                         self.watch.title().into(),
                         episode,
-                        (
-                            self.resume.take(),
-                            ReadSource::new((0, 0), stream).fingerprint(),
-                        ),
+                        (self.resume.take(), source),
                         cx.background_executor().now(),
                     ),
                     cx,
@@ -1064,6 +1092,12 @@ impl MovieView {
                     movie.offer_episodes(cx);
                     view.update(cx, |view, _| view.finish_progress());
                     movie.play(&stream, window, cx);
+                }
+                (PlayerAction::Replay, None) => {
+                    if let Some(film) = movie.film {
+                        view.update(cx, |view, _| view.finish_progress());
+                        movie.play_film(film, None, window, cx);
+                    }
                 }
                 (_, None) => {}
             }
@@ -1654,6 +1688,10 @@ impl MovieView {
         let point = playing.and_then(|view| view.update(cx, |view, _| view.resume_point()));
         self.stop(window, cx);
         self.resume = point;
+        if self.film.take().is_some() {
+            // Con un archivo descargado aún no se pidió ninguna fuente.
+            return self.open_sources(cx);
+        }
         self.reopen_sources(cx);
     }
 
@@ -1719,12 +1757,12 @@ impl Render for MovieView {
         let near = profile.unwrap_or(Language::Spanish);
         new.sort_by_key(|&language| near.distance(&[language]));
         self.tabs.append(&mut new);
-        let tabs = if languages {
+        let tabs = if languages && self.download.is_none() {
             sources::tabs(profile, &self.tabs, &tab, &table)
         } else {
             Vec::new()
         };
-        let notice = table.none_in(&tab, searching);
+        let notice = self.download.is_none() && table.none_in(&tab, searching);
         let anchor = match &self.streams {
             StreamsState::Ready(_) if self.sources_open => self.listing.sync(
                 table.rows.iter().map(|source| source.id).collect(),
@@ -1771,6 +1809,7 @@ impl Render for MovieView {
                 pointed: self.listing.pointed(),
                 waiting: self.waiting.is_some(),
                 error: self.message.as_deref(),
+                download: self.download,
             }
             .render(cx)
         });
@@ -1802,6 +1841,27 @@ impl Render for MovieView {
             )
             .into_any_element(),
             add: add_button.map(IntoElement::into_any_element),
+            download: matches!(self.watch, Watch::Movie(_)).then(|| {
+                let done = download::in_app(self.watch.title(), cx);
+                let (glyph, name) = if done {
+                    (icon::DOWNLOADED, "Descargada. Ver en «Descargas»")
+                } else {
+                    (icon::DOWNLOAD, "Descargar")
+                };
+                input::clickable(
+                    round_icon_button("movie-download", glyph, name, download::TRIGGER),
+                    Spot::new(download::TRIGGER),
+                    cx,
+                    move |view, _, _, cx| {
+                        if done {
+                            cx.emit(OpenDownloads);
+                        } else {
+                            view.open_download(cx);
+                        }
+                    },
+                )
+                .into_any_element()
+            }),
             resume: (self.resume).and_then(|at| continue_row::resume(at, self.resume_total)),
             body: None,
             show: Show::All,
@@ -1818,6 +1878,7 @@ impl Render for MovieView {
             .relative()
             .child(page)
             .children(dialog)
+            .children(self.saving_dialog(cx))
             .children(add_panel)
     }
 }

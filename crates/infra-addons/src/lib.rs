@@ -10,16 +10,17 @@
 //! dirección de Cinemeta en el binario (AD-22, AD-23).
 
 mod catalogs;
+mod downloads;
 
 use application::{
-    AddonError, AddonSource, FoundSubtitle, StreamError, StreamProvider, StreamTarget,
+    AddonError, AddonSource, FoundSubtitle, SourceProbe, StreamError, StreamProvider, StreamTarget,
     SubtitleFinder,
 };
 use domain::{Addon, Stream, StreamSource, Subtitle, TorrentFile, is_known_non_media};
 use futures::future;
-use http::Request;
+use http::{Request, StatusCode};
 use reqwest::blocking::{Client, RequestBuilder, Response};
-use reqwest::header::{CONTENT_TYPE, RANGE, USER_AGENT};
+use reqwest::header::{CONTENT_RANGE, CONTENT_TYPE, RANGE, USER_AGENT};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::future::Future;
@@ -140,7 +141,7 @@ impl StreamProvider for StremioAddons {
         find_subtitles(&addon.manifest_url, target, wait)
     }
 
-    fn answers(&self, url: &str, wait: Duration) -> Result<(), StreamError> {
+    fn answers(&self, url: &str, wait: Duration) -> Result<SourceProbe, StreamError> {
         if !is_http(url) {
             return Err(StreamError::InvalidResponse("dirección no válida".into()));
         }
@@ -445,8 +446,16 @@ fn attempt(request: &Request<()>, timeout: Duration) -> Result<Vec<u8>, (EnvErro
     read_body(response)
 }
 
+/// El tamaño entero que declara un `Content-Range` (`bytes 0-65535/1234`).
+fn whole_size(range: &str) -> Option<u64> {
+    range.rsplit_once('/')?.1.trim().parse().ok()
+}
+
+/// Con lo que empieza toda lista HLS.
+const HLS_START: &[u8] = b"#EXTM3U";
+
 /// Pide el principio de un vídeo y lee solo su primer trozo (HU-122).
-fn first_bytes(url: &str, timeout: Duration) -> Result<(), (EnvError, bool)> {
+fn first_bytes(url: &str, timeout: Duration) -> Result<SourceProbe, (EnvError, bool)> {
     let client = client().map_err(|e| (e, false))?;
     let request = client
         .get(url)
@@ -454,14 +463,33 @@ fn first_bytes(url: &str, timeout: Duration) -> Result<(), (EnvError, bool)> {
         // La del reproductor: hay servidores que rechazan una petición sin ella.
         .header(USER_AGENT, "libmpv")
         .timeout(timeout);
-    let mut response = send(request)?;
+    let response = send(request)?;
     let kind = response.headers().get(CONTENT_TYPE);
     if kind.is_some_and(|kind| kind.as_bytes().starts_with(b"text/html")) {
         let reason = "respondió una página web en lugar de un vídeo";
         return Err((EnvError::Other(reason.into()), false));
     }
-    match response.read(&mut [0; 1024]) {
-        Ok(1..) => Ok(()),
+    let listed = kind
+        .and_then(|kind| kind.to_str().ok())
+        .is_some_and(|kind| kind.to_ascii_lowercase().contains("mpegurl"));
+    let size = if response.status() == StatusCode::PARTIAL_CONTENT {
+        let range = response.headers().get(CONTENT_RANGE);
+        range.and_then(|range| whole_size(range.to_str().ok()?))
+    } else {
+        response.content_length()
+    };
+    let mut start = Vec::new();
+    match response
+        .take(HLS_START.len() as u64)
+        .read_to_end(&mut start)
+    {
+        Ok(1..) => {
+            let hls = listed || start == HLS_START;
+            Ok(SourceProbe {
+                size: size.filter(|_| !hls),
+                hls,
+            })
+        }
         Ok(0) => Err((EnvError::Other("la respuesta está vacía".into()), false)),
         Err(_) => Err((
             EnvError::Fetch("se interrumpió la lectura de la respuesta".into()),

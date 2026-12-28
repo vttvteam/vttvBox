@@ -9,7 +9,7 @@
 //! torrent por hash y lo que pide por delante es del torrent entero, así que solo aparte se
 //! puede pedir la pieza que se lee sin tocar la ventana de quien reproduce.
 
-use application::{MediaSource, TorrentEngine, TorrentError, Tracks};
+use application::{DownloadError, MediaSource, Progress, TorrentEngine, TorrentError, Tracks};
 use domain::TorrentFile;
 use librqbit::api::TorrentIdOrHash;
 use librqbit::storage::StorageFactoryExt;
@@ -30,6 +30,7 @@ use tokio::time::Instant;
 
 mod cache;
 mod damaged;
+mod download;
 mod storage;
 mod tracks;
 #[cfg(test)]
@@ -80,6 +81,8 @@ struct Running {
     users: Arc<Users>,
     /// Se crean con la primera comprobación de pistas.
     probes: Arc<OnceCell<Probes>>,
+    /// La sesión de las descargas (AD-183). Se crea con la primera.
+    downloads: Arc<OnceCell<Arc<Session>>>,
 }
 
 /// La sesión aparte en la que se comprueban las pistas, y sus torrents.
@@ -306,6 +309,7 @@ impl TorrentEngine for RqbitEngine {
             stop: watch::channel(()).0,
             users,
             probes: Arc::default(),
+            downloads: Arc::default(),
         });
         Ok(())
     }
@@ -324,9 +328,14 @@ impl TorrentEngine for RqbitEngine {
         if let Some(probes) = running.probes.get() {
             running.runtime.block_on(probes.session.stop());
         }
+        // Sus archivos no están en `data_dir`: se conservan (AD-181).
+        if let Some(downloads) = running.downloads.get() {
+            running.runtime.block_on(downloads.stop());
+        }
         running.runtime.block_on(running.session.stop());
         drop(running.session);
         drop(running.probes);
+        drop(running.downloads);
         running.runtime.shutdown_timeout(SHUTDOWN_WAIT);
         remove_dir(&self.data_dir);
         tracing::info!("motor de torrents apagado");
@@ -393,7 +402,7 @@ impl TorrentEngine for RqbitEngine {
         file: &TorrentFile,
         read_tracks: bool,
         cancelled: &AtomicBool,
-    ) -> Result<(Duration, Option<Tracks>), TorrentError> {
+    ) -> Result<(Duration, u64, Option<Tracks>), TorrentError> {
         let start = Instant::now();
         let limits = (ANSWER_LISTING, ANSWER_TIMEOUT);
         self.probe_within(limits, file, cancelled, |probe, _| {
@@ -408,8 +417,17 @@ impl TorrentEngine for RqbitEngine {
             let tracks = (read_tracks && probe.seek(io::SeekFrom::Start(0)).is_ok())
                 .then(|| probe.tracks().ok())
                 .flatten();
-            Ok((after, tracks))
+            Ok((after, probe.source.size, tracks))
         })?
+    }
+
+    fn download(
+        &self,
+        file: &TorrentFile,
+        to: &Path,
+        progress: &Progress,
+    ) -> Result<(), DownloadError> {
+        self.download_file(file, to, progress)
     }
 }
 

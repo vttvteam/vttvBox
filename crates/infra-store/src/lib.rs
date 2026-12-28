@@ -2,6 +2,7 @@
 
 mod backup;
 mod collections;
+mod downloads;
 mod home;
 mod images;
 mod languages;
@@ -13,6 +14,7 @@ mod progress;
 mod settings;
 
 pub use backup::JsonAddons;
+pub use downloads::DiskDownloads;
 pub use home::DiskHome;
 pub use images::DiskImages;
 pub use locations::{DiskPlaces, Locations, Session};
@@ -218,7 +220,7 @@ mod tests {
     fn new_database_has_the_current_version_and_no_profiles() {
         with_temp_db("profile-schema", |path| {
             let store = Arc::new(SqliteStore::open(path).unwrap());
-            assert_eq!(schema_version(&store.conn().unwrap()), 16);
+            assert_eq!(schema_version(&store.conn().unwrap()), 17);
             assert!(ManageProfiles::new(store).list().unwrap().is_empty());
         });
     }
@@ -238,7 +240,7 @@ mod tests {
 
             for _ in 0..2 {
                 let store = SqliteStore::open(path).unwrap();
-                assert_eq!(schema_version(&store.conn().unwrap()), 16);
+                assert_eq!(schema_version(&store.conn().unwrap()), 17);
                 assert_eq!(
                     store.list().unwrap(),
                     [
@@ -257,7 +259,7 @@ mod tests {
             store
                 .conn()
                 .unwrap()
-                .pragma_update(None, "user_version", 17)
+                .pragma_update(None, "user_version", 18)
                 .unwrap();
             drop(store);
 
@@ -265,7 +267,7 @@ mod tests {
                 SqliteStore::open(path),
                 Err(AddonError::NewerDatabase(17))
             ));
-            assert_eq!(schema_version(&Connection::open(path).unwrap()), 17);
+            assert_eq!(schema_version(&Connection::open(path).unwrap()), 18);
         });
     }
 

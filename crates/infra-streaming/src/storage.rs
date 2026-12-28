@@ -10,11 +10,12 @@ use crate::damaged::Pieces;
 use crate::lock;
 use anyhow::{Context, bail};
 use domain::is_video_file;
+use librqbit::storage::filesystem::FilesystemStorageFactory;
 use librqbit::storage::{BoxStorageFactory, StorageFactory, StorageFactoryExt, TorrentStorage};
 use librqbit::{ManagedTorrentShared, TorrentMetadata};
 use std::collections::BTreeMap;
 use std::io::IoSlice;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// Tope de memoria para los bytes descartados: como mucho son las dos piezas de los extremos
@@ -50,6 +51,46 @@ impl StorageFactory for VideoOnlyFactory {
             videos,
             pieces: self.0.damage.clone(),
             discarded: Mutex::default(),
+            to: None,
+        })
+    }
+
+    fn clone_box(&self) -> BoxStorageFactory {
+        self.clone().boxed()
+    }
+}
+
+/// Crea el almacenamiento de una descarga: escribe entero en `to` el archivo `index` y nada más
+/// (AD-183).
+#[derive(Clone)]
+pub(crate) struct DownloadFactory {
+    /// Posición del vídeo dentro del torrent.
+    pub(crate) index: usize,
+    /// Ruta absoluta donde se escribe.
+    pub(crate) to: PathBuf,
+}
+
+impl StorageFactory for DownloadFactory {
+    type Storage = VideoOnlyStorage;
+
+    fn create(
+        &self,
+        shared: &ManagedTorrentShared,
+        metadata: &TorrentMetadata,
+    ) -> anyhow::Result<VideoOnlyStorage> {
+        // El de `librqbit` marca el archivo como disperso antes de escribir en él: sin eso, en
+        // Windows la primera pieza del final ocuparía de golpe todo el tamaño.
+        let disk = FilesystemStorageFactory::default().create(shared, metadata)?;
+        let videos = (0..metadata.file_infos.len())
+            .map(|file| file == self.index)
+            .collect();
+        Ok(VideoOnlyStorage {
+            disk: Box::new(disk),
+            videos,
+            // Aquí nadie espera por una pieza dañada: se vuelve a pedir.
+            pieces: Arc::new(Pieces::new(1)),
+            discarded: Mutex::default(),
+            to: Some(self.to.clone()),
         })
     }
 
@@ -110,6 +151,8 @@ pub(crate) struct VideoOnlyStorage {
     videos: Vec<bool>,
     pieces: Arc<Pieces>,
     discarded: Mutex<Discarded>,
+    /// Dónde se escribe el vídeo de una descarga, en lugar del nombre que le da el torrent.
+    to: Option<PathBuf>,
 }
 
 impl VideoOnlyStorage {
@@ -129,6 +172,11 @@ impl TorrentStorage for VideoOnlyStorage {
         let mut file_infos = metadata.file_infos.clone();
         for (file, video) in file_infos.iter_mut().zip(&self.videos) {
             file.attrs.padding |= !video;
+            if let Some(to) = self.to.as_ref().filter(|_| *video) {
+                file.attrs.padding = false;
+                // Al unirla a la carpeta del torrent, una ruta absoluta la sustituye.
+                file.relative_filename.clone_from(to);
+            }
         }
         let metadata = TorrentMetadata {
             info: metadata.info.clone(),
@@ -195,6 +243,7 @@ impl TorrentStorage for VideoOnlyStorage {
             videos: self.videos.clone(),
             pieces: self.pieces.clone(),
             discarded: Mutex::new(std::mem::take(&mut *lock(&self.discarded))),
+            to: self.to.clone(),
         }))
     }
 }

@@ -68,6 +68,10 @@ pub trait StoragePlaces: Send + Sync {
     /// ya tiene una carpeta ajena con ese nombre y [`StorageError::Storage`] si no se puede
     /// guardar la elección.
     fn set_downloads(&self, dir: Option<&Path>) -> Result<(), StorageError>;
+    /// Bytes libres en el disco de los datos, si se sabe.
+    fn free_space(&self) -> Option<u64> {
+        None
+    }
 }
 
 /// Caso de uso de las carpetas de la aplicación.
@@ -86,6 +90,11 @@ impl ManageStorage {
     /// Las carpetas en uso y las elegidas.
     pub fn places(&self) -> Places {
         self.places.places()
+    }
+
+    /// Bytes libres en el disco de los datos, si se sabe.
+    pub fn free_space(&self) -> Option<u64> {
+        self.places.free_space()
     }
 
     /// Activa o quita el modo portable al volver a abrir.

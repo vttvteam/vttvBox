@@ -1,6 +1,7 @@
 //! Pestañas de Biblioteca y acciones del perfil activo.
 
 mod collections;
+mod downloads;
 mod summary;
 
 use super::{catalog::CatalogView, library_history};
@@ -20,6 +21,7 @@ use application::{
 };
 pub(super) use collections::DIALOG as COLLECTION_DIALOG;
 use domain::{Preferences, ProfileId, Title};
+pub(super) use downloads::DISCARD;
 use gpui::{
     App, Context, Div, FontWeight, Global, Image, ObjectFit, Rems, ScrollHandle, Window,
     accesskit::Role, div, img, prelude::*, px, rems,
@@ -248,6 +250,7 @@ enum Tab {
     Summary,
     Saved(SavedList),
     Collections,
+    Downloads,
     History,
 }
 
@@ -257,6 +260,7 @@ impl Tab {
             Self::Summary => "summary",
             Self::Saved(list) => list.key(),
             Self::Collections => "collections",
+            Self::Downloads => "downloads",
             Self::History => "history",
         }
     }
@@ -266,6 +270,7 @@ impl Tab {
             Self::Summary => "Resumen",
             Self::Saved(list) => list.label(),
             Self::Collections => "Colecciones",
+            Self::Downloads => "Descargas",
             Self::History => "Historial",
         }
     }
@@ -280,6 +285,7 @@ pub(super) struct Library {
     summary: Option<summary::Summary>,
     summary_scroll: ScrollHandle,
     collections: collections::Collections,
+    downloads: downloads::DownloadsTab,
     posters: HashMap<String, Option<Arc<Image>>>,
     removal: Option<ProgressEntry>,
     remove_error: Option<String>,
@@ -300,6 +306,7 @@ impl Library {
             summary: None,
             summary_scroll: ScrollHandle::new(),
             collections: collections::Collections::default(),
+            downloads: downloads::DownloadsTab::default(),
             posters: HashMap::new(),
             removal: None,
             remove_error: None,
@@ -364,7 +371,7 @@ impl Library {
         self.summary = None;
         self.remove_error = None;
         self.collections.data = None;
-        if matches!(self.tab, Tab::Saved(_) | Tab::Collections) {
+        if matches!(self.tab, Tab::Saved(_) | Tab::Collections | Tab::Downloads) {
             return;
         }
         self.entries = self
@@ -375,7 +382,7 @@ impl Library {
                 match self.tab {
                     Tab::Summary => service.continue_watching(self.profile),
                     Tab::History => service.history(self.profile),
-                    Tab::Saved(_) | Tab::Collections => Ok(Vec::new()),
+                    Tab::Saved(_) | Tab::Collections | Tab::Downloads => Ok(Vec::new()),
                 }
                 .map_err(crate::messages::progress)
             });
@@ -429,7 +436,7 @@ impl Library {
         let tabs = [Tab::Summary]
             .into_iter()
             .chain(SavedList::ALL.map(Tab::Saved))
-            .chain([Tab::Collections, Tab::History])
+            .chain([Tab::Collections, Tab::Downloads, Tab::History])
             .map(|tab| {
                 input::clickable(
                     chip(tab.key(), tab.label().into(), self.tab == tab)
@@ -454,6 +461,7 @@ impl Library {
         }
         let body = match (self.tab, &self.entries) {
             (Tab::Collections, _) => self.render_collections(cx),
+            (Tab::Downloads, _) => self.render_downloads(cx),
             (Tab::Saved(list), _) => self.saved_list(list, open, cx),
             (_, Err(error)) => div().text_color(theme::error()).child(error.clone()),
             (Tab::Summary, Ok(entries)) => {
@@ -494,6 +502,7 @@ impl Library {
             .child(body)
             .children(self.removal.as_ref().map(|entry| self.confirm(entry, cx)))
             .children(self.collection_dialog(cx))
+            .children(self.discard_dialog(cx))
     }
 
     fn saved_list(
@@ -590,9 +599,12 @@ impl Library {
     }
 
     fn cover(&self, url: Option<&str>) -> Div {
-        let image = url
-            .and_then(|url| self.posters.get(url))
-            .and_then(Option::as_ref);
+        let image = url.and_then(|url| self.posters.get(url));
+        Self::framed(image.and_then(Option::as_ref))
+    }
+
+    /// Un póster, o su hueco.
+    fn framed(image: Option<&Arc<Image>>) -> Div {
         div()
             .flex_shrink_0()
             .rounded_md()

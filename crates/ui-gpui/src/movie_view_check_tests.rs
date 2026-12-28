@@ -47,7 +47,7 @@ impl TorrentEngine for Checker {
         file: &TorrentFile,
         read_tracks: bool,
         cancelled: &AtomicBool,
-    ) -> Result<(Duration, Option<Tracks>), TorrentError> {
+    ) -> Result<(Duration, u64, Option<Tracks>), TorrentError> {
         self.tested.lock().unwrap().push(file.info_hash.clone());
         let tracks = self.wait(file, cancelled)?;
         let after = Duration::from_millis(match &file.info_hash[..1] {
@@ -55,7 +55,7 @@ impl TorrentEngine for Checker {
             "b" => 300,
             _ => 1200,
         });
-        Ok((after, read_tracks.then_some(tracks)))
+        Ok((after, 2_100_000_000, read_tracks.then_some(tracks)))
     }
 }
 
@@ -808,4 +808,114 @@ fn without_the_switch_no_source_is_tested(cx: &mut TestAppContext) {
     t.asked(5);
     assert!(t.engine.tested.lock().unwrap().is_empty());
     assert!(!t.painted("source-link-0-0"));
+}
+
+/// Abre el panel de descarga y llega la respuesta del único addon.
+fn open_download(t: &mut Checks<'_>, streams: Vec<Stream>) {
+    speaks(LATINO, t.cx);
+    click(download::TRIGGER, t.cx);
+    t.arrive(streams);
+}
+
+/// 25 torrents distintos, de más a menos semillas.
+fn many() -> Vec<Stream> {
+    "abcdefghijklmnopqrstuvwxy"
+        .chars()
+        .zip((1..=25).rev())
+        .map(|(of, n)| source(of, &format!("👤 {n}0 💾 9 GB")))
+        .collect()
+}
+
+/// CA-133.2 y CA-133.3: solo salen las que responden, de cualquier idioma, y sin el ajuste de
+/// probar encendido. Elegir una no reproduce.
+#[gpui::test]
+fn only_the_sources_that_answer_can_be_downloaded(cx: &mut TestAppContext) {
+    let mut t = setup(cx, true);
+    open_download(
+        &mut t,
+        vec![source('a', "👤 9 English"), source('b', "👤 5 Latino")],
+    );
+    assert_eq!(t.tested(2), hashes("ab"));
+    assert!(!t.painted("source-0-0") && !t.painted("source-0-1"));
+    assert!(!t.painted("sources-tabs"));
+    t.answer('b', Err(TorrentError::NotFound));
+    t.answer('a', Ok(&["eng"]));
+    assert!(t.painted("source-0-0") && t.painted("source-size-0-0"));
+    assert!(!t.painted("source-0-1"));
+    assert!(t.engine.asked.lock().unwrap().is_empty());
+    click("sources/row/0-0", t.cx);
+    assert!(!t.played());
+}
+
+/// CA-133.2: la del idioma preferente va primero aunque sea más lenta, y no falta ninguna.
+#[gpui::test]
+fn downloads_put_the_preferred_language_first_without_hiding_the_rest(cx: &mut TestAppContext) {
+    let mut t = setup(cx, true);
+    let streams = vec![source('a', "👤 9 English"), source('b', "👤 5 Latino")];
+    open_download(&mut t, streams);
+    t.tested(2);
+    t.answer('a', Ok(&["eng"]));
+    std::thread::sleep(Duration::from_millis(5));
+    t.answer('b', Ok(&["es-419"]));
+    let mut top = |row| t.cx.debug_bounds(row).unwrap().top();
+    assert!(top("source-0-1") < top("source-0-0"));
+}
+
+/// CA-133.3 y CA-133.4: 20 primero y las demás al pedirlas.
+#[gpui::test]
+fn downloads_test_twenty_sources_and_more_on_request(cx: &mut TestAppContext) {
+    let mut t = setup(cx, true);
+    for of in "abcdefghijklmnopqrstuvwxy".chars() {
+        let silent = Err(TorrentError::NotFound);
+        t.engine.answers.lock().unwrap().insert(hash(of), silent);
+    }
+    open_download(&mut t, many());
+    assert_eq!(t.tested(20), hashes("abcdefghijklmnopqrst"));
+    t.until("Probar más", |t| t.painted("sources-more"));
+    click(download::MORE, t.cx);
+    assert_eq!(t.tested(25).len(), 25);
+    t.until("Reintentar", |t| !t.painted("sources-more"));
+}
+
+/// CA-133.7: sin motor no se prueba ningún torrent, y al encenderlo sí.
+#[gpui::test]
+fn downloads_do_not_turn_the_engine_on(cx: &mut TestAppContext) {
+    let mut t = setup(cx, false);
+    open_download(&mut t, vec![source('a', "👤 9")]);
+    assert!(t.painted("sources-engine-off"));
+    assert!(t.engine.tested.lock().unwrap().is_empty());
+    t.turn_on();
+    assert_eq!(t.tested(1), hashes("a"));
+}
+
+/// CA-133.8: cerrar cancela, y Reproducir vuelve a abrir la lista de siempre.
+#[gpui::test]
+fn closing_the_download_panel_cancels_its_tests(cx: &mut TestAppContext) {
+    let mut t = setup(cx, true);
+    open_download(&mut t, vec![source('a', "👤 9")]);
+    t.tested(1);
+    t.movie.update(t.cx, |movie, cx| movie.dismiss_sources(cx));
+    t.until("la cancelación", |t| {
+        t.engine.cancelled.load(Ordering::SeqCst) == 1
+    });
+    t.open(None, vec![source('a', "👤 9")]);
+    assert!(t.painted("source-0-0") && !t.painted("sources-sizes"));
+}
+
+/// CA-133.6: una lista HLS que responde no sale, y se dice.
+#[gpui::test]
+fn hls_sources_are_left_out_and_counted(cx: &mut TestAppContext) {
+    let mut t = setup(cx, true);
+    open_download(&mut t, vec![source('a', "👤 9")]);
+    t.answer('a', Ok(&["eng"]));
+    assert!(t.painted("source-0-0") && !t.painted("sources-hls"));
+    t.movie.update(t.cx, |movie, cx| {
+        for probe in movie.checks.probes.values_mut() {
+            probe.hls = true;
+        }
+        movie.streams.forget();
+        cx.notify();
+    });
+    t.cx.run_until_parked();
+    assert!(!t.painted("source-0-0") && t.painted("sources-hls"));
 }
