@@ -23,3 +23,16 @@ Consequences:
 - Probar con archivos señuelo que el reproductor no pueda leer perfiles ni escribir fuera del espacio autorizado. Comprobar que al terminarlo la interfaz siga operativa y permita reproducir de nuevo.
 - Medir reproducción HLS, MKV, MP4, subtítulos, búsqueda en torrents y vídeo acelerado. Evaluar cómo entregar datos sin exponer credenciales ni abrir puertos. Si falla el aislamiento, detener la reproducción y avisar.
 Status: proposed
+
+## AD-180: Limitar la excepción de zbus a 30 días
+Date: 2026-12-27
+Context: RUSTSEC-2026-0724 afecta la disponibilidad de D-Bus. En Linux GPUI usa zbus 5.19.0 mediante ashpd y AccessKit. Un interlocutor local autorizado podría interrumpir esas conexiones. La versión 5 carece de una actualización compatible. Se actualiza la rama 6 a 6.9.0 con sus dependencias transitivas, incluido zoter.
+Options:
+- A) Mantener un parche propio o esperar con la CI bloqueada.
+- B) Aceptar temporalmente el riesgo residual de la rama 5 en CI.
+Decision: B, aprobada por el usuario para HU-132. La excepción solo cubre RUSTSEC-2026-0724 con las versiones revisadas. Mantener los controles restantes.
+Consequences:
+- Mostrar el aviso en cada ejecución. Desde el 2027-01-26 UTC bloquear la CI hasta revisión explícita. Sin renovación automática.
+- Revisar las versiones publicadas y retirar la excepción al poder eliminar zbus 5.19.0. Las auditorías locales ordinarias siguen mostrando el problema.
+- Fuente: aviso de RustSec consultado mediante cargo audit 0.23.0 el 2026-12-27 y [corrección original](https://github.com/z-galaxy/zbus/pull/2251).
+Status: active

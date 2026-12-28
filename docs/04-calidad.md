@@ -918,3 +918,5 @@ Con «Ventana aparte» se observaron además salto, cambio de la pista de audio 
 | HU-90 | CA-90.1: Entradas no confiables. | pass | 2026-12-27 | En docs/threat-model.md se leyeron S1–S6, de addons a vídeo, incluidas las importaciones JSON. |
 | HU-90 | CA-90.2: Daños y controles. | pass | 2026-12-27 | Cada entrada identifica activos y operaciones. Se cotejaron las seis referencias a controles con el código de 9c8568a. No se evaluó su eficacia en ejecución. |
 | HU-90 | CA-90.3: Exclusiones. | pass | 2026-12-27 | N1 y N2 excluyen la administración de terceros y el compromiso previo del sistema por un administrador. |
+| HU-132 | CA-132.1: Aviso y alcance. | blocked | 2026-12-27 | En local pasaron cargo audit 0.23.0 y cargo deny 0.22.3 con la excepción. Falta observar el aviso en GitHub Actions tras un push. |
+| HU-132 | CA-132.2: Caducidad y versiones. | pass | 2026-12-27 | test_zbus.py observó aviso el 25 de enero, bloqueo el 26 de enero de 2027 y rechazo de 6.7.0. |

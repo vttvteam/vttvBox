@@ -60,3 +60,16 @@ Cubre: RNF-17.1.
 4. CA-126.4: Cada recomendación compara las tres alternativas de AD-173, identifica el riesgo residual y señala qué falta probar con HLS, MKV, MP4, subtítulos, torrents y aceleración gráfica. Las garantías sin observar quedan pendientes.
 
 **Estado.** propuesta, pendiente de aprobación.
+
+## HU-132: Acotar la excepción temporal de zbus
+
+Cubre: RNF-17.
+
+**Historia.** Como responsable de la publicación, quiero que la CI avise de la excepción de zbus y exija revisarla cada 30 días para evitar una dispensa indefinida.
+
+**Criterios de aceptación.**
+
+1. CA-132.1: Con zbus 5.19.0 y 6.9.0 la CI anuncia RUSTSEC-2026-0724 y su vencimiento. Solo este aviso recibe una excepción adicional.
+2. CA-132.2: Al cumplirse 30 días en UTC o cambiar las versiones, el control falla y exige revisar la excepción.
+
+**Estado.** aprobada el 2026-12-27, pendiente de verificación en CI.
