@@ -18,11 +18,12 @@ use crate::widgets::{add_to_panel::AddToPanel, button::primary_button, continue_
 use application::{
     AddonSubtitles, BrowseCatalog, Connection, ExternalSubtitle, FALLBACK_ORIGIN, ListStreams,
     ManageProgress, PlaybackState, Player, ProgressEntry, ProgressError, ReadSource, SourcePrefs,
-    SourceTab, StreamError, StreamsError, StreamsQuery, Torrents, preferred_subtitle,
+    SourceTab, StreamError, StreamsError, StreamsQuery, SubtitlePreference, Torrents,
+    TrackPreferences,
 };
 use domain::{
-    AudioPreference, Episode, Language, ProfileId, Stream, StreamSource, Subtitle, Title,
-    TitleKind, TorrentFile,
+    AudioPreference, Episode, Language, Preferences, ProfileId, Stream, StreamSource, Subtitle,
+    Title, TitleKind, TorrentFile,
 };
 use futures::{StreamExt, channel::mpsc};
 use gpui::{
@@ -137,9 +138,9 @@ struct SubtitleSearch {
     title: Title,
     episode: Option<Episode>,
     release: String,
-    wanted: Option<Language>,
-    /// Si el respaldo se puede consultar cuando no haya con qué cumplir.
-    fallback: bool,
+    preferences: TrackPreferences,
+    /// Si la fuente no ofreció archivos de subtítulos propios.
+    no_stream_subtitles: bool,
     connection: Connection,
     play_id: u64,
 }
@@ -155,29 +156,33 @@ impl SubtitleSearch {
             let (title, episode) = (self.title.clone(), self.episode.clone());
             (service, title, episode, self.release.clone())
         };
-        // Se les pregunta ya: suelen tardar más que el video en cargar.
+        let Some((enough, wanted)) = self.loaded(this, cx).await else {
+            return;
+        };
         let (sender, mut replies) = mpsc::unbounded();
-        let (wanted, (service, title, episode, release)) = (self.wanted, ask.clone());
+        let (service, title, episode, release) = ask.clone();
         let asking = background.spawn(async move {
-            let asked =
-                service.addon_subtitles(&title, episode.as_ref(), &release, wanted, |reply| {
+            let asked = service.addon_subtitles(
+                &title,
+                episode.as_ref(),
+                &release,
+                wanted.primary(),
+                |reply| {
                     // Falla solo si ya no se ve.
                     let _ = sender.unbounded_send(reply);
-                });
+                },
+            );
             if let Err(error) = asked {
                 tracing::warn!(%error, "no se pudieron pedir subtítulos a los addons");
             }
         });
-        let Some(enough) = self.loaded(this, cx).await else {
-            return;
-        };
         let (mut seen, mut helped) = (HashSet::new(), false);
         while let Some(AddonSubtitles { addon, result }) = replies.next().await {
             match result {
                 Ok(mut found) => {
                     // Varios addons reparten los mismos archivos.
                     found.retain(|subtitle| seen.insert(subtitle.url.clone()));
-                    let Some(added) = self.add(&addon, found, this, cx).await else {
+                    let Some(added) = self.add(&addon, found, wanted, this, cx).await else {
                         return;
                     };
                     helped |= added;
@@ -186,16 +191,22 @@ impl SubtitleSearch {
             }
         }
         asking.await;
-        if !self.fallback || enough || helped {
+        if (!self.no_stream_subtitles && wanted.primary().is_none()) || enough || helped {
             return;
         }
         let (connection, (service, title, episode, release)) = (self.connection, ask);
         let found = background.spawn(async move {
-            service.fallback_subtitles(&title, episode.as_ref(), &release, wanted, connection)
+            service.fallback_subtitles(
+                &title,
+                episode.as_ref(),
+                &release,
+                wanted.primary(),
+                connection,
+            )
         });
         match found.await {
             Ok(found) => {
-                self.add(FALLBACK_ORIGIN, found, this, cx).await;
+                self.add(FALLBACK_ORIGIN, found, wanted, this, cx).await;
             }
             Err(error) => tracing::warn!(%error, "no se pudieron pedir subtítulos de respaldo"),
         }
@@ -209,7 +220,11 @@ impl SubtitleSearch {
     }
 
     /// Espera a que cargue el medio y dice si sus subtítulos bastan; `None` si dejó de verse.
-    async fn loaded(&self, this: &WeakEntity<MovieView>, cx: &mut AsyncApp) -> Option<bool> {
+    async fn loaded(
+        &self,
+        this: &WeakEntity<MovieView>,
+        cx: &mut AsyncApp,
+    ) -> Option<(bool, SubtitlePreference)> {
         let player = self.player.as_ref()?;
         let mut loaded = false;
         loop {
@@ -224,12 +239,13 @@ impl SubtitleSearch {
                 // decide en la segunda lectura.
                 PlaybackState::Playing | PlaybackState::Paused if info.position_secs.is_some() => {
                     let tracks = &info.subtitle_tracks;
-                    let enough = match self.wanted {
-                        Some(language) => preferred_subtitle(tracks, language).is_some(),
+                    let (_, wanted) = self.preferences.select(&info.audio_tracks);
+                    let enough = match wanted.primary() {
+                        Some(_) => wanted.select_primary(tracks).is_some(),
                         None => !tracks.is_empty(),
                     };
                     if enough || loaded {
-                        return Some(enough);
+                        return Some((enough, wanted));
                     }
                     loaded = true;
                 }
@@ -244,6 +260,7 @@ impl SubtitleSearch {
         &self,
         origin: &str,
         found: Vec<Subtitle>,
+        wanted: SubtitlePreference,
         this: &WeakEntity<MovieView>,
         cx: &mut AsyncApp,
     ) -> Option<bool> {
@@ -267,10 +284,7 @@ impl SubtitleSearch {
             }
             match text {
                 Ok(text) => {
-                    helped |= self.wanted.is_none_or(|wanted| {
-                        let found = Language::of_track(Some(&lang), None);
-                        wanted.distance(found.as_slice()) < 3
-                    });
+                    helped |= wanted.accepts_primary(&lang);
                     player.add_subtitle(ExternalSubtitle {
                         text,
                         lang: Some(lang),
@@ -348,6 +362,7 @@ pub struct MovieView {
     series_original: Option<Option<Language>>,
     /// Idioma de los subtítulos del perfil, leído con `language` (HU-60).
     subtitles: Option<Language>,
+    preferences: Preferences,
     /// Idioma original del título, para decir qué fuentes están dobladas (HU-62).
     title_language: Option<Language>,
     /// Los idiomas guardados del perfil; `None` sigue su audio (CA-66.6).
@@ -428,6 +443,7 @@ impl MovieView {
             original: false,
             series_original: None,
             subtitles: None,
+            preferences: Preferences::default(),
             title_language: None,
             tab: None,
             tabs: Vec::new(),
@@ -554,9 +570,9 @@ impl MovieView {
 
     /// Deja la lista como recién abierta, sin nada dentro.
     fn reset_sources(&mut self, cx: &mut Context<Self>) {
-        let preferences = ActiveLibrary::preferences(cx);
-        self.subtitles = preferences.subtitles;
-        let audio = preferences.audio;
+        self.preferences = ActiveLibrary::preferences(cx);
+        self.subtitles = self.preferences.subtitles;
+        let audio = self.preferences.audio;
         let held = self.held_original();
         self.original = audio == Some(AudioPreference::Original);
         self.language = match audio {
@@ -593,8 +609,14 @@ impl MovieView {
                 // La ficha de un título que llegó sin ella (biblioteca, Continuar viendo) se
                 // pide sin retrasar la lista; si el perfil pide el idioma original, antes de
                 // pintar ninguna fila, para que la lista no salte después.
-                let unknown = self.original && held.is_none();
-                if !self.original {
+                let needs_original = self.original
+                    || self
+                        .preferences
+                        .additional
+                        .iter()
+                        .any(|row| row.audio == AudioPreference::Original);
+                let unknown = needs_original && held.is_none();
+                if !needs_original {
                     self.ask_title_language(cx);
                 }
                 self.lookup.push(cx.spawn(async move |this, cx| {
@@ -621,7 +643,9 @@ impl MovieView {
                         None => None,
                     };
                     this.update(cx, |view, cx| {
-                        view.language = view.language.or(original);
+                        if view.original {
+                            view.language = view.language.or(original);
+                        }
                         view.title_language = view.title_language.or(original);
                         view.prepared(query, cx);
                     })
@@ -907,6 +931,13 @@ impl MovieView {
         cx.notify();
     }
 
+    fn track_preferences(&self) -> TrackPreferences {
+        TrackPreferences::new(
+            &self.preferences,
+            self.title_language.or(self.held_original().flatten()),
+        )
+    }
+
     /// Reproduce una fuente o, si es un torrent con el motor apagado, pide encenderlo.
     pub(crate) fn play(&mut self, stream: &Stream, window: &mut Window, cx: &mut Context<Self>) {
         self.waiting = None;
@@ -922,7 +953,7 @@ impl MovieView {
         self.message = None;
         // Siempre, también sin preferencia: el reproductor se comparte entre perfiles.
         player.defaults(ActiveLibrary::playback_defaults(cx));
-        player.prefer_audio(self.language);
+        player.prefer_tracks(self.track_preferences());
         match &stream.source {
             StreamSource::Url(url) => match player.load(url) {
                 Ok(()) => {
@@ -1000,8 +1031,7 @@ impl MovieView {
             if let Some(switch) = switch {
                 view.return_to_fullscreen(switch.was_fullscreen);
             }
-            view.prefer_language(self.language);
-            view.prefer_subtitles(self.subtitles);
+            view.prefer_tracks(self.track_preferences());
             if let Some(progress) = self.progress.clone() {
                 let episode = match &self.watch {
                     Watch::Episode(_, episode) => Some((episode.season, episode.number)),
@@ -1536,8 +1566,8 @@ impl MovieView {
             .collect();
         // Sin preferencia el respaldo solo se usa cuando la fuente no ofrece ninguno (AD-74); con
         // ella, cuando ninguno sirve en su idioma (CA-60.4).
-        let fallback = self.subtitles.is_some() || downloads.is_empty();
-        let search = self.subtitle_search(service.clone(), stream, connection, fallback);
+        let search =
+            self.subtitle_search(service.clone(), stream, connection, downloads.is_empty());
         cx.spawn(async move |this, cx| {
             for download in downloads {
                 download.await;
@@ -1585,7 +1615,7 @@ impl MovieView {
         service: ListStreams,
         stream: &Stream,
         connection: Connection,
-        fallback: bool,
+        no_stream_subtitles: bool,
     ) -> SubtitleSearch {
         let (title, episode) = self.watch.parts();
         SubtitleSearch {
@@ -1594,8 +1624,8 @@ impl MovieView {
             title,
             episode,
             release: format!("{} {}", stream.name, stream.description),
-            wanted: self.subtitles,
-            fallback,
+            preferences: self.track_preferences(),
+            no_stream_subtitles,
             connection,
             play_id: self.play_id,
         }

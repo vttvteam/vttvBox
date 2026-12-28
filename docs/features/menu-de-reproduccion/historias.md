@@ -60,7 +60,7 @@ Cubre: RF-38.1.
 
 **Historia.** Como espectador quiero elegir una vez cómo reproducir todos mis vídeos sin cambiar los ajustes de los demás.
 
-1. CA-131.1: Tras reiniciar, dos perfiles conservan valores distintos en Reproducción. Los idiomas coinciden con los de editar perfil.
+1. CA-131.1: Tras reiniciar, dos perfiles conservan valores distintos en Vídeo y Fuentes. Perfiles comparte el editor de prioridades con la creación y edición de perfiles. Sustituye la pestaña Reproducción por acuerdo del 2026-12-28 (AD-181).
 2. CA-131.2: Cada vídeo nuevo recupera los ajustes del perfil. Si la calidad elegida no existe se usa Automática. El engranaje solo cambia el vídeo en curso.
 3. CA-131.3: En Configuración y en Torrent se admiten límites personalizados con coma o punto, se rechazan entradas inválidas y se puede volver a Sin límite.
 4. CA-131.4: Torrent separa velocidades, pares, búfer y caché de los límites. El título sigue legible con el puntero sobre Volver.

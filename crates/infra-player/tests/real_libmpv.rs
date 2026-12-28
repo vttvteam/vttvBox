@@ -2,10 +2,10 @@
 #![allow(clippy::unwrap_used)] // archivo de pruebas: unwrap es la aserción.
 
 use application::{
-    ExternalSubtitle, PlaybackInfo, PlaybackState, Player, PreferredAudio, Track, preferred_audio,
-    preferred_subtitle,
+    ExternalSubtitle, PlaybackInfo, PlaybackState, Player, PreferredAudio, Track, TrackPreferences,
+    preferred_audio, preferred_subtitle,
 };
-use domain::Language;
+use domain::{AudioPreference, AudioPriority, Language, Preferences};
 use infra_player::MpvPlayer;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -351,6 +351,77 @@ fn starts_in_the_language_of_the_profile() {
     // Un idioma que no trae y la falta de preferencia dejan la del medio.
     assert_eq!(selected(&start(Some(Language::Japanese))), 1);
     assert_eq!(selected(&start(None)), 1);
+    player.stop();
+}
+
+/// CA-134.2 y CA-134.3 con libmpv. La carpeta de prueba contiene vídeo sintético
+/// con audio en inglés por defecto y estas pistas adicionales:
+/// `latino.mkv`, audio latino y subtítulos castellanos y latinos en ese orden;
+/// `ambos.mkv`, ambos subtítulos; `castellano.mkv`, audio castellano y ambos subtítulos;
+/// `alternativo.mkv`, solo castellano en subtítulos;
+/// `sin-subtitulos.mkv`, ninguna pista de texto.
+#[test]
+#[ignore = "necesita libmpv y VTTVBOX_TEST_PRIORITY_DIR"]
+fn starts_with_the_first_available_audio_and_its_subtitles() {
+    use Language::{English, Japanese, SpanishLatam, SpanishSpain};
+
+    let directory = std::path::PathBuf::from(std::env::var("VTTVBOX_TEST_PRIORITY_DIR").unwrap());
+    let player = MpvPlayer::open_default().unwrap();
+    let mut preferences = Preferences {
+        audio: Some(AudioPreference::Language(SpanishLatam)),
+        additional: vec![AudioPriority {
+            audio: AudioPreference::Language(English),
+            subtitles: Some(SpanishLatam),
+            alternative: Some(SpanishSpain),
+        }],
+        ..Default::default()
+    };
+    let selected = |tracks: &[Track]| {
+        tracks
+            .iter()
+            .find(|track| track.selected)
+            .map(|track| track.id)
+    };
+    let start = |file, preferences: &Preferences| {
+        player.stop();
+        player.prefer_tracks(TrackPreferences::new(preferences, None));
+        player
+            .load_source(Box::new(FileSource(
+                std::fs::File::open(directory.join(file)).unwrap(),
+            )))
+            .unwrap();
+        wait_for(&player, file, |info| {
+            info.state == PlaybackState::Playing
+                && info.audio_tracks.iter().any(|track| track.selected)
+        })
+    };
+    for (file, audio, subtitle) in [
+        ("latino.mkv", 2, None),
+        ("ambos.mkv", 1, Some(2)),
+        ("castellano.mkv", 1, Some(2)),
+        ("alternativo.mkv", 1, Some(1)),
+        ("sin-subtitulos.mkv", 1, None),
+    ] {
+        let info = start(file, &preferences);
+        assert_eq!(selected(&info.audio_tracks), Some(audio), "{file}");
+        assert_eq!(selected(&info.subtitle_tracks), subtitle, "{file}");
+    }
+    preferences.additional[0].audio = AudioPreference::Language(Japanese);
+    let info = start("ambos.mkv", &preferences);
+    assert_eq!(selected(&info.audio_tracks), Some(1));
+    assert_eq!(selected(&info.subtitle_tracks), None);
+
+    let _ = start("latino.mkv", &preferences);
+    player.select_audio(1);
+    player.select_subtitle(Some(1));
+    wait_for(&player, "selección manual", |info| {
+        selected(&info.audio_tracks) == Some(1) && selected(&info.subtitle_tracks) == Some(1)
+    });
+    preferences.audio = Some(AudioPreference::Language(Language::Spanish));
+    preferences.additional[0].audio = AudioPreference::Language(English);
+    let info = start("castellano.mkv", &preferences);
+    assert_eq!(selected(&info.audio_tracks), Some(2));
+    assert_eq!(selected(&info.subtitle_tracks), None);
     player.stop();
 }
 

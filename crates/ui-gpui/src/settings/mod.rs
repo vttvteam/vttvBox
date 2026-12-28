@@ -49,8 +49,6 @@ pub enum Section {
     Storage,
     /// Cómo se muestra el vídeo.
     Video,
-    /// Valores iniciales del perfil activo.
-    Playback,
     /// Lo que se puede apagar para que el equipo trabaje menos.
     Performance,
     /// Versión y avisos.
@@ -59,9 +57,8 @@ pub enum Section {
 
 impl Section {
     /// En el orden del menú: lo que se toca para ver algo va arriba (AD-92).
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 8] = [
         Self::General,
-        Self::Playback,
         Self::Metadata,
         Self::Sources,
         Self::Storage,
@@ -71,10 +68,9 @@ impl Section {
         Self::About,
     ];
 
-    /// Las que tienen algo que ofrecer en este sistema: fuera de Windows solo hay una forma de
-    /// mostrar el vídeo (CA-120.6).
+    /// Vídeo incluye ajustes del perfil en todas las plataformas.
     pub fn shown() -> impl Iterator<Item = Self> {
-        (Self::ALL.into_iter()).filter(|&s| s != Self::Video || cfg!(target_os = "windows"))
+        Self::ALL.into_iter()
     }
 
     fn icon(self) -> &'static [u8] {
@@ -85,7 +81,6 @@ impl Section {
             Self::Metadata => icon::LAYOUT_GRID,
             Self::Storage => icon::HARD_DRIVE,
             Self::Video => icon::VIDEO,
-            Self::Playback => icon::PLAY,
             Self::Performance => icon::GAUGE,
             Self::About => icon::INFO,
         }
@@ -99,7 +94,6 @@ impl Section {
             Self::Metadata => "Catálogo",
             Self::Storage => "Almacenamiento",
             Self::Video => "Vídeo",
-            Self::Playback => "Reproducción",
             Self::Performance => "Rendimiento",
             Self::About => "Acerca de",
         }
@@ -114,7 +108,6 @@ impl Section {
             Self::Metadata => "metadata",
             Self::Storage => "storage",
             Self::Video => "video",
-            Self::Playback => "playback",
             Self::Performance => "performance",
             Self::About => "about",
         }
@@ -320,7 +313,7 @@ fn legal(title: &'static str) -> Div {
 /// `switch_profile` lleva a la gestión de perfiles de HU-23.
 pub fn screen<V: 'static>(
     section: Section,
-    (general, video, performance, playback): (Div, Div, Div, Div),
+    (general, video, performance, identity, extra): (Div, Div, Div, Div, Div),
     (addons, metadata): (&Entity<AddonsPanel>, &Entity<metadata::MetadataPanel>),
     (torrents, storage): (&Entity<TorrentPanel>, &Entity<storage::StoragePanel>),
     cx: &mut Context<V>,
@@ -344,8 +337,10 @@ pub fn screen<V: 'static>(
         Section::Profiles => div()
             .flex()
             .flex_col()
-            .items_start()
-            .child(input::clickable(
+            .gap_6()
+            .child(div().flex().items_center().flex_wrap().justify_between().gap_3()
+                .child(identity)
+                .child(input::clickable(
                 button(
                     "settings-switch-profile",
                     "Cambiar de perfil",
@@ -354,17 +349,17 @@ pub fn screen<V: 'static>(
                 Spot::new("settings/switch-profile"),
                 cx,
                 move |this, _: &ClickEvent, _, cx| switch_profile(this, cx),
-            )),
+            )))
+            .child(extra),
         Section::Sources => div()
             .flex()
             .flex_col()
             .gap_6()
             .child(addons.clone())
-            .child(torrents.update(cx, |panel, cx| panel.control(cx))),
+            .child(torrents.update(cx, |panel, cx| panel.control(cx))).child(extra),
         Section::Metadata => div().w_full().child(metadata.clone()),
         Section::Storage => div().w_full().child(storage.clone()),
         Section::Video => video,
- Section::Playback=>playback,
         Section::Performance => performance,
         Section::About => div()
             .flex()
@@ -471,7 +466,7 @@ mod tests {
             );
             let screen = screen(
                 self.section,
-                (general, div(), div(), div()),
+                (general, div(), div(), div(), div()),
                 (&self.addons, &self.metadata),
                 (&self.torrents, &self.storage),
                 cx,

@@ -26,13 +26,28 @@ pub enum AudioPreference {
     Language(Language),
 }
 
+/// Una alternativa de audio con sus propios subtítulos (HU-134).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AudioPriority {
+    /// Pista que activa esta fila.
+    pub audio: AudioPreference,
+    /// Primera opción de subtítulos.
+    pub subtitles: Option<Language>,
+    /// Segunda opción cuando falta la primera.
+    pub alternative: Option<Language>,
+}
+
 /// Idiomas que elige un perfil; `None` es sin preferencia o, en subtítulos, ninguno.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Preferences {
     /// Audio preferido; `None` es sin preferencia.
     pub audio: Option<AudioPreference>,
     /// Subtítulos que se activan solos; `None` es ninguno.
     pub subtitles: Option<Language>,
+    /// Alternativa de subtítulos del primer audio.
+    pub alternative: Option<Language>,
+    /// Otras opciones en orden de reproducción.
+    pub additional: Vec<AudioPriority>,
 }
 
 /// Motivo por el que no vale un nombre de perfil o de colección.

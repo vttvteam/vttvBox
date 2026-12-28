@@ -59,6 +59,7 @@ impl EventEmitter<SwitchProfile> for CatalogView {}
 /// Aplicación de un perfil: la navegación y la pantalla que se está viendo.
 pub struct CatalogView {
     profile: Profile,
+    profile_settings: Entity<super::profiles::ProfilesView>,
     playback_settings: Entity<settings::playback::Panel>,
     service: Option<BrowseCatalog>,
     state: State,
@@ -147,16 +148,27 @@ impl CatalogView {
             player,
             torrents,
         } = services;
-        let playback_settings = cx.new(|cx| {
-            settings::playback::Panel::new(
-                &profile,
+        let profile_settings = cx.new(|cx| {
+            super::profiles::ProfilesView::for_settings(
                 store
                     .as_ref()
-                    .ok()
-                    .map(|s| (s.settings.clone(), s.profiles.clone())),
+                    .map(|s| s.profiles.clone())
+                    .map_err(Clone::clone),
+                &profile,
                 cx,
             )
         });
+        cx.observe(&profile_settings, |_, _, cx| cx.notify())
+            .detach();
+        let playback_settings = cx.new(|cx| {
+            settings::playback::Panel::new(
+                &profile,
+                store.as_ref().ok().map(|s| s.settings.clone()),
+                cx,
+            )
+        });
+        cx.observe(&playback_settings, |_, _, cx| cx.notify())
+            .detach();
         let setup = store.as_ref().ok().and_then(|s| s.setup.clone());
         let storage = store.as_ref().ok().and_then(|store| store.storage.clone());
         let images = setup.as_ref().and_then(|setup| setup.images.clone());
@@ -204,6 +216,7 @@ impl CatalogView {
             search: Search::new(search, cx),
             add_to: AddToPanel::default(),
             profile,
+            profile_settings,
             playback_settings,
             service,
             state,
@@ -567,6 +580,14 @@ impl CatalogView {
     /// Escape cierra el diálogo superior o vuelve en la ficha activa por el mismo camino
     /// que su botón de volver, que detiene la reproducción.
     fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.destination == Destination::Settings
+            && self.section == Section::Profiles
+            && self
+                .profile_settings
+                .update(cx, |view, cx| view.dismiss_priority(cx))
+        {
+            return;
+        }
         match input::top_dialog(cx) {
             Some(library::COLLECTION_DIALOG) => self.library.dismiss_collection_dialog(cx),
             Some(library::REMOVE) => self.library.dismiss(cx),
@@ -752,9 +773,24 @@ impl Render for CatalogView {
                                 cx,
                                 Self::set_skip_intros,
                             )),
-                        settings::video::path(window, cx, Self::set_video_path, |_, cx| {
-                            cx.restart()
-                        }),
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_6()
+                            .when(cfg!(target_os = "windows"), |body| {
+                                body.child(settings::video::path(
+                                    window,
+                                    cx,
+                                    Self::set_video_path,
+                                    |_, cx| cx.restart(),
+                                ))
+                            })
+                            .when(self.section == Section::Video, |body| {
+                                body.child(
+                                    self.playback_settings
+                                        .update(cx, |panel, cx| panel.video(window, cx)),
+                                )
+                            }),
                         div()
                             .flex()
                             .flex_col()
@@ -767,12 +803,48 @@ impl Render for CatalogView {
                                 cx,
                                 Self::set_resource_monitor,
                             )),
-                        div().w_full().child(self.playback_settings.clone()),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .child(crate::widgets::avatar::ringed_avatar(
+                                self.profile.id.0,
+                                px(48.),
+                                px(4.),
+                                crate::widgets::avatar::Life::Whole(false),
+                            ))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .text_color(theme::text_secondary())
+                                            .child("Perfil activo"),
+                                    )
+                                    .child(
+                                        div()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .child(self.profile.name.clone()),
+                                    ),
+                            ),
+                        match self.section {
+                            Section::Profiles => self
+                                .profile_settings
+                                .update(cx, |view, cx| view.settings_content(cx)),
+                            Section::Sources => self
+                                .playback_settings
+                                .update(cx, |panel, cx| panel.limits(window, cx)),
+                            _ => div(),
+                        },
                     ),
                     (&self.addons, &self.metadata),
                     (&self.torrents, &self.storage),
                     cx,
                     |this, section, _, cx| {
+                        this.playback_settings
+                            .update(cx, |panel, _| panel.clear_error());
                         this.section = section;
                         cx.notify();
                     },
@@ -863,6 +935,17 @@ impl Render for CatalogView {
             .children(beside)
         };
         // Aviso de consentimiento de torrents (AD-34): superpuesto, desde cualquier pantalla.
+        let root = root.when(
+            self.destination == Destination::Settings
+                && self.section == Section::Profiles
+                && self.opened.is_none(),
+            |root| {
+                root.children(
+                    self.profile_settings
+                        .update(cx, |view, cx| view.settings_dialogs(cx)),
+                )
+            },
+        );
         input::root(root.child(self.torrents.clone()), cx)
     }
 }
@@ -1604,9 +1687,23 @@ mod tests {
             });
         }
         assert_eq!(section(&catalog, cx), Section::General);
-        click("settings/playback", cx);
-        assert_eq!(section(&catalog, cx), Section::Playback);
-        cx.update(|_, cx| assert!(input::is_painted_for_test("prefs/Velocidad/2", cx)));
+        click("settings/profiles", cx);
+        cx.update(|_, cx| assert!(input::is_painted_for_test("profiles/priorities/add", cx)));
+        click("profiles/priorities/add", cx);
+        cx.simulate_keystrokes("escape escape");
+        assert_eq!(section(&catalog, cx), Section::Profiles);
+        click("settings/video", cx);
+        assert_eq!(section(&catalog, cx), Section::Video);
+        cx.update(|_, cx| assert!(!input::is_painted_for_test("prefs/Velocidad/2", cx)));
+        click("prefs/Velocidad", cx);
+        focused("prefs/Velocidad/2", cx);
+        let anchor = cx.debug_bounds("video-trigger-Velocidad").unwrap();
+        let menu = cx.debug_bounds("video-options").unwrap();
+        assert_eq!(menu.size.width, anchor.size.width);
+        assert_eq!(menu.right(), anchor.right());
+        assert!(menu.top() >= anchor.bottom() || menu.bottom() <= anchor.top());
+        cx.simulate_keystrokes("escape");
+        focused("prefs/Velocidad", cx);
         click("settings/sources", cx);
         assert_eq!(section(&catalog, cx), Section::Sources);
         cx.update(|_, cx| assert!(input::is_painted_for_test("addons/add", cx)));

@@ -842,6 +842,7 @@ fn speaks(language: Option<Language>, cx: &mut VisualTestContext) {
         domain::Preferences {
             audio: language.map(domain::AudioPreference::Language),
             subtitles: None,
+            ..Default::default()
         },
         cx,
     );
@@ -1127,6 +1128,7 @@ fn the_chosen_tab_is_remembered_for_each_profile(cx: &mut TestAppContext) {
                 preferences: domain::Preferences {
                     audio: Some(domain::AudioPreference::Language(Language::SpanishLatam)),
                     subtitles: None,
+                    ..Default::default()
                 },
                 service: Err("sin listas".into()),
                 collections: Err("sin colecciones".into()),
@@ -1377,6 +1379,7 @@ fn the_subtitles_of_a_profile_do_not_pass_to_the_next_one(cx: &mut TestAppContex
     let spanish = domain::Preferences {
         audio: Some(domain::AudioPreference::Language(Language::SpanishLatam)),
         subtitles: Some(Language::SpanishLatam),
+        ..Default::default()
     };
     let subtitle = || audio_track(7, "spa", false);
     let chosen = |player: &FakePlayer| {

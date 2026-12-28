@@ -3,6 +3,8 @@
 pub mod add_to_panel;
 pub mod avatar;
 pub mod button;
+mod flags;
+pub(crate) use flags::language_flag;
 pub(crate) mod collection_name;
 pub mod continue_row;
 pub(crate) mod help;

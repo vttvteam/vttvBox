@@ -1183,7 +1183,15 @@ fn open_with_subtitles(
     &mut VisualTestContext,
 ) {
     let (view, player, cx) = open(cx);
-    view.update(cx, |view, _| view.prefer_subtitles(language));
+    view.update(cx, |view, _| {
+        view.prefer_tracks(application::TrackPreferences::new(
+            &domain::Preferences {
+                subtitles: language,
+                ..Default::default()
+            },
+            None,
+        ));
+    });
     (view, player, cx)
 }
 
@@ -1204,6 +1212,41 @@ fn selected(player: &FakePlayer) -> Vec<Option<u32>> {
 }
 
 const LATINO: Option<domain::Language> = Some(domain::Language::SpanishLatam);
+
+/// CA-134.2 y CA-134.3: con el segundo audio se busca su par de subtítulos.
+#[gpui::test]
+fn external_subtitles_follow_the_playing_audio_until_a_manual_choice(cx: &mut TestAppContext) {
+    use domain::{AudioPreference, AudioPriority, Language, Preferences};
+
+    let (view, player, cx) = open(cx);
+    let preferences = Preferences {
+        audio: Some(AudioPreference::Language(Language::SpanishLatam)),
+        additional: vec![AudioPriority {
+            audio: AudioPreference::Language(Language::English),
+            subtitles: Some(Language::SpanishLatam),
+            alternative: Some(Language::SpanishSpain),
+        }],
+        ..Default::default()
+    };
+    view.update(cx, |view, _| {
+        view.prefer_tracks(application::TrackPreferences::new(&preferences, None));
+    });
+    player.info.lock().unwrap().audio_tracks = vec![Track {
+        selected: true,
+        ..subtitle(1, "eng", false, false)
+    }];
+    let spanish = subtitle(2, "es-ES", false, true);
+    have(&player, vec![spanish.clone()], cx);
+    assert_eq!(selected(&player), [Some(2)]);
+
+    view.update(cx, |view, cx| view.pick_subtitle(None, cx));
+    have(
+        &player,
+        vec![spanish, subtitle(3, "es-419", false, true)],
+        cx,
+    );
+    assert_eq!(selected(&player), [Some(2), None]);
+}
 
 /// CA-60.3 y 60.5: entra la primera que sirve y una mejor la sustituye solo al principio.
 #[gpui::test]

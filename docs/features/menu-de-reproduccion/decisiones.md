@@ -56,3 +56,28 @@ Consequences:
 - La cuota debe admitir un bloque completo (16 384 bytes) y un intervalo de al menos un nanosegundo por byte. Se validan de 0,016384 a 1000 MB/s. Referencias locales comprobadas el 2026-12-27: librqbit-core 9.1.0 (CHUNK_SIZE) y governor 0.10.4 (Quota::per_second).
 - El monitor, la caché y el consentimiento no cambian. Espacio sigue eligiendo filas de acuerdo con CA-18.8. El botón de pausa se admite también con el menú abierto.
 Status: active
+
+## AD-182: Mostrar un selector por ajuste de vídeo
+
+Date: 2026-12-28
+Context: En HU-131, cinco grupos de botones ocupaban varias filas y obligaban a recorrer todas las opciones para cambiar de ajuste.
+Alternatives considered:
+- A) Mantener todos los valores visibles.
+- B) Reutilizar el selector y el panel de opciones de Catálogos.
+- C) Desplegar las opciones junto al control, sin panel lateral.
+Decision: C, por solicitud del usuario. Se conserva el botón de Catálogos. El menú aparece debajo y cambia al lado superior si falta espacio. Escape o un clic fuera conservan el valor anterior.
+Consequences:
+- Ratón, teclado y mando comparten el mismo recorrido. La salida de vídeo conserva las explicaciones de cada modo.
+Status: active
+
+## AD-183: Compactar los límites de transferencia
+
+Date: 2026-12-28
+Context: HU-131 y CA-131.3. El estado «Sin límite» aparecía dos veces por dirección y se mostraban controles de edición sin usarlos.
+Alternatives considered:
+- A) Mantener los campos siempre visibles.
+- B) Mostrar un selector por dirección y editar valores personalizados bajo demanda.
+Decision: B. Reutilizar el desplegable de AD-182. Ofrecer Sin límite, valores frecuentes y Personalizar. El límite activo se mantiene hasta confirmar un valor válido.
+Consequences:
+- Se conservan las unidades decimales, el intervalo admitido y los límites independientes por perfil.
+Status: active

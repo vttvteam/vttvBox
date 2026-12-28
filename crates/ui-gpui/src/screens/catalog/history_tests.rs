@@ -712,6 +712,7 @@ fn the_fallback_is_asked_when_no_subtitle_is_in_the_wanted_language(cx: &mut Tes
                 preferences: domain::Preferences {
                     audio: None,
                     subtitles: Some(language),
+                    ..Default::default()
                 },
                 service: Err("sin listas".into()),
                 collections: Err("sin colecciones".into()),

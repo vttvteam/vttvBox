@@ -10,7 +10,7 @@ mod source;
 use api::{Api, Core, Event};
 use application::{
     AudioInfo, ExternalSubtitle, MediaSource, PlaybackInfo, PlaybackState, Player, PlayerError,
-    PreferredAudio, Track, VideoFrame, VideoStats, preferred_audio,
+    PreferredAudio, Track, TrackPreferences, VideoFrame, VideoStats,
 };
 use domain::Language;
 use source::Pending;
@@ -156,7 +156,7 @@ enum Command {
     /// Añade un subtítulo sin mostrarlo.
     AddSubtitle(ExternalSubtitle),
     /// Cambia el idioma de audio de los medios siguientes.
-    PreferAudio(Option<Language>),
+    PreferTracks(TrackPreferences),
     /// Cambia la pista de audio.
     SelectAudio(u32),
     /// Muestra un subtítulo, o ninguno.
@@ -394,8 +394,16 @@ impl Player for MpvPlayer {
     }
 
     fn prefer_audio(&self, language: Option<Language>) {
+        let preferences = domain::Preferences {
+            audio: language.map(domain::AudioPreference::Language),
+            ..Default::default()
+        };
+        self.prefer_tracks(TrackPreferences::new(&preferences, None));
+    }
+
+    fn prefer_tracks(&self, preferences: TrackPreferences) {
         self.shared
-            .send(|s| s.commands.push_back(Command::PreferAudio(language)));
+            .send(|s| s.commands.push_back(Command::PreferTracks(preferences)));
     }
 
     fn add_subtitle(&self, subtitle: ExternalSubtitle) {
@@ -689,8 +697,9 @@ fn run(
     // Subtítulos que llegaron antes de que el medio terminara de cargar, que mpv solo acepta
     // una vez cargado.
     let mut subtitles = SubtitleQueue::default();
-    // Idioma de las cargas siguientes: cambiarlo no toca lo que ya suena.
-    let mut preferred = None;
+    // Las prioridades de la siguiente carga no modifican la que ya empezó.
+    let mut preferred = TrackPreferences::default();
+    let mut opening = TrackPreferences::default();
     loop {
         let (commands, render, events) = {
             let mut signal = lock(&shared.signal);
@@ -716,7 +725,7 @@ fn run(
                     }
                     return;
                 }
-                Command::PreferAudio(language) => preferred = language,
+                Command::PreferTracks(preferences) => preferred = preferences,
                 Command::Resize => {
                     // mpv sigue por su cuenta el tamaño de una ventana.
                     if surface.as_ref().is_some_and(|s| s.window.is_none()) {
@@ -725,6 +734,9 @@ fn run(
                 }
                 command => {
                     let opens = matches!(command, Command::Load(_) | Command::LoadSource(_));
+                    if opens {
+                        opening = preferred.clone();
+                    }
                     if opens && let Some(why) = prepare(surface.as_mut(), &core) {
                         tracing::warn!(%why, "la tarjeta gráfica no puede mostrar el vídeo; se usa la vía compatible");
                         match fall_back(&core, api.clone(), &shared) {
@@ -745,7 +757,7 @@ fn run(
             }
         }
         if events {
-            let seen = drain_events(&core, &shared, preferred);
+            let seen = drain_events(&core, &shared, &opening);
             if seen.loaded {
                 subtitles.media_loaded(&core);
                 if shared.apply_defaults.swap(false, Ordering::AcqRel) {
@@ -914,7 +926,7 @@ fn apply(core: &Core, shared: &Shared, command: Command, subtitles: &mut Subtitl
             core.command(&["stop"])
         }
         // El hilo atiende estas tres antes de llegar aquí.
-        Command::PreferAudio(_) | Command::Resize | Command::Quit => Ok(()),
+        Command::PreferTracks(_) | Command::Resize | Command::Quit => Ok(()),
     };
     if let Err(why) = result {
         tracing::warn!(%why, "mpv rechazó una orden");
@@ -947,19 +959,23 @@ fn load(core: &Core, subtitles: &mut SubtitleQueue, url: &str) -> Result<(), Str
     core.command(&["loadfile", url, "replace"])
 }
 
-/// Con el medio abierto y antes de que mpv lea datos, elige la pista del idioma del perfil con
-/// las reglas de `preferred_audio` (CA-66.9). Cambiarla después dejaría oír otra, y en una fuente
+/// Con el medio abierto y antes de que mpv lea datos, aplica las prioridades del perfil.
+/// Cambiar el audio después dejaría oír otra pista, y en una fuente
 /// que no admite saltos perdería el principio (AD-100).
-fn start_in(core: &Core, language: Language) {
+fn start_in(core: &Core, preferred: &TrackPreferences) {
     // Aún no suena ninguna: a igualdad manda la que el medio marca por defecto.
-    let (mut audio, _) = read_tracks(|name| match name.strip_suffix("/selected") {
+    let (mut audio, subtitles) = read_tracks(|name| match name.strip_suffix("/selected") {
         Some(track) => core.property(&format!("{track}/default")),
         None => core.property(name),
     });
     audio.sort_by_key(|track| !track.selected);
     audio.iter_mut().for_each(|track| track.selected = false);
-    if let PreferredAudio::Switch(id) = preferred_audio(&audio, language) {
+    let (audio, wanted) = preferred.select(&audio);
+    if let PreferredAudio::Switch(id) = audio {
         warn_control_error(core.set_property("aid", &id.to_string()));
+    }
+    if let Some(id) = wanted.select(&subtitles) {
+        warn_control_error(core.set_property("sid", &id.to_string()));
     }
 }
 
@@ -973,15 +989,15 @@ struct Seen {
 }
 
 /// Vacía la cola de eventos.
-fn drain_events(core: &Core, shared: &Shared, preferred: Option<Language>) -> Seen {
+fn drain_events(core: &Core, shared: &Shared, preferred: &TrackPreferences) -> Seen {
     let mut seen = Seen::default();
     loop {
         match core.next_event() {
             Event::None | Event::Shutdown => return seen,
             // mpv espera la respuesta para seguir cargando: se le da siempre.
             Event::Opened(id) => {
-                if let Some(language) = preferred {
-                    start_in(core, language);
+                if preferred.first_audio().is_some() || preferred.wants_subtitles() {
+                    start_in(core, preferred);
                 }
                 core.resume_load(id);
             }

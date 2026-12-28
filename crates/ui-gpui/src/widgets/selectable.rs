@@ -2,7 +2,7 @@ use crate::theme;
 use crate::widgets::button::RING_ROOM;
 
 use gpui::{
-    Rems, Rgba, SharedString,
+    Rgba, SharedString,
     accesskit::{Role, Toggled},
     div,
     prelude::*,
@@ -43,31 +43,13 @@ pub fn chip(
     label: String,
     selected: bool,
 ) -> gpui::Stateful<gpui::Div> {
-    padded_chip(id, label, selected, rems(1.))
-}
-
-/// `chip` con menos relleno a los lados, para que una fila de cuatro quepa en un diálogo.
-pub fn narrow_chip(
-    id: impl Into<gpui::ElementId>,
-    label: String,
-    selected: bool,
-) -> gpui::Stateful<gpui::Div> {
-    padded_chip(id, label, selected, rems(0.375))
-}
-
-fn padded_chip(
-    id: impl Into<gpui::ElementId>,
-    label: String,
-    selected: bool,
-    side: Rems,
-) -> gpui::Stateful<gpui::Div> {
     let spoken = label.clone();
     let face = div()
         .flex_1()
         .flex()
         .justify_center()
         .whitespace_nowrap()
-        .px(side)
+        .px(rems(1.))
         .py_2()
         .rounded_full()
         .map(|face| {

@@ -241,3 +241,6 @@ Según ISO/IEC/IEEE 42010. La lista la propuso el asistente a partir de `00-cont
 - [AD-178](features/interfaz-adaptativa/decisiones.md#ad-178-resaltar-las-opciones-sin-marca-de-verificación) Resaltar las opciones sin marca de verificación
 - [AD-179](features/menu-de-reproduccion/decisiones.md#ad-179-valores-de-reproducción-del-perfil) Valores de reproducción del perfil
 - [AD-180](features/auditoria-de-seguridad/decisiones.md#ad-180-limitar-la-excepción-de-zbus-a-30-días) Limitar la excepción de zbus a 30 días
+- [AD-181](features/prioridades-de-idiomas/decisiones.md#ad-181-ordenar-audios-con-subtítulos-propios) Ordenar audios con subtítulos propios
+- [AD-182](features/menu-de-reproduccion/decisiones.md#ad-182-mostrar-un-selector-por-ajuste-de-vídeo) Mostrar un selector por ajuste de vídeo
+- [AD-183](features/menu-de-reproduccion/decisiones.md#ad-183-compactar-los-límites-de-transferencia) Compactar los límites de transferencia
