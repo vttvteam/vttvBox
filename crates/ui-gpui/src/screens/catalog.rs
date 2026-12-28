@@ -9,7 +9,7 @@ use self::browse::Browse;
 use crate::compose::Services;
 use crate::input::{self, actions::GoBack};
 use crate::movie_view::{
-    Back, MovieView, OpenAddons, OpenDownloads, OpenTitle, PlaybackChanged, Watch,
+    Back, MovieView, OpenAddons, OpenDownloads, OpenKey, OpenTitle, PlaybackChanged, Watch,
 };
 use crate::player::controls::{NextEpisode, PreviousEpisode, Step};
 use crate::player::monitor::Monitor;
@@ -509,6 +509,8 @@ impl CatalogView {
                 });
                 cx.subscribe(&series, |this, _, _: &OpenAddons, cx| this.open_addons(cx))
                     .detach();
+                cx.subscribe(&series, |this, _, _: &OpenKey, cx| this.open_key(cx))
+                    .detach();
                 cx.subscribe(&series, |this, _, _: &Back, cx| this.close(cx))
                     .detach();
                 cx.subscribe(&series, |_, _, _: &PlaybackChanged, cx| cx.notify())
@@ -543,6 +545,8 @@ impl CatalogView {
             movie
         });
         cx.subscribe(&movie, |this, _, _: &OpenAddons, cx| this.open_addons(cx))
+            .detach();
+        cx.subscribe(&movie, |this, _, _: &OpenKey, cx| this.open_key(cx))
             .detach();
         cx.subscribe(&movie, |this, _, _: &OpenDownloads, cx| {
             this.library.show_downloads();
@@ -670,6 +674,12 @@ impl CatalogView {
 
     fn open_addons(&mut self, cx: &mut Context<Self>) {
         self.section = Section::Sources;
+        self.go(Destination::Settings, cx);
+        input::focus_initial(cx);
+    }
+
+    fn open_key(&mut self, cx: &mut Context<Self>) {
+        self.section = Section::Metadata;
         self.go(Destination::Settings, cx);
         input::focus_initial(cx);
     }

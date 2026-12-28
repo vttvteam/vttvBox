@@ -6,8 +6,8 @@ use crate::widgets::button::icon_button;
 use crate::widgets::help::{Button, help};
 use crate::widgets::icon;
 use gpui::{
-    AnyElement, App, Context, Div, FontWeight, ScrollHandle, Stateful, Window, anchored, canvas,
-    div, linear_color_stop, linear_gradient, point, prelude::*, px, rems,
+    AnyElement, App, Context, Div, FontWeight, ScrollHandle, SharedString, Stateful, Window,
+    anchored, canvas, div, linear_color_stop, linear_gradient, point, prelude::*, px, rems,
 };
 
 /// Panel lateral con título, botón de cerrar y contenido.
@@ -21,7 +21,9 @@ pub(crate) struct SidePanel {
     /// Clave de foco del botón de cerrar.
     pub close_key: &'static str,
     /// Aviso detrás del nombre de la obra, en su línea: no mueve nada.
-    pub note: Option<&'static str>,
+    pub note: Option<SharedString>,
+    /// Los textos de la cabecera se alinean con filas que tienen su propio margen.
+    pub inset: bool,
 }
 
 impl SidePanel {
@@ -57,6 +59,7 @@ impl SidePanel {
             .flex_shrink_0()
             .items_start()
             .gap_3()
+            .when(self.inset, |header| header.pl_3())
             .child(
                 div()
                     .flex_1()

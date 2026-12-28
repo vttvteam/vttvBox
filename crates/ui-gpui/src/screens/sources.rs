@@ -1,17 +1,20 @@
 //! Diálogo de fuentes de una película o un episodio (HU-17). Las fuentes llegan addon a addon
 //! sin que la lista salte bajo la persona (HU-45, AD-80).
 
+mod look;
+
 use crate::input::{self, Spot, nav::Dir};
 use crate::movie_view::MovieView;
 use crate::movie_view::checks::{self, Check, Checks, Link, LinkKey};
 use crate::movie_view::download::{self, Download};
 use crate::movie_view::labels::{self, Label};
+use crate::screens::mascot::{self, Mascot, Scene, mascot};
 use crate::theme;
 use crate::torrent_panel::Engine;
-use crate::widgets::button::{button, confirm_button, icon_button, icon_text_button};
+use crate::widgets::button::{button, named};
 use crate::widgets::icon::{self, glyph};
-use crate::widgets::selectable::marked;
-use crate::widgets::side_panel::SidePanel;
+use crate::widgets::language_flag;
+use crate::widgets::side_panel::{SidePanel, fading_list};
 use application::{Connection, ReadSource, ReadSources, SourceTab, StreamsReport, TabSources};
 use domain::{Language, Stream, StreamSource};
 use gpui::{
@@ -19,7 +22,7 @@ use gpui::{
     GlobalElementId, InspectorElementId, LayoutId, Pixels, Point, ScrollHandle, SharedString,
     Window, canvas, div, point, prelude::*, px, rems,
 };
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -32,9 +35,9 @@ pub(crate) const TRIGGER: &str = "movie/play";
 const TABS: &str = "sources/tab/";
 /// Botón que abre el menú de idiomas.
 pub(crate) const OPEN_TABS: &str = "sources/tab/open";
-/// Alto de una fila y separación entre ellas, en rem.
-const ROW: f32 = 3.5;
-const ROW_GAP: f32 = 0.375;
+/// Alto de una fila, en rem; van pegadas.
+const ROW: f32 = 2.75;
+const ROW_GAP: f32 = 0.;
 /// Filas pintadas de más por arriba y por abajo de lo que se ve: la flecha llega a la contigua, y
 /// absorben los textos que hay entre filas.
 const OVERDRAW: usize = 4;
@@ -60,6 +63,14 @@ pub(crate) fn tab_key(language: Option<Language>) -> String {
     match language {
         None => format!("{TABS}all"),
         Some(language) => format!("{TABS}{}", language.code()),
+    }
+}
+
+/// Botón de un filtro de resolución; sin ella, «Todas».
+pub(crate) fn resolution_key(lines: Option<u16>) -> String {
+    match lines {
+        None => "sources/resolution/all".to_owned(),
+        Some(lines) => format!("sources/resolution/{lines}"),
     }
 }
 
@@ -92,6 +103,9 @@ pub(crate) struct Listing {
     rows: Vec<RowId>,
     /// Hijo de la lista que ocupaba cada fila: entre los dos grupos hay textos.
     slots: Vec<usize>,
+    /// La fuente de la tarjeta y cuándo pasó a ser otra.
+    card: Option<RowId>,
+    card_moved_at: Option<Instant>,
     /// Se decía que ninguna es del idioma de la pestaña: esa línea también mueve filas.
     notice: bool,
     /// Las que no habían respondido.
@@ -132,7 +146,7 @@ impl Listing {
     /// están en su lugar y el foco no se toca.
     pub(crate) fn sync(
         &mut self,
-        rows: Vec<RowId>,
+        (card, rows): (Option<RowId>, Vec<RowId>),
         (slots, notice, failed): (Vec<usize>, bool, Vec<RowId>),
         scroll: &ScrollHandle,
         covered: bool,
@@ -141,7 +155,12 @@ impl Listing {
     ) -> Option<Anchor> {
         let pointer = window.mouse_position();
         let opened_at = *self.pointer.get_or_insert(pointer);
-        if self.rows == rows && self.slots == slots && self.notice == notice {
+        let card_changed = self.card != card;
+        if card_changed && self.card.is_some() {
+            self.card_moved_at = Some(cx.background_executor().now());
+        }
+        self.card = card;
+        if !card_changed && self.rows == rows && self.slots == slots && self.notice == notice {
             return None;
         }
         let same_notice = self.notice == notice;
@@ -151,7 +170,9 @@ impl Listing {
         let on_top = !covered
             && input::last_dialog(cx) == Some(DIALOG)
             && !input::focused(window, cx).is_some_and(|key| key.starts_with(TABS));
-        let first = rows.first().filter(|_| on_top && self.rows != rows);
+        // Al abrir, el foco va a la tarjeta o, sin ella, a la primera fila.
+        let first = (card.as_ref().or(rows.first()))
+            .filter(|_| on_top && (card_changed || self.rows != rows));
         if self.rows.is_empty() {
             self.moves = input::moves(cx);
             if let Some(&first) = first {
@@ -194,7 +215,10 @@ impl Listing {
             // La que se acaba de apartar tampoco: seguirla movería la lista (CA-122.5).
             let stays = |&i: &usize| {
                 let row = &self.rows[i];
-                rows.contains(row) && (!self.failed.contains(row) || had_failed.contains(row))
+                // La que pasó a la tarjeta conserva el foco.
+                card == Some(*row)
+                    || rows.contains(row)
+                        && (!self.failed.contains(row) || had_failed.contains(row))
             };
             if on_top
                 && let Some(i) = focused.filter(|i| !stays(i))
@@ -202,10 +226,11 @@ impl Listing {
             {
                 input::refocus(row_key(self.rows[next]), cx);
             }
+            let listed = |&i: &usize| rows.contains(&self.rows[i]) && stays(&i);
             hovered
-                .filter(stays)
-                .or(focused.filter(|&i| visible(i)).filter(stays))
-                .or_else(|| old.clone().find(|&i| visible(i) && stays(&i)))
+                .filter(listed)
+                .or(focused.filter(|&i| visible(i)).filter(listed))
+                .or_else(|| old.clone().find(|&i| visible(i) && listed(&i)))
                 .and_then(|i| {
                     Some(Anchor {
                         row: self.rows[i],
@@ -247,11 +272,15 @@ impl Listing {
     }
 
     fn stale_click(&self, event: &ClickEvent, row: RowId, now: Instant) -> bool {
+        let moved_at = if self.card == Some(row) {
+            self.card_moved_at
+        } else if self.hovered == Some(row) {
+            None
+        } else {
+            self.moved_at
+        };
         matches!(event, ClickEvent::Mouse(_))
-            && self.hovered != Some(row)
-            && self
-                .moved_at
-                .is_some_and(|at| now.duration_since(at) < CLICK_GRACE)
+            && moved_at.is_some_and(|at| now.duration_since(at) < CLICK_GRACE)
     }
 }
 
@@ -317,6 +346,10 @@ pub(crate) struct TableKey {
     pub discard: bool,
     /// Se elige qué descargar (HU-140), con el motor de torrents encendido o no.
     pub download: Option<bool>,
+    /// Solo las de esas líneas (CA-148.1).
+    pub resolution: Option<u16>,
+    /// Falta algún addon por responder.
+    pub searching: bool,
 }
 
 /// La huella de una fuente ya usada y de dónde viene (HU-75).
@@ -336,6 +369,14 @@ impl Remembered {
         }
     }
 
+    /// Lo que dice la tarjeta.
+    const fn title(&self) -> &'static str {
+        match self {
+            Self::Last(_) => "Última usada",
+            Self::Before(_) => "Misma que el episodio anterior",
+        }
+    }
+
     /// Lo que dice su fila.
     const fn label(&self) -> &'static str {
         match self {
@@ -348,6 +389,10 @@ impl Remembered {
 /// Las filas de la pestaña elegida y las cuentas de las pestañas.
 #[derive(Default)]
 pub(crate) struct Table {
+    /// La fuente destacada, que no se repite en las filas, y por qué lo es.
+    pub card: Option<(&'static str, Source)>,
+    /// Las resoluciones que hay en la pestaña, de mayor a menor.
+    pub resolutions: Vec<u16>,
     /// Primero las de la pestaña y, detrás, las que no dicen su idioma.
     pub rows: Vec<Source>,
     /// Cuántas son de la pestaña.
@@ -389,9 +434,14 @@ impl Table {
         }
     }
 
+    /// La de la tarjeta y las de las filas.
+    pub(crate) fn all(&self) -> impl Iterator<Item = &Source> {
+        (self.card.iter().map(|(_, source)| source)).chain(&self.rows)
+    }
+
     /// Las que no respondieron, estén donde estén.
     pub(crate) fn failed(&self) -> Vec<RowId> {
-        (self.rows.iter())
+        self.all()
             .filter(|source| source.link.is_some_and(Link::failed))
             .map(|source| source.id)
             .collect()
@@ -402,14 +452,14 @@ impl Table {
         !tab.languages().is_empty() && !searching && self.shown == 0 && self.total > 0
     }
 
-    /// El hijo de la lista que ocupa cada fila: `lead` van antes; entre los dos primeros grupos,
+    /// El hijo de la lista que ocupa cada fila: entre los dos primeros grupos,
     /// uno con el aviso de `notice` y el título, y otro antes de las que no respondieron.
-    pub(crate) fn slots(&self, lead: usize, notice: bool) -> Vec<usize> {
+    pub(crate) fn slots(&self, notice: bool) -> Vec<usize> {
         let between = usize::from(notice || self.top < self.quiet);
         (0..self.rows.len())
             .map(|i| {
                 let titles = if i < self.top { 0 } else { between };
-                lead + i + titles + usize::from(i >= self.quiet)
+                i + titles + usize::from(i >= self.quiet)
             })
             .collect()
     }
@@ -437,6 +487,18 @@ impl Found {
         let known = |stream: &Stream| checks::known(&checks.states, stream);
         let mut rows = report.in_tab(&key.tab, &known);
         let shown = rows.shown.len();
+        let mut resolutions: Vec<u16> = (rows.shown.iter().chain(&rows.unknown))
+            .map(|source| source.resolution)
+            .filter(|&lines| lines > 0)
+            .collect();
+        resolutions.sort_unstable_by(|a, b| b.cmp(a));
+        resolutions.dedup();
+        // Una que ya no está no deja la lista vacía.
+        if let Some(only) = key.resolution.filter(|only| resolutions.contains(only)) {
+            for group in [&mut rows.shown, &mut rows.unknown] {
+                group.retain(|source| source.resolution == only);
+            }
+        }
         // En cada grupo, de la más rápida a la más lenta; las demás conservan su orden (CA-122.5).
         for group in [&mut rows.shown, &mut rows.unknown] {
             group.sort_by_key(|source| place(checks.link(&source.stream), key.discard));
@@ -468,28 +530,42 @@ impl Found {
                 (language, rows.shown.len())
             })
             .collect();
+        let top = rows.shown.len();
+        let quiet_from = top + rows.unknown.len();
+        let mut sources: Vec<Source> = rows
+            .shown
+            .into_iter()
+            .chain(rows.unknown)
+            .chain(quiet)
+            .map(|source| Source {
+                link: checks.link(&source.stream),
+                fastest: fastest.is_some() && checks.link(&source.stream) == fastest,
+                last: last
+                    .filter(|(id, _)| *id == source.id)
+                    .map(|(_, label)| label),
+                ..Source::new(source, checks::state(&checks.states, &source.stream), &key)
+            })
+            .collect();
+        // Siempre que se pueda: si apareciera después, empujaría la lista que se mira.
+        let card = featured(&sources[..quiet_from], &key);
+        let (card, top, quiet_from) = match card {
+            Some((title, at)) => {
+                let top = top - usize::from(at < top);
+                (Some((title, sources.remove(at))), top, quiet_from - 1)
+            }
+            None => (None, top, quiet_from),
+        };
         let table = Rc::new(Table {
+            card,
+            resolutions,
             shown,
-            top: rows.shown.len(),
-            quiet: rows.shown.len() + rows.unknown.len(),
+            top,
+            quiet: quiet_from,
             total: report.len(),
             counts,
             own,
             tested: Tested::default(),
-            rows: rows
-                .shown
-                .into_iter()
-                .chain(rows.unknown)
-                .chain(quiet)
-                .map(|source| Source {
-                    link: checks.link(&source.stream),
-                    fastest: fastest.is_some() && checks.link(&source.stream) == fastest,
-                    last: last
-                        .filter(|(id, _)| *id == source.id)
-                        .map(|(_, label)| label),
-                    ..Source::new(source, checks::state(&checks.states, &source.stream), &key)
-                })
-                .collect(),
+            rows: sources,
         });
         self.table = Some((key, table.clone()));
         table
@@ -535,7 +611,7 @@ impl Found {
                 link: Some(Link::Alive(after)),
                 fastest: most == Some(after),
                 // El que declara el archivo, no el texto del addon (CA-140.5).
-                size: probe.size.map(video_size),
+                size: probe.size.map(size_text),
                 checkable: false,
                 download: true,
                 ..Source::new(source, checks::state(&checks.states, &source.stream), &key)
@@ -614,7 +690,29 @@ fn pin_last(
     Some((source.id, last.label()))
 }
 
-/// Los idiomas y sus cuentas (CA-66.1): el del perfil, «Todas» (`None`) y los demás en el orden
+/// Cuál de las que sirven va en la tarjeta (CA-147.1): la recordada, la que antes respondió o la
+/// primera. Mientras se busca, solo la recordada (CA-149.3).
+fn featured(listed: &[Source], key: &TableKey) -> Option<(&'static str, usize)> {
+    if let Some(remembered) = &key.last
+        && listed
+            .first()
+            .is_some_and(|source| source.last.is_some() && source.seeders != Some(0))
+    {
+        return Some((remembered.title(), 0));
+    }
+    if key.searching {
+        return None;
+    }
+    if let Some(at) = listed.iter().position(|source| source.fastest) {
+        return Some(("Respuesta más rápida", at));
+    }
+    let works =
+        |source: &Source| source.seeders != Some(0) && !source.link.is_some_and(Link::failed);
+    let at = listed.iter().position(works)?;
+    Some(("Primera de la lista", at))
+}
+
+/// Los idiomas y sus cuentas (CA-148.3): «Todos» (`None`), el del perfil y los demás en el orden
 /// en que aparecieron. Los elegidos salen aunque este título no los traiga.
 pub(crate) fn tabs(
     profile: Option<Language>,
@@ -623,10 +721,9 @@ pub(crate) fn tabs(
     table: &Table,
 ) -> Vec<(Option<Language>, Option<usize>)> {
     // Un perfil en «español» a secas tiene elegidas las dos variantes, que ya van en `chosen`.
-    let mut tabs: Vec<_> = (profile.filter(|&language| language != Language::Spanish))
-        .map(Some)
+    let mut tabs: Vec<_> = [None]
         .into_iter()
-        .chain([None])
+        .chain((profile.filter(|&language| language != Language::Spanish)).map(Some))
         .collect();
     for &language in others.iter().chain(chosen.languages()) {
         if !tabs.contains(&Some(language)) {
@@ -664,6 +761,12 @@ pub(crate) struct Source {
     pub(crate) fastest: bool,
     /// Elegirla la descarga en vez de reproducirla.
     download: bool,
+    /// La bandera y el nombre corto del audio que se ve.
+    heard: Option<(Option<Language>, String)>,
+    /// Los códigos de los subtítulos.
+    codes: Option<String>,
+    /// El audio y los subtítulos con sus nombres enteros, para el pie.
+    in_full: (Option<String>, Option<String>),
 }
 
 impl Source {
@@ -694,6 +797,16 @@ impl Source {
                 external.map(|found| (found.clone(), format!("subtítulos {found}"))),
             )
         };
+        let shown = if key.languages {
+            Shown::read(source, checked, key)
+        } else {
+            let external = (!stream.subtitles.is_empty()).then(|| languages(stream));
+            Shown {
+                heard: None,
+                codes: external.clone(),
+                in_full: (None, external),
+            }
+        };
         // Una «multi audio» dice su idioma y aun así se comprueba (CA-65.3).
         let note = state
             .filter(|_| key.languages && (audio.is_none() || checked.is_none()))
@@ -701,7 +814,7 @@ impl Source {
         Self {
             id: source.id,
             resolution: resolution_label(source.resolution),
-            size: source.size.map(video_size),
+            size: source.size.map(size_text),
             seeders: source.seeders.filter(|_| torrent),
             version: if source.version.is_empty() {
                 "Fuente sin nombre".to_owned()
@@ -717,6 +830,9 @@ impl Source {
             link: None,
             fastest: false,
             download: false,
+            heard: shown.heard,
+            codes: shown.codes,
+            in_full: shown.in_full,
             stream: stream.clone(),
         }
     }
@@ -732,23 +848,132 @@ impl Source {
         self.retryable(engine_on) || (engine_on && self.checkable)
     }
 
-    /// Lo que dice la fila de su conexión, y con `spoken`, lo que oye un lector de pantalla.
-    fn link_note(&self, spoken: bool) -> Option<String> {
+    /// Cuánto tardó en responder, si respondió.
+    fn response(&self) -> Option<String> {
+        match self.link? {
+            Link::Alive(after) => Some(seconds(after)),
+            Link::Testing { .. } | Link::Silent => None,
+        }
+    }
+
+    /// Lo que oye un lector de pantalla de su conexión.
+    fn link_note(&self) -> Option<String> {
         Some(match self.link? {
-            Link::Testing { .. } => "Probando…".into(),
-            Link::Silent => "No respondió".into(),
-            Link::Alive(after) => {
-                let time = format!("{:.1} s", after.as_secs_f32()).replace('.', ",");
-                if self.fastest {
-                    format!("La más rápida: {time}")
-                } else if spoken {
-                    format!("Responde en {time}")
-                } else {
-                    time
-                }
-            }
+            Link::Testing { .. } => "probando".into(),
+            Link::Silent => "no respondió".into(),
+            Link::Alive(after) if self.fastest => format!("la más rápida: {}", seconds(after)),
+            Link::Alive(after) => format!("responde en {}", seconds(after)),
         })
     }
+
+    /// El resumen de la tarjeta, dato a dato: qué es, para reconocerlo, y cómo se lee.
+    fn summary(&self) -> Vec<(&'static str, String)> {
+        let audio = match (&self.heard, self.note) {
+            (Some((_, name)), _) => ("audio", format!("audio {}", name.to_lowercase())),
+            (None, Some(note)) => ("check", note.to_lowercase()),
+            (None, None) => ("unknown", "audio desconocido".to_owned()),
+        };
+        let subtitles = self
+            .codes
+            .as_ref()
+            .map(|codes| format!("subtítulos {codes}"));
+        let response = self.response().map(|time| format!("respuesta {time}"));
+        // Una «multi audio» dice su idioma y aun así se comprueba (CA-65.3).
+        let checking = (self.heard.is_some())
+            .then(|| self.note.map(str::to_lowercase))
+            .flatten();
+        [
+            self.resolution.clone().map(|text| ("quality", text)),
+            Some(audio),
+            checking.map(|text| ("check", text)),
+            subtitles.map(|text| ("subtitles", text)),
+            self.size.clone().map(|text| ("size", text)),
+            response.map(|text| ("link", text)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+}
+
+/// Los textos cortos y enteros del audio y los subtítulos de una fuente.
+struct Shown {
+    heard: Option<(Option<Language>, String)>,
+    codes: Option<String>,
+    in_full: (Option<String>, Option<String>),
+}
+
+impl Shown {
+    fn read(
+        source: &ReadSource,
+        checked: Option<&application::SourceLanguages>,
+        key: &TableKey,
+    ) -> Self {
+        let found = source.languages(checked.map(|found| found.audio.clone()));
+        let wanted = (key.tab.languages().iter().copied())
+            .min_by_key(|language| language.distance(&found))
+            .or(key.profile);
+        let audio = labels::ordered(&found, wanted);
+        let heard = match audio.first() {
+            Some(&first) => {
+                let more = match audio.len() - 1 {
+                    0 => String::new(),
+                    others => format!(" +{others}"),
+                };
+                Some((Some(first), format!("{}{more}", labels::short(first))))
+            }
+            None => (!found.is_empty()).then(|| (None, "Otro".to_owned())),
+        };
+        let spoken = |languages: &[Language]| {
+            let names: Vec<_> = languages.iter().map(|&of| labels::spoken(of)).collect();
+            names.join(", ")
+        };
+        let video = checked.and_then(|found| found.subtitles.as_deref());
+        let subtitles = labels::subtitle_languages(video, source, key.subtitles);
+        let codes = subtitles.as_ref().map(|found| codes(found));
+        let subtitles = subtitles.map(|found| {
+            if found.is_empty() {
+                "sin indicar el idioma".to_owned()
+            } else {
+                spoken(&found)
+            }
+        });
+        Self {
+            heard,
+            codes,
+            in_full: ((!audio.is_empty()).then(|| spoken(&audio)), subtitles),
+        }
+    }
+}
+
+/// «ES, EN +2»: dos como mucho y cuántos más; «Sí» si hay y no se sabe cuáles.
+fn codes(found: &[Language]) -> String {
+    let mut codes: Vec<String> = Vec::new();
+    for &language in found {
+        let code = match language {
+            Language::SpanishLatam | Language::SpanishSpain => "ES".to_owned(),
+            other => other.code().to_uppercase(),
+        };
+        if !codes.contains(&code) {
+            codes.push(code);
+        }
+    }
+    let more = codes.len().saturating_sub(2);
+    codes.truncate(2);
+    match more {
+        _ if codes.is_empty() => "Sí".to_owned(),
+        0 => codes.join(", "),
+        more => format!("{} +{more}", codes.join(", ")),
+    }
+}
+
+fn seconds(after: Duration) -> String {
+    format!("{:.1} s", after.as_secs_f32()).replace('.', ",")
+}
+
+/// El tamaño de la tabla, con coma decimal y sin un «,0» que no dice nada.
+fn size_text(bytes: u64) -> String {
+    video_size(bytes).replace(".0 ", " ").replace('.', ",")
 }
 
 /// Lo que hace falta para dibujar el diálogo de fuentes.
@@ -793,6 +1018,12 @@ pub(crate) struct Panel<'a> {
     pub error: Option<&'a str>,
     /// Se elige qué descargar.
     pub download: Option<Download>,
+    /// Cuántos addons han respondido y cuántos hay.
+    pub answered: Option<(usize, usize)>,
+    /// La resolución elegida.
+    pub resolution: Option<u16>,
+    /// La mascota del panel sin fuentes.
+    pub mascot: &'a Rc<RefCell<Option<Mascot>>>,
 }
 
 impl Panel<'_> {
@@ -800,64 +1031,75 @@ impl Panel<'_> {
     pub fn render(self, cx: &mut Context<MovieView>) -> gpui::AnyElement {
         if self.choosing {
             let menu = self.language_menu(cx);
+            let note = self.progress();
             return SidePanel {
                 dialog: DIALOG,
                 subject: self.title,
                 title: "Idiomas de las fuentes",
                 close_key: "sources/close",
-                note: self.searching.then_some("Buscando más fuentes…"),
+                note,
+                inset: true,
             }
             .render(vec![menu], |view, cx| view.dismiss_sources(cx), cx);
         }
         let rows = self.table.total > 0;
-        // Con fuentes o a la espera de ellas el panel no cambia de alto: como va centrado,
-        // movería todas las filas.
+        // Con fuentes o a la espera de ellas el panel no cambia de partes: movería las filas.
         let fixed = match self.state {
             StreamsState::Loading => true,
             StreamsState::Failed { .. } => false,
             StreamsState::Ready(_) => rows || self.searching,
         };
-        let loading = || {
-            div()
-                .debug_selector(|| "sources-loading".into())
-                .flex_1()
-                .child("Buscando fuentes…")
-                .into_any_element()
+        // Con una tarjeta de torrent lo dice su botón; si no, la cabecera.
+        let card_says = (self.table.card.as_ref())
+            .is_some_and(|(_, source)| matches!(source.stream.source, StreamSource::Torrent(_)));
+        let note = match (self.waiting || self.engine == Engine::Starting, fixed) {
+            (true, true) if !card_says => {
+                Some(SharedString::from("Activando el motor de torrents…"))
+            }
+            _ => self.progress(),
         };
-        let body = match self.state {
-            StreamsState::Loading => loading(),
-            // Con la conexión lenta, es durante esta espera cuando hace falta decirlo.
-            StreamsState::Ready(found) if !rows && self.searching => div()
-                .flex_1()
-                .children(connection_line(&found.report, true).map(|line| secondary().child(line)))
-                .child(loading())
-                .into_any_element(),
-            StreamsState::Failed { message, retryable } => div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .items_start()
-                .gap_3()
-                .child(error_box(message))
-                .when(*retryable, |panel| panel.child(retry(cx)))
-                .into_any_element(),
-            StreamsState::Ready(found) => self.list(&found.report, cx).into_any_element(),
-        };
+        let short = self.short();
         let mut content = Vec::new();
-        content.extend(
-            fixed
-                .then(|| self.engine_slot(cx))
-                .flatten()
-                .map(IntoElement::into_any_element),
-        );
         content.extend(self.error.map(|error| error_box(error).into_any_element()));
-        content
-            .extend((fixed && !self.tabs.is_empty()).then(|| self.tab_row(cx).into_any_element()));
-        content.extend(
-            (self.download.filter(|_| fixed))
-                .map(|download| self.sizes(download, cx).into_any_element()),
-        );
-        content.push(body);
+        match self.state {
+            StreamsState::Failed { message, retryable } => {
+                content.push(self.failure(message, *retryable, cx));
+            }
+            StreamsState::Loading => {
+                content.push(self.filter_placeholder(cx));
+                content.push(self.waiting_card(None, cx));
+                content.push(self.placeholder_list());
+            }
+            StreamsState::Ready(found) if !fixed => content.push(self.nothing(&found.report, cx)),
+            StreamsState::Ready(found) => {
+                if self.download.is_none() {
+                    // Sin ninguna fuente todavía no hay resoluciones que ofrecer.
+                    content.push(if self.searching && self.table.total == 0 {
+                        self.filter_placeholder(cx)
+                    } else {
+                        self.filters(cx).into_any_element()
+                    });
+                }
+                content.extend(
+                    (self.download).map(|download| self.sizes(download, cx).into_any_element()),
+                );
+                // Con la conexión lenta, es durante esta espera cuando hace falta decirlo.
+                content.extend(
+                    connection_line(&found.report, self.searching)
+                        .map(|line| secondary().child(line).into_any_element()),
+                );
+                match (&self.table.card, self.download) {
+                    (Some((title, source)), None) => {
+                        content.push(self.card(title, source, cx));
+                    }
+                    (None, None) if self.searching => {
+                        content.push(self.waiting_card(self.answered, cx));
+                    }
+                    _ => {}
+                }
+                content.push(self.list(cx));
+            }
+        }
         if fixed {
             content.push(self.detail(cx).into_any_element());
         }
@@ -870,17 +1112,17 @@ impl Panel<'_> {
                 "Elegir fuente"
             },
             close_key: "sources/close",
-            note: (self.searching && rows).then_some("Buscando más fuentes…"),
+            note,
+            inset: true,
         }
         .render(
-            // Más juntos que en otros paneles, para que quepan las filas con las pestañas.
             vec![
                 div()
                     .flex_1()
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .gap_2()
+                    .map(|body| if short { body.gap_2() } else { body.gap_3() })
                     .children(content)
                     .into_any_element(),
             ],
@@ -889,140 +1131,325 @@ impl Panel<'_> {
         )
     }
 
-    /// El botón que abre los idiomas, en una fila de alto fijo.
-    fn tab_row(&self, cx: &mut Context<MovieView>) -> Div {
-        let chosen = match self.tab.languages() {
-            [] => "Todas".to_owned(),
-            [one] => language_name(*one).to_owned(),
-            [one, two] => format!("{}, {}", language_name(*one), language_name(*two)),
-            more => format!("{} idiomas", more.len()),
-        };
-        let label = if self.table.total > 0 {
-            format!("{chosen} · {}", self.table.shown)
-        } else {
-            chosen
-        };
-        let mut spot = Spot::new(OPEN_TABS).in_dialog(DIALOG);
-        if let Some(first) = self.table.rows.first() {
-            spot = spot.toward(Dir::Down, row_key(first.id));
-        }
-        let name = format!("Idiomas de las fuentes: {label}");
-        div()
-            .debug_selector(|| "sources-tabs".into())
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .h(rems(2.75))
-            .child(input::clickable(
-                icon_text_button(
-                    OPEN_TABS,
-                    icon::SLIDERS,
-                    label,
-                    theme::surface_2(),
-                    theme::text(),
-                )
-                .role(gpui::accesskit::Role::Button)
-                .aria_label(name),
-                spot,
-                cx,
-                |view, _, _, cx| view.choose_languages(cx),
-            ))
+    /// Si la ventana es baja para la tarjeta y el pie enteros.
+    fn short(&self) -> bool {
+        self.window_height < look::SHORT * self.rem
     }
 
-    /// La lista de idiomas, en lugar de la de fuentes: se marcan uno o varios (CA-66.1).
+    /// Lo que dice la cabecera mientras faltan addons (CA-149.2).
+    fn progress(&self) -> Option<SharedString> {
+        let (of, total) = self
+            .answered
+            .filter(|_| self.searching && self.table.total > 0)?;
+        let noun = if total == 1 { "addon" } else { "addons" };
+        Some(format!("Buscando: {of} de {total} {noun}").into())
+    }
+
+    fn waiting_card(&self, answered: Option<(usize, usize)>, cx: &mut App) -> AnyElement {
+        div()
+            .debug_selector(|| "sources-loading".into())
+            .flex_shrink_0()
+            .child(look::waiting(answered, cx.reduce_motion(), self.short()))
+            .into_any_element()
+    }
+
+    /// Los títulos y las filas por venir, antes de que llegue ninguna.
+    fn placeholder_list(&self) -> AnyElement {
+        let kind = self.engine != Engine::On;
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .child(look::heading(kind))
+            .child(look::ghosts(6, kind))
+            .into_any_element()
+    }
+
+    /// Los filtros por venir, con el botón de los idiomas si ya se puede ofrecer.
+    fn filter_placeholder(&self, cx: &mut Context<MovieView>) -> AnyElement {
+        let languages = (!self.tabs.is_empty()).then(|| self.languages_button(cx));
+        look::filter_blocks(languages)
+            .debug_selector(|| "sources-filters".into())
+            .into_any_element()
+    }
+
+    /// Las resoluciones y, a la derecha, el botón de los idiomas (CA-148.1 y CA-148.2).
+    fn filters(&self, cx: &mut Context<MovieView>) -> Div {
+        let chosen = self
+            .resolution
+            .filter(|lines| self.table.resolutions.contains(lines));
+        let several = self.table.resolutions.len() > 1;
+        let options = several.then(|| {
+            [None]
+                .into_iter()
+                .chain(self.table.resolutions.iter().map(|&lines| Some(lines)))
+        });
+        let chips: Vec<_> = (options.into_iter().flatten())
+            .map(|lines| {
+                let key = resolution_key(lines);
+                let label = lines
+                    .and_then(resolution_label)
+                    .unwrap_or_else(|| "Todas".to_owned());
+                let selector = key.clone();
+                let on = chosen == lines;
+                input::clickable(
+                    look::filter(key.clone().into(), on)
+                        .debug_selector(move || selector.clone())
+                        .role(gpui::accesskit::Role::Button)
+                        .aria_label(label.clone())
+                        .aria_toggled(if on {
+                            gpui::accesskit::Toggled::True
+                        } else {
+                            gpui::accesskit::Toggled::False
+                        })
+                        .child(label),
+                    Spot::new(key).in_dialog(DIALOG),
+                    cx,
+                    move |view, _, _, cx| view.choose_resolution(lines, cx),
+                )
+            })
+            .collect();
+        div()
+            .debug_selector(|| "sources-filters".into())
+            .flex()
+            .flex_wrap()
+            .flex_shrink_0()
+            .items_center()
+            .gap_2()
+            .children(chips)
+            .child(div().flex_1())
+            .children((!self.tabs.is_empty()).then(|| self.languages_button(cx)))
+    }
+
+    /// El botón que abre los idiomas: la bandera y el nombre del primero, y cuántos más.
+    fn languages_button(&self, cx: &mut Context<MovieView>) -> gpui::Stateful<Div> {
+        let chosen = self.tab.languages();
+        let label = match chosen {
+            [] => "Idiomas".to_owned(),
+            [one] => labels::short(*one).to_owned(),
+            [first, rest @ ..] => format!("{} +{}", labels::short(*first), rest.len()),
+        };
+        let names: Vec<_> = chosen.iter().map(|&of| language_name(of)).collect();
+        let name = if names.is_empty() {
+            "Idiomas de las fuentes: Todos".to_owned()
+        } else {
+            format!("Idiomas de las fuentes: {}", names.join(", "))
+        };
+        let mut spot = Spot::new(OPEN_TABS).in_dialog(DIALOG);
+        if let Some(first) = self.table.all().next() {
+            spot = spot.toward(Dir::Down, row_key(first.id));
+        }
+        input::clickable(
+            look::filter(OPEN_TABS.into(), false)
+                .debug_selector(|| "sources-tabs".into())
+                .role(gpui::accesskit::Role::Button)
+                .aria_label(name)
+                .map(|button| match chosen.first() {
+                    Some(&first) => button.child(language_flag(first)),
+                    None => button.child(glyph(icon::SLIDERS, theme::text())),
+                })
+                .child(label),
+            spot,
+            cx,
+            |view, _, _, cx| view.choose_languages(cx),
+        )
+    }
+
+    /// La fuente destacada (CA-147.1): es su fila, con forma de tarjeta.
+    fn card(
+        &self,
+        title: &'static str,
+        source: &Source,
+        cx: &mut Context<MovieView>,
+    ) -> AnyElement {
+        let id = source.id;
+        let (addon, n) = id;
+        let engine_on = self.engine == Engine::On;
+        let torrent = matches!(source.stream.source, StreamSource::Torrent(_));
+        let starting = torrent && (self.waiting || self.engine == Engine::Starting);
+        let label = if starting {
+            "Activando el motor de torrents…"
+        } else if torrent && !engine_on {
+            "Activar motor y reproducir"
+        } else {
+            "Reproducir"
+        };
+        let spot = |key: String| {
+            let spot = Spot::new(key).in_dialog(DIALOG);
+            if self.tabs.is_empty() {
+                spot
+            } else {
+                spot.toward(Dir::Up, OPEN_TABS)
+            }
+        };
+        let extra = self.has_extra(source).then(|| {
+            let (data, name) = if source.retryable(engine_on) {
+                (icon::ROTATE_CW, "Probar de nuevo")
+            } else {
+                (icon::UNKNOWN, "Comprobar idioma del audio")
+            };
+            div().absolute().top_0().right_1().child(self.action_button(
+                source,
+                data,
+                name,
+                false,
+                spot(check_key(id)),
+                cx,
+            ))
+        });
+        let chosen = source.stream.clone();
+        let button = look::play(SharedString::from(row_key(id)))
+            .debug_selector(move || format!("source-{addon}-{n}"))
+            .role(gpui::accesskit::Role::Button)
+            .aria_label(accessible_name(source, engine_on))
+            .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
+                view.listing.point(id, *hovered);
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .when(starting, |text| {
+                        text.debug_selector(|| "sources-waiting".into())
+                    })
+                    .child(label),
+            );
+        let mut card_spot = spot(row_key(id)).initial();
+        if self.has_extra(source) {
+            card_spot = card_spot.toward(Dir::Right, check_key(id));
+        }
+        let button = input::clickable(button, card_spot, cx, move |view, event, window, cx| {
+            let now = cx.background_executor().now();
+            if !view.listing.stale_click(event, id, now)
+                && !view.checks.just_settled(&chosen, event, now)
+            {
+                view.choose_source(&chosen, window, cx);
+            }
+        });
+        let summary = source.summary();
+        let last = source.last.is_some();
+        let parts = summary.len();
+        let meta = summary.into_iter().enumerate().map(|(i, (kind, text))| {
+            let comma = if i + 1 < parts { "," } else { "" };
+            div()
+                .debug_selector(move || format!("source-{kind}-{addon}-{n}"))
+                .flex_none()
+                .whitespace_nowrap()
+                .child(format!("{text}{comma}"))
+        });
+        let title = div()
+            .when(last, |title| {
+                title.debug_selector(move || format!("source-last-{addon}-{n}"))
+            })
+            .truncate()
+            .child(title);
+        look::card(title, meta, button, self.short())
+            .debug_selector(|| "sources-card".into())
+            .children(extra)
+            .into_any_element()
+    }
+
+    /// Si la fuente lleva, además de elegirse, probar de nuevo o comprobar su idioma.
+    fn has_extra(&self, source: &Source) -> bool {
+        source.has_button(self.engine == Engine::On)
+    }
+
+    /// La lista de idiomas, en lugar de la de fuentes: se marcan uno o varios (CA-148.3).
     fn language_menu(&self, cx: &mut Context<MovieView>) -> AnyElement {
         let options = self.tabs.iter().enumerate().map(|(i, &(language, count))| {
             let key = tab_key(language);
-            let name = language.map_or("Todas", language_name);
-            let label = count.map_or_else(|| name.to_owned(), |count| format!("{name} · {count}"));
+            let name = language.map_or("Todos los idiomas", language_name);
             let on = match language {
                 Some(language) => self.tab.languages().contains(&language),
                 None => self.tab.languages().is_empty(),
             };
             let selector = key.clone();
-            input::clickable(
-                marked(SharedString::from(key.clone()), label, on)
-                    .flex_shrink_0()
-                    .debug_selector(move || selector.clone()),
+            let spoken = count.map_or_else(|| name.to_owned(), |count| format!("{name}, {count}"));
+            let option = theme::pointer(div().id(SharedString::from(key.clone())))
+                .debug_selector(move || selector.clone())
+                .role(gpui::accesskit::Role::Button)
+                .aria_label(spoken)
+                .aria_toggled(if on {
+                    gpui::accesskit::Toggled::True
+                } else {
+                    gpui::accesskit::Toggled::False
+                })
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap_3()
+                .px_3()
+                .h(rems(if language.is_none() { 3.25 } else { 2.75 }))
+                .rounded_lg()
+                .when(language.is_none(), |all| {
+                    all.bg(theme::surface_2()).font_weight(FontWeight::SEMIBOLD)
+                })
+                .child(look::checkbox(on))
+                .children(language.map(language_flag))
+                .child(div().flex_1().min_w_0().truncate().child(name))
+                .children(count.map(|count| secondary().child(count.to_string())));
+            let option = input::clickable(
+                option,
                 Spot::new(key)
                     .in_dialog(DIALOG)
-                    .in_list(self.tabs_scroll, i),
+                    .in_list(self.tabs_scroll, i + usize::from(language.is_some())),
                 cx,
                 move |view, _, _, cx| view.choose_tab(language, cx),
-            )
+            );
+            (language.is_none(), option.into_any_element())
         });
-        let options: Vec<_> = options.collect();
+        let mut list = Vec::new();
+        for (all, option) in options {
+            list.push(option);
+            if all {
+                list.push(
+                    secondary()
+                        .flex_shrink_0()
+                        .px_3()
+                        .pt_5()
+                        .pb_1p5()
+                        .mb_1()
+                        .border_b_1()
+                        .border_color(theme::hover())
+                        .child("Por idioma")
+                        .into_any_element(),
+                );
+            }
+        }
         div()
             .debug_selector(|| "sources-languages".into())
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
-            .items_start()
             .gap_3()
-            .child(secondary().child("Marca uno o varios. Tu perfil lo recuerda."))
+            .child(
+                secondary()
+                    .px_3()
+                    .child("Varios a la vez. Se guarda en tu perfil."),
+            )
             .child(
                 div()
                     .id("sources-languages")
                     .track_scroll(self.tabs_scroll)
-                    .w_full()
+                    .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    .gap_1()
-                    .children(options),
+                    .children(list),
             )
             .child(input::clickable(
-                confirm_button("sources-languages-done", "Listo")
-                    .flex_none()
+                look::play("sources-languages-done".into())
                     .role(gpui::accesskit::Role::Button)
-                    .aria_label("Listo"),
+                    .aria_label("Listo")
+                    .child("Listo"),
                 Spot::new("sources/languages-done").in_dialog(DIALOG),
                 cx,
                 |view, _, _, cx| view.dismiss_sources(cx),
             ))
             .into_any_element()
-    }
-
-    /// Un solo aviso del motor apagado en la cabecera, con su botón; de alto fijo porque el
-    /// consentimiento y la activación cambian su texto y la lista no debe moverse.
-    fn engine_slot(&self, cx: &mut Context<MovieView>) -> Option<Div> {
-        let slot = div()
-            .flex()
-            .flex_shrink_0()
-            .h(rems(2.75))
-            .items_center()
-            .gap_3()
-            .text_sm()
-            .text_color(theme::warning());
-        if self.waiting || self.engine == Engine::Starting {
-            return Some(
-                slot.child(
-                    div()
-                        .debug_selector(|| "sources-waiting".into())
-                        .child("Activando el motor de torrents…"),
-                ),
-            );
-        }
-        (self.engine != Engine::On).then(|| {
-            slot.debug_selector(|| "sources-engine-off".into())
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child("El motor de torrents está apagado."),
-                )
-                .child(input::clickable(
-                    button("sources-engine-on", "Activar", theme::surface_2())
-                        .text_color(theme::text())
-                        .role(gpui::accesskit::Role::Button)
-                        .aria_label("Activar el motor de torrents"),
-                    Spot::new("sources/engine").in_dialog(DIALOG),
-                    cx,
-                    |view, _, _, cx| view.ask_engine(cx),
-                ))
-        })
     }
 
     /// La fuente enfocada o bajo el puntero, según con qué se esté moviendo.
@@ -1031,8 +1458,10 @@ impl Panel<'_> {
             self.focused.or(self.pointed)
         } else {
             self.pointed.or(self.focused)
-        }?;
-        self.table.rows.iter().find(|source| source.id == row)
+        };
+        // Sin ninguna, como al volver de los idiomas, la de la tarjeta.
+        row.and_then(|row| self.table.all().find(|source| source.id == row))
+            .or_else(|| self.table.card.as_ref().map(|(_, source)| source))
     }
 
     /// Lo que pesa la fuente en la que se está y lo que cabe (CA-140.5).
@@ -1122,45 +1551,62 @@ impl Panel<'_> {
             .children(again)
     }
 
-    /// Texto completo de la fuente en la que se está.
+    /// El pie (CA-147.5): el archivo, el audio y los subtítulos enteros y de dónde viene; el
+    /// texto completo del addon se alcanza desplazando.
     fn detail(&self, cx: &mut Context<MovieView>) -> gpui::Stateful<Div> {
-        let text = self.current(cx).map(|source| full_text(&source.stream));
-        secondary()
+        let lines = self.current(cx).map(|source| {
+            let (audio, subtitles) = &source.in_full;
+            let audio = audio.as_deref().unwrap_or("idioma desconocido");
+            let languages = match subtitles {
+                Some(subtitles) => format!("Audio: {audio}. Subtítulos: {subtitles}"),
+                None => format!("Audio: {audio}"),
+            };
+            let torrent = matches!(source.stream.source, StreamSource::Torrent(_));
+            let from = [
+                Some(source.stream.addon.clone()),
+                source.seeders.map(seeds_text),
+                torrent.then(|| "torrent".to_owned()),
+                source.last.map(str::to_lowercase),
+            ];
+            let from: Vec<_> = from.into_iter().flatten().collect();
+            div()
+                .child(
+                    div()
+                        .truncate()
+                        .text_color(theme::text())
+                        .child(source.version.clone()),
+                )
+                .child(div().truncate().child(languages))
+                .child(div().truncate().child(from.join(", ")))
+                .child(div().pt_2().child(full_text(&source.stream)))
+        });
+        div()
             .id("sources-detail")
             .debug_selector(|| "sources-detail".into())
             .flex_shrink_0()
-            // Dos líneas; el resto del texto se alcanza desplazando.
-            .h(rems(2.5))
+            .mt_auto()
+            .h(rems(if self.short() {
+                look::SHORT_DETAIL
+            } else {
+                look::DETAIL
+            }))
             .overflow_y_scroll()
-            .text_xs()
-            .children(text.map(SharedString::from))
+            .border_t_1()
+            // Sin fuente que describir, el hueco se guarda sin la línea.
+            .border_color(if lines.is_some() {
+                theme::hover()
+            } else {
+                gpui::rgba(0)
+            })
+            .px_3()
+            .pt_3()
+            .text_size(rems(0.8125))
+            .line_height(rems(1.21875))
+            .text_color(theme::text_secondary())
+            .children(lines)
     }
 
-    fn list(&self, report: &StreamsReport, cx: &mut Context<MovieView>) -> AnyElement {
-        if report.installed == 0 {
-            return div()
-                .id("sources-list")
-                .debug_selector(|| "sources-empty".into())
-                .flex()
-                .flex_col()
-                .items_start()
-                .gap_3()
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("Aún no tienes addons"),
-                )
-                .child("Las fuentes para ver títulos vienen de los addons que instales.")
-                .child(input::clickable(
-                    confirm_button("sources-addons", "Ir a Fuentes")
-                        .role(gpui::accesskit::Role::Button)
-                        .aria_label("Ir a Fuentes"),
-                    Spot::new("sources/addons").in_dialog(DIALOG).initial(),
-                    cx,
-                    |view, _, _, cx| view.go_to_addons(cx),
-                ))
-                .into_any_element();
-        }
+    fn list(&self, cx: &mut Context<MovieView>) -> AnyElement {
         let anchored: Rc<Cell<Option<LayoutId>>> = Rc::default();
         // Hueco al final para no mover la fila en listas cortas: una pantalla mientras se recoloca
         // y, después, solo el que sostiene la posición. Así no se puede desplazar hasta el vacío.
@@ -1172,14 +1618,15 @@ impl Panel<'_> {
         };
         let notice = self.download.is_none() && self.table.none_in(&self.tab, self.searching);
         let painted = self.painted_rows();
-        let slots = self.table.slots(lead(report, self.searching), notice);
+        let slots = self.table.slots(notice);
         let mut shown: Vec<_> = (self.table.rows.iter().zip(slots).enumerate())
             .map(|(i, (source, slot))| {
                 // Lejos de la vista, un hueco igual de alto: una lista larga cuesta lo mismo que
                 // una corta y cada fila sigue siendo el hijo `slot`. La primera y la enfocada se
                 // pintan siempre, porque el foco puede ir a ellas.
                 if i == 0 || painted.contains(&i) || self.focused == Some(source.id) {
-                    self.source_row(i == 0, slot, source, &anchored, cx)
+                    let first = i == 0 && self.table.card.is_none();
+                    self.source_row(first, slot, source, &anchored, cx)
                 } else {
                     div().h(rems(ROW)).flex_shrink_0().into_any_element()
                 }
@@ -1203,43 +1650,39 @@ impl Panel<'_> {
                 }
             },
         );
-        let list = div()
-            .id("sources-list")
-            .debug_selector(|| "sources-list".into())
-            .track_scroll(self.scroll)
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap(rems(ROW_GAP))
-            .children(connection_line(report, self.searching).map(|line| secondary().child(line)))
-            .children(shown)
-            .children(
-                (notice || !unknown.is_empty())
-                    .then(|| between(notice.then_some(&self.tab), !unknown.is_empty())),
-            )
-            .children(unknown)
-            .children((!quiet.is_empty()).then(|| {
-                secondary()
-                    .debug_selector(|| "sources-quiet".into())
-                    .flex_shrink_0()
-                    .py_1()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::text())
-                    .child("No respondieron")
-            }))
-            .children(quiet)
-            .when(self.table.total == 0, |list| {
-                list.child(self.nothing(report, cx))
-            })
-            .when(self.download.is_some() && self.table.total > 0, |list| {
-                list.child(self.untested(cx))
-            })
-            // Siempre está, aunque mida cero: `held_room` lo busca en este sitio.
-            .child(div().h(room).flex_shrink_0())
-            .child(watch.absolute().size_0());
-        match self.anchor {
+        let list =
+            div()
+                .id("sources-list")
+                .debug_selector(|| "sources-list".into())
+                .track_scroll(self.scroll)
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap(rems(ROW_GAP))
+                .children(shown)
+                .children(
+                    (notice || !unknown.is_empty())
+                        .then(|| between(notice.then_some(&self.tab), !unknown.is_empty())),
+                )
+                .children(unknown)
+                .children((!quiet.is_empty()).then(|| {
+                    look::group("No respondieron").debug_selector(|| "sources-quiet".into())
+                }))
+                .children(quiet)
+                .children(
+                    (self.searching && self.download.is_none())
+                        .then(|| look::ghosts(3, self.engine != Engine::On)),
+                )
+                .when(self.download.is_some() && self.table.total > 0, |list| {
+                    list.child(self.untested(cx))
+                })
+                // Siempre está, aunque mida cero: `held_room` lo busca en este sitio.
+                .child(div().h(room).flex_shrink_0())
+                .child(watch.absolute().size_0());
+        let list = fading_list(self.scroll, list, cx).flex_1();
+        let list = match self.anchor {
             Some(anchor) => pinned(
                 list.into_any_element(),
                 anchored,
@@ -1248,7 +1691,19 @@ impl Panel<'_> {
             )
             .into_any_element(),
             None => list.into_any_element(),
-        }
+        };
+        let columns = !self.table.rows.is_empty() || self.searching;
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .children(
+                columns
+                    .then(|| look::heading(self.download.is_some() || self.engine != Engine::On)),
+            )
+            .child(list)
+            .into_any_element()
     }
 
     /// El hueco que necesita la lista para quedarse donde está, con las medidas del fotograma
@@ -1307,36 +1762,19 @@ impl Panel<'_> {
                 spot
             }
         };
-        let retry = source.retryable(self.engine == Engine::On);
-        let check = self.check_button(source).map(|button| {
-            let source = source.stream.source.clone();
-            input::clickable(
-                button,
-                spot(check_key(id)),
-                cx,
-                move |view, event, _, cx| {
-                    // Pulsarlo no reproduce.
-                    cx.stop_propagation();
-                    let now = cx.background_executor().now();
-                    if view.listing.stale_click(event, id, now) {
-                        return;
-                    }
-                    match &source {
-                        source if retry => view.test(source.clone(), cx),
-                        StreamSource::Torrent(file) => view.check(file.clone(), cx),
-                        StreamSource::Url(_) => {}
-                    }
-                },
-            )
-        });
-        let row_spot = spot(row_key(id));
+        let mut row_spot = spot(row_key(id));
+        if source.has_button(self.engine == Engine::On) {
+            row_spot = row_spot.toward(Dir::Right, check_key(id));
+        }
         let chosen = source.stream.clone();
-        let row = row(source, self.engine == Engine::On)
-            .children(check)
-            .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
-                view.listing.point(id, *hovered);
-                cx.notify();
-            }));
+        let row = look::cells(
+            row(source, self.engine == Engine::On),
+            self.cells(source, &spot, cx),
+        )
+        .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
+            view.listing.point(id, *hovered);
+            cx.notify();
+        }));
         let row = input::clickable(
             row,
             if first { row_spot.initial() } else { row_spot },
@@ -1364,57 +1802,297 @@ impl Panel<'_> {
         }
     }
 
-    fn check_button(&self, source: &Source) -> Option<gpui::Stateful<Div>> {
-        let engine_on = self.engine == Engine::On;
-        source.has_button(engine_on).then(|| {
-            let key = check_key(source.id);
-            let (data, name, busy) = if source.retryable(engine_on) {
-                let testing = matches!(source.link, Some(Link::Testing { .. }));
-                (icon::ROTATE_CW, "Probar de nuevo", testing)
-            } else {
-                (icon::VOLUME_SEARCH, "Comprobar idioma", source.checking)
-            };
-            let tint = if busy {
-                theme::border()
-            } else {
-                theme::text_secondary()
-            };
-            icon_button(
-                SharedString::from(key.clone()),
-                data,
-                name,
-                Some(&key),
-                tint,
-            )
-            .debug_selector(move || key.clone())
+    /// El botón de probar de nuevo o de comprobar el idioma, que no reproduce al pulsarlo.
+    fn action_button(
+        &self,
+        source: &Source,
+        data: &'static [u8],
+        name: &'static str,
+        filled: bool,
+        spot: Spot,
+        cx: &mut Context<MovieView>,
+    ) -> gpui::Stateful<Div> {
+        let id = source.id;
+        let key = check_key(id);
+        let retry = source.retryable(self.engine == Engine::On);
+        let busy = if retry {
+            matches!(source.link, Some(Link::Testing { .. }))
+        } else {
+            source.checking
+        };
+        let button = look::round(key.clone().into(), data, filled, busy);
+        let button = named(button, name, Some(&key)).debug_selector(move || key.clone());
+        let of = source.stream.source.clone();
+        let spot = spot.toward(Dir::Left, row_key(id));
+        input::clickable(button, spot, cx, move |view, event, _, cx| {
+            // Pulsarlo no reproduce.
+            cx.stop_propagation();
+            let now = cx.background_executor().now();
+            if view.listing.stale_click(event, id, now) {
+                return;
+            }
+            match &of {
+                of if retry => view.test(of.clone(), cx),
+                StreamSource::Torrent(file) => view.check(file.clone(), cx),
+                StreamSource::Url(_) => {}
+            }
         })
     }
 
-    /// Sin ninguna fuente: un solo mensaje, que distingue entre que no las haya y que no
-    /// respondiera nadie, y «Reintentar» (AD-76). El detalle de cada fallo va al registro.
-    fn nothing(&self, report: &StreamsReport, cx: &mut Context<MovieView>) -> Div {
-        let silent = !report.addons.is_empty() && report.addons.iter().all(|a| a.result.is_err());
-        let (selector, message) = if silent {
-            (
-                "sources-silent",
-                "Los addons no respondieron. Revisa tu conexión e inténtalo de nuevo.".to_owned(),
+    /// Las celdas de la fila de `source`.
+    fn cells(
+        &self,
+        source: &Source,
+        spot: &impl Fn(String) -> Spot,
+        cx: &mut Context<MovieView>,
+    ) -> look::Cells {
+        let (addon, n) = source.id;
+        let engine_on = self.engine == Engine::On;
+        let retry = source.retryable(engine_on);
+        let check = engine_on && source.checkable && !retry;
+        let dash = || div().text_color(theme::text_secondary()).child("—");
+        let small = |selector: String| {
+            div()
+                .debug_selector(move || selector.clone())
+                .text_sm()
+                .text_color(theme::text_secondary())
+        };
+        let text = |value: &Option<String>, selector: String| match value {
+            Some(value) => small(selector).child(value.clone()),
+            None => dash(),
+        };
+        let check_button = |cx: &mut Context<MovieView>| {
+            let name = if source.note == Some(check_note(&Check::Failed)) {
+                "No se pudo comprobar el idioma"
+            } else {
+                "Comprobar idioma del audio"
+            };
+            check.then(|| {
+                let spot = spot(check_key(source.id));
+                self.action_button(source, icon::UNKNOWN, name, false, spot, cx)
+            })
+        };
+        let audio = match &source.heard {
+            Some((language, name)) => div()
+                .debug_selector(move || format!("source-audio-{addon}-{n}"))
+                .flex()
+                .items_center()
+                .gap_2()
+                .children(language.map(language_flag))
+                .child(div().child(name.clone()))
+                // Una «multi audio» dice su idioma y aun así se comprueba (CA-65.3).
+                .children(check_button(cx).map(|button| {
+                    div()
+                        .when(source.note.is_some(), |cell| {
+                            cell.debug_selector(move || format!("source-check-{addon}-{n}"))
+                        })
+                        .child(button)
+                })),
+            None if source.checking => div()
+                .flex()
+                .items_center()
+                .children(check.then(|| {
+                    let spot = spot(check_key(source.id));
+                    self.action_button(
+                        source,
+                        icon::UNKNOWN,
+                        "Comprobando idioma…",
+                        false,
+                        spot,
+                        cx,
+                    )
+                }))
+                .child(small(format!("source-check-{addon}-{n}")).child("Comprobando…")),
+            None if source.note.is_some() || check => div()
+                .debug_selector(move || format!("source-check-{addon}-{n}"))
+                .map(|cell| match check_button(cx) {
+                    Some(button) => cell.child(button),
+                    None => cell.child(look::unknown()),
+                }),
+            None if self.table.card.is_some() || !source.download => div().child(look::unknown()),
+            None => dash(),
+        };
+        let response = if retry {
+            let spot = spot(check_key(source.id));
+            let note = div().debug_selector(move || format!("source-link-{addon}-{n}"));
+            note.child(self.action_button(
+                source,
+                icon::ROTATE_CW,
+                "Probar de nuevo",
+                true,
+                spot,
+                cx,
+            ))
+        } else {
+            match source.link {
+                Some(Link::Testing { .. }) => small(format!("source-link-{addon}-{n}")).child("…"),
+                Some(_) => text(&source.response(), format!("source-link-{addon}-{n}")),
+                None => dash(),
+            }
+        };
+        let torrent = matches!(source.stream.source, StreamSource::Torrent(_));
+        let kind = (source.download || !engine_on).then(|| {
+            div().children((torrent && !engine_on).then(|| {
+                small(format!("source-torrent-{addon}-{n}"))
+                    .text_color(theme::warning())
+                    .child("Torrent")
+            }))
+        });
+        look::Cells {
+            quality: div()
+                .font_weight(FontWeight::SEMIBOLD)
+                .map(|cell| match &source.resolution {
+                    Some(resolution) => cell.child(resolution.clone()),
+                    None => cell.child(dash()),
+                }),
+            audio,
+            subtitles: text(&source.codes, format!("source-subtitles-{addon}-{n}")),
+            size: text(&source.size, format!("source-size-{addon}-{n}")),
+            kind,
+            response,
+        }
+    }
+
+    /// Por qué no se pudo preguntar a los addons y qué lo resuelve (HU-151).
+    fn failure(&self, message: &str, retryable: bool, cx: &mut Context<MovieView>) -> AnyElement {
+        use crate::messages;
+        // La clave se resuelve en Catálogo; lo demás, reintentando o, si no sirve, cerrando.
+        let (selector, scene, title, text) = match message {
+            messages::NO_KEY => (
+                "sources-no-key",
+                Scene::Waiting,
+                "Falta la clave de TMDB",
+                "Se usa para buscar las fuentes de este título.",
+            ),
+            messages::TMDB => (
+                "sources-rejected",
+                Scene::Refused,
+                "TMDB rechazó la clave",
+                "Cámbiala para buscar las fuentes.",
+            ),
+            messages::VAULT => (
+                "sources-vault",
+                Scene::Refused,
+                "No se pudo leer tu clave de TMDB",
+                "Vuelve a escribirla en Catálogo.",
+            ),
+            messages::OFFLINE => (
+                "sources-offline",
+                Scene::Asleep,
+                "Sin conexión",
+                "Revisa tu conexión y vuelve a intentarlo.",
+            ),
+            messages::NO_IMDB => (
+                "sources-unrecognized",
+                Scene::Refused,
+                "Título no reconocido",
+                "Los addons no pueden buscarlo.\nPrueba con otro.",
+            ),
+            messages::SOURCES => (
+                "sources-failed",
+                Scene::Asleep,
+                "No se pudieron cargar las fuentes",
+                "Inténtalo de nuevo en unos minutos.",
+            ),
+            // Cualquier otro motivo ya dice qué hacer.
+            other => (
+                "sources-failed",
+                Scene::Asleep,
+                "No se pudieron cargar las fuentes",
+                other,
+            ),
+        };
+        let key = matches!(message, messages::NO_KEY | messages::TMDB | messages::VAULT);
+        let action = if key {
+            input::clickable(
+                look::action("sources-key", "Ir a Catálogo", true),
+                Spot::new("sources/key").in_dialog(DIALOG).initial(),
+                cx,
+                |view, _, _, cx| view.go_to_key(cx),
+            )
+        } else if retryable {
+            input::clickable(
+                look::action("sources-retry", "Reintentar", true),
+                Spot::new("sources/retry").in_dialog(DIALOG).initial(),
+                cx,
+                |view, _, _, cx| view.retry_sources(cx),
             )
         } else {
-            (
-                "sources-unavailable",
-                format!(
-                    "No hay fuentes para {}. Prueba más tarde o instala otro addon.",
-                    self.subject
-                ),
+            input::clickable(
+                look::action("sources-dismiss", "Cerrar", true),
+                // Sin foco de partida: la X ya lo tiene y hace lo mismo.
+                Spot::new("sources/dismiss").in_dialog(DIALOG),
+                cx,
+                |view, _, _, cx| view.dismiss_sources(cx),
             )
         };
-        div()
-            .flex()
-            .flex_col()
-            .items_start()
-            .gap_3()
-            .child(div().debug_selector(|| selector.into()).child(message))
-            .child(retry(cx))
+        let face = mascot(self.mascot.clone(), scene, mascot::PANEL);
+        look::empty(
+            face,
+            title,
+            text.to_owned(),
+            vec![action.into_any_element()],
+        )
+        .debug_selector(move || selector.into())
+        .into_any_element()
+    }
+
+    /// Sin ninguna fuente (HU-150): por qué y qué se puede hacer. El detalle de cada fallo va al
+    /// registro (AD-76).
+    fn nothing(&self, report: &StreamsReport, cx: &mut Context<MovieView>) -> AnyElement {
+        let answered = report.addons.iter().filter(|a| a.result.is_ok()).count();
+        let go = |main: bool, cx: &mut Context<MovieView>| {
+            let spot = Spot::new("sources/addons").in_dialog(DIALOG);
+            input::clickable(
+                look::action("sources-addons", "Ir a Fuentes", main),
+                if main { spot.initial() } else { spot },
+                cx,
+                |view, _, _, cx| view.go_to_addons(cx),
+            )
+            .into_any_element()
+        };
+        let again = |cx: &mut Context<MovieView>| {
+            input::clickable(
+                look::action("sources-retry", "Reintentar", true),
+                Spot::new("sources/retry").in_dialog(DIALOG).initial(),
+                cx,
+                |view, _, _, cx| view.retry_sources(cx),
+            )
+            .into_any_element()
+        };
+        let (selector, scene, title, text, actions) = if report.installed == 0 {
+            (
+                "sources-empty",
+                Scene::Waiting,
+                "Aún no tienes addons",
+                "Las fuentes para ver títulos\nvienen de los addons que instales.".to_owned(),
+                vec![go(true, cx)],
+            )
+        } else if !report.addons.is_empty() && answered == 0 {
+            (
+                "sources-silent",
+                Scene::Asleep,
+                "Los addons no respondieron",
+                "Revisa tu conexión y vuelve a intentarlo.".to_owned(),
+                vec![again(cx)],
+            )
+        } else {
+            let who = match answered {
+                1 => "1 addon respondió.\nNo tiene".to_owned(),
+                _ => format!("{answered} addons respondieron.\nNinguno tiene"),
+            };
+            (
+                "sources-unavailable",
+                Scene::Refused,
+                "No hay fuentes",
+                format!("{who} {}.", self.subject),
+                vec![again(cx), go(false, cx)],
+            )
+        };
+        let face = mascot(self.mascot.clone(), scene, mascot::PANEL);
+        look::empty(face, title, text, actions)
+            .debug_selector(move || selector.into())
+            .into_any_element()
     }
 }
 
@@ -1445,8 +2123,9 @@ fn between(none_in: Option<&SourceTab>, unknown: bool) -> Div {
             .text_color(theme::text())
             .child("No dicen su idioma")
     });
-    // En una sola línea: con dos, a 1280 × 720 no caben seis fuentes (CA-52.3).
+    // En una sola línea, para que quepan más filas.
     secondary()
+        .px_3()
         .flex()
         .flex_wrap()
         .justify_between()
@@ -1455,11 +2134,6 @@ fn between(none_in: Option<&SourceTab>, unknown: bool) -> Div {
         .py_1()
         .children(heading)
         .children(notice)
-}
-
-/// Hijos de la lista antes de la primera fila.
-pub(crate) fn lead(report: &StreamsReport, searching: bool) -> usize {
-    usize::from(connection_line(report, searching).is_some())
 }
 
 /// Envuelve un elemento para ver su `LayoutId` y actuar antes de que se prepare su pintado.
@@ -1542,76 +2216,9 @@ fn pinned(
     }
 }
 
-/// Dos líneas de alto fijo: resolución en su columna; el nombre de la versión; y sus datos con el
-/// addon al final (CA-70.5).
+/// La fila de una fuente, sin sus celdas.
 fn row(source: &Source, engine_on: bool) -> gpui::Stateful<Div> {
     let (addon, n) = source.id;
-    let torrent = matches!(source.stream.source, StreamSource::Torrent(_));
-    let fact = |data: &'static [u8], text: String| {
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_1()
-            .child(glyph(data, theme::text_secondary()).size_3p5())
-            .child(text)
-    };
-    let facts = div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .text_sm()
-        .whitespace_nowrap()
-        .text_color(theme::text_secondary())
-        .children(source.size.clone().map(|size| {
-            div()
-                .debug_selector(move || format!("source-size-{addon}-{n}"))
-                .flex_none()
-                .child(size)
-        }))
-        .children(source.seeders.map(|seeders| {
-            fact(icon::USERS, seeders.to_string())
-                .debug_selector(move || format!("source-seeds-{addon}-{n}"))
-        }))
-        .children(source.link_note(false).map(|note| {
-            fact(icon::GAUGE, note).debug_selector(move || format!("source-link-{addon}-{n}"))
-        }))
-        .children(source.audio.as_ref().map(|audio| {
-            let data = if audio.dubbed {
-                icon::MIC
-            } else {
-                icon::VOLUME
-            };
-            fact(data, audio.text.clone())
-                .text_color(theme::text())
-                .debug_selector(move || format!("source-audio-{addon}-{n}"))
-        }))
-        .children(source.note.map(|note| {
-            fact(icon::VOLUME, note.to_owned())
-                .text_color(theme::text_secondary())
-                .debug_selector(move || format!("source-check-{addon}-{n}"))
-        }))
-        .children(source.subtitles.as_ref().map(|(text, _)| {
-            fact(icon::CAPTIONS, text.clone())
-                .text_color(theme::text())
-                .debug_selector(move || format!("source-subtitles-{addon}-{n}"))
-        }))
-        .when(torrent && !engine_on, |line| {
-            line.child(
-                div()
-                    .debug_selector(move || format!("source-torrent-{addon}-{n}"))
-                    .flex_none()
-                    .text_color(theme::warning())
-                    .child("Torrent"),
-            )
-        })
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .text_color(theme::text_secondary())
-                .child(source.stream.addon.clone()),
-        );
     theme::pointer(div().id(SharedString::from(row_key((addon, n)))))
         .debug_selector(move || format!("source-{addon}-{n}"))
         .role(gpui::accesskit::Role::Button)
@@ -1620,44 +2227,8 @@ fn row(source: &Source, engine_on: bool) -> gpui::Stateful<Div> {
         .flex_shrink_0()
         .h(rems(ROW))
         .items_center()
-        .gap_2()
-        .px_2p5()
-        .rounded_md()
-        .bg(theme::surface_2())
-        .child(
-            div()
-                .w(rems(4.))
-                .flex_none()
-                .text_lg()
-                .font_weight(FontWeight::SEMIBOLD)
-                .children(source.resolution.clone()),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .child(source.version.clone()),
-                        )
-                        .children(source.last.map(|label| {
-                            secondary()
-                                .debug_selector(move || format!("source-last-{addon}-{n}"))
-                                .flex_none()
-                                .child(label)
-                        })),
-                )
-                .child(facts),
-        )
+        .px_3()
+        .rounded(px(10.))
 }
 
 fn resolution_label(lines: u16) -> Option<String> {
@@ -1692,7 +2263,7 @@ fn accessible_name(source: &Source, engine_on: bool) -> String {
         source.resolution.clone(),
         source.size.clone(),
         source.seeders.map(seeds_text),
-        source.link_note(true).map(|note| note.to_lowercase()),
+        source.link_note(),
         source.audio.as_ref().map(|audio| audio.spoken.clone()),
         source.note.map(str::to_lowercase),
         Some(source.stream.addon.clone()),
@@ -1800,7 +2371,6 @@ mod tests {
         };
         assert!(connection_line(&report, true).is_some());
         assert_eq!(connection_line(&report, false), None);
-        assert_eq!((lead(&report, true), lead(&report, false)), (1, 0));
     }
 
     #[test]
@@ -1827,6 +2397,8 @@ mod tests {
             last: None,
             discard: true,
             download: None,
+            resolution: None,
+            searching: false,
         };
         let name = |stream: &Stream, state: Option<&Check>, engine_on| {
             accessible_name(
@@ -1836,7 +2408,7 @@ mod tests {
         };
         assert_eq!(
             name(&stream, None, false),
-            "Activar motor para ver, 4K, 2.1 GB, 45 semillas, Prueba, Versión.larga.mkv"
+            "Activar motor para ver, 4K, 2,1 GB, 45 semillas, Prueba, Versión.larga.mkv"
         );
         assert!(name(&stream, Some(&Check::Failed), true).contains("no se pudo comprobar, Prueba"));
         stream.description = "Latino\nSubs: Spanish".into();

@@ -559,6 +559,7 @@ impl AddonsPanel {
             title: "Agregar addon",
             close_key: "addons/close",
             note: None,
+            inset: false,
         }
         .render(vec![body.into_any_element()], Self::close_add, cx);
         over_window(div().absolute().inset_0().child(panel), window)

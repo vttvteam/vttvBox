@@ -29,19 +29,58 @@ const NIGHT: [f32; 3] = [64., 64., 64.];
 /// Lo que se apagan los ojos cerrados.
 const DIM: f32 = 0.5;
 
-/// Las cinco partes de la fila: ancho del póster, en rem, y color. El del medio es el suyo.
-const POSTERS: [(f32, u32); 5] = [
-    (5.5, 0x1A1A1A),
-    (7., 0x222222),
-    (9., 0),
-    (7., 0x222222),
-    (5.5, 0x1A1A1A),
-];
-const GAP: f32 = 0.75;
-const WIDTH: f32 = 37.;
-const HEIGHT: f32 = 13.5;
-/// Lado de la mascota, en rem. Sobresale de su póster, que la recorta.
-const SIZE: f32 = 10.5;
+/// La fila de pósteres en la que asoma. Las medidas van en rem.
+#[derive(Clone, Copy)]
+pub(crate) struct Stage {
+    /// Ancho, alto y color de cada póster. El del medio es el suyo y lleva su propio color.
+    posters: &'static [(f32, f32, u32)],
+    gap: f32,
+    width: f32,
+    height: f32,
+    /// Lado de la mascota. Sobresale de su póster, que la recorta.
+    size: f32,
+    /// Cuánto baja respecto al centro de su póster.
+    drop: f32,
+    /// Radio de las esquinas, en píxeles.
+    radius: f32,
+    /// Su póster se apaga cuando duerme.
+    darkens: bool,
+}
+
+/// El de la pantalla sin catálogo (HU-146).
+pub(crate) const CATALOG: Stage = Stage {
+    posters: &[
+        (5.5, 8.25, 0x1A1A1A),
+        (7., 10.5, 0x222222),
+        (9., 13.5, 0),
+        (7., 10.5, 0x222222),
+        (5.5, 8.25, 0x1A1A1A),
+    ],
+    gap: 0.75,
+    width: 37.,
+    height: 13.5,
+    size: 10.5,
+    drop: 0.,
+    radius: 8.,
+    darkens: true,
+};
+
+/// El del panel sin fuentes (HU-150): tres pósteres y el suyo siempre amarillo.
+pub(crate) const PANEL: Stage = Stage {
+    posters: &[
+        (3.75, 5.375, 0x202020),
+        (6.5, 9.25, 0),
+        (3.75, 5.375, 0x202020),
+    ],
+    gap: 0.75,
+    width: 15.5,
+    height: 9.25,
+    size: 8.,
+    drop: 2.,
+    radius: 14.,
+    darkens: false,
+};
+
 /// Altura de los ojos en el dibujo: el parpadeo cierra hacia ahí.
 const EYES_AT: f32 = 0.45;
 
@@ -195,7 +234,7 @@ struct Pose {
 
 /// Lo que la mascota hace, desde cuándo y de dónde viene.
 #[derive(Debug)]
-pub(super) struct Mascot {
+pub(crate) struct Mascot {
     scene: Scene,
     entered: Instant,
     since: Instant,
@@ -330,14 +369,18 @@ impl Mascot {
             }
             Scene::Waiting | Scene::Typing(_) => {}
         }
-        pose.shift[1] += HEIGHT * (1. - settle(entered / 450.));
+        pose.shift[1] += CATALOG.height * (1. - settle(entered / 450.));
         pose.posters = [200., 100.].map(|delay| 1. - settle((entered - delay) / 300.));
         pose
     }
 }
 
 /// La fila de pósteres con la mascota en `scene`. `state` recuerda qué hacía.
-pub(super) fn mascot(state: Rc<RefCell<Option<Mascot>>>, scene: Scene) -> impl IntoElement {
+pub(crate) fn mascot(
+    state: Rc<RefCell<Option<Mascot>>>,
+    scene: Scene,
+    stage: Stage,
+) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, (), window, cx| {
@@ -353,17 +396,18 @@ pub(super) fn mascot(state: Rc<RefCell<Option<Mascot>>>, scene: Scene) -> impl I
                 }
                 mascot.pose(now)
             };
-            paint(bounds, &pose, window);
+            paint(bounds, &pose, &stage, window);
         },
     )
     .flex_none()
-    .w(rems(WIDTH))
-    .h(rems(HEIGHT))
+    .w(rems(stage.width))
+    .h(rems(stage.height))
 }
 
-fn paint(bounds: Bounds<Pixels>, pose: &Pose, window: &mut Window) {
+fn paint(bounds: Bounds<Pixels>, pose: &Pose, stage: &Stage, window: &mut Window) {
     let rem = window.rem_size();
-    let day = [0, 1, 2].map(|i| mix(DAY[i], NIGHT[i], pose.night) / 255.);
+    let night = if stage.darkens { pose.night } else { 0. };
+    let day = [0, 1, 2].map(|i| mix(DAY[i], NIGHT[i], night) / 255.);
     let amber = gpui::Rgba {
         r: day[0],
         g: day[1],
@@ -372,29 +416,31 @@ fn paint(bounds: Bounds<Pixels>, pose: &Pose, window: &mut Window) {
     };
     let mut x = bounds.left();
     let mut middle = bounds;
-    for (i, (width, color)) in POSTERS.into_iter().enumerate() {
-        let missing = match i {
-            0 | 4 => pose.posters[0],
-            1 | 3 => pose.posters[1],
-            _ => 0.,
+    let center = stage.posters.len() / 2;
+    for (i, &(width, height, color)) in stage.posters.iter().enumerate() {
+        // El par de fuera y el de dentro entran a destiempo.
+        let missing = match i.abs_diff(center) {
+            0 => 0.,
+            1 => pose.posters[1],
+            _ => pose.posters[0],
         };
-        let area = size(rem * width, rem * (width * 1.5));
+        let area = size(rem * width, rem * height);
         let top = bounds.top() + (bounds.size.height - area.height) / 2. + rem * (missing * 0.75);
         let poster = Bounds::new(point(x, top), area);
         let mut color = rgb(color);
         color.a = 1. - missing;
-        if i == 2 {
+        if i == center {
             (middle, color) = (poster, amber);
         }
-        window.paint_quad(fill(poster, color).corner_radii(px(8.)));
-        x += area.width + rem * GAP;
+        window.paint_quad(fill(poster, color).corner_radii(px(stage.radius)));
+        x += area.width + rem * stage.gap;
     }
     let Some(layers) = LAYERS.as_ref() else {
         return;
     };
-    let side = rem * SIZE;
+    let side = rem * stage.size;
     let corner = middle.center() - point(side / 2., side / 2.)
-        + point(rem * pose.shift[0], rem * pose.shift[1]);
+        + point(rem * pose.shift[0], rem * (pose.shift[1] + stage.drop));
     let whole = Bounds::new(corner, size(side, side));
     let eyes = Bounds::new(
         corner
@@ -430,7 +476,7 @@ mod tests {
         let start = Instant::now();
         let mascot = Mascot::new(Scene::Waiting, start);
         let pose = mascot.pose(start);
-        assert_eq!(pose.shift[1], HEIGHT, "empieza debajo de su póster");
+        assert_eq!(pose.shift[1], CATALOG.height, "empieza debajo de su póster");
         assert_eq!(pose.posters, [1., 1.]);
         assert_eq!(mascot.pose(after(start, 1500)).face, Face::Star);
         assert!(mascot.moving(after(start, 2800)));

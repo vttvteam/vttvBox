@@ -64,6 +64,31 @@ pub(crate) fn subtitles(
     source: &ReadSource,
     wanted: Option<Language>,
 ) -> Option<Label> {
+    let found = subtitle_languages(video, source, wanted)?;
+    let (text, spoken) = match found.first() {
+        Some(&first) => {
+            let (plus, more) = more(found.len() - 1);
+            (
+                format!("Sub. {}{plus}", code(first)),
+                format!("subtítulos en {}{more}", spoken(first)),
+            )
+        }
+        None => ("Sub.".into(), "subtítulos".into()),
+    };
+    Some(Label {
+        text,
+        spoken,
+        dubbed: false,
+    })
+}
+
+/// Los idiomas de subtítulos de una fuente, primero el que mejor sirve a `wanted`; vacío si trae
+/// alguno que no dice cuál es, y `None` si no se sabe de ninguno.
+pub(crate) fn subtitle_languages(
+    video: Option<&[Language]>,
+    source: &ReadSource,
+    wanted: Option<Language>,
+) -> Option<Vec<Language>> {
     let stream = &source.stream;
     let claimed = match video {
         // No trae ninguno: lo que diga el texto no vale.
@@ -84,21 +109,23 @@ pub(crate) fn subtitles(
         .filter_map(|subtitle| Language::of_track(Some(&subtitle.lang), None));
     let mut found = named(&claimed.into_iter().chain(external).collect::<Vec<_>>());
     sort(&mut found, wanted);
-    let (text, spoken) = match found.first() {
-        Some(&first) => {
-            let (plus, more) = more(found.len() - 1);
-            (
-                format!("Sub. {}{plus}", code(first)),
-                format!("subtítulos en {}{more}", spoken(first)),
-            )
-        }
-        None => ("Sub.".into(), "subtítulos".into()),
-    };
-    Some(Label {
-        text,
-        spoken,
-        dubbed: false,
-    })
+    Some(found)
+}
+
+/// Los idiomas de audio que se pueden nombrar, primero el que mejor sirve a `wanted`.
+pub(crate) fn ordered(found: &[Language], wanted: Option<Language>) -> Vec<Language> {
+    let mut named = named(found);
+    sort(&mut named, wanted);
+    named
+}
+
+/// El nombre corto de una celda o de un botón.
+pub(crate) fn short(language: Language) -> &'static str {
+    match language {
+        Language::SpanishLatam => "Latino",
+        Language::SpanishSpain => "España",
+        other => other.name().unwrap_or("Otro"),
+    }
 }
 
 /// Los que tienen nombre, sin repetir y sin el español sin precisar si ya se sabe cuál es.

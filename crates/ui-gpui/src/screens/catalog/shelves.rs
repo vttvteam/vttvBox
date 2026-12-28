@@ -143,6 +143,7 @@ impl CatalogView {
             title: "Catálogos",
             close_key: "catalogs/close",
             note: None,
+            inset: false,
         }
         .render(
             vec![fading_list(&scroll, list, cx).into_any_element()],

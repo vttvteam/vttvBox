@@ -1,7 +1,7 @@
 //! Catálogo que no se puede mostrar (HU-145): qué pasa y la acción que lo resuelve.
 
 use super::catalog::CatalogView;
-use super::mascot::{Scene, mascot};
+use super::mascot::{CATALOG, Scene, mascot};
 use crate::input::{self, Spot};
 use crate::movie_view::download::Downloads;
 use crate::shell::Destination;
@@ -171,7 +171,7 @@ impl CatalogView {
             .flex()
             .flex_col()
             .items_center()
-            .child(mascot(self.mascot.clone(), scene))
+            .child(mascot(self.mascot.clone(), scene, CATALOG))
             .child(
                 div()
                     .id("outage-text")

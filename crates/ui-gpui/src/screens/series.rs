@@ -8,7 +8,7 @@
 mod download;
 
 use crate::input::{self, Spot};
-use crate::movie_view::{Back, MovieView, OpenAddons, OpenTitle, PlaybackChanged, Watch};
+use crate::movie_view::{Back, MovieView, OpenAddons, OpenKey, OpenTitle, PlaybackChanged, Watch};
 use crate::player::view::PlayerView;
 use crate::screens::movie::{Controls, Detail, Show, back_link, runtime};
 use crate::theme;
@@ -32,6 +32,7 @@ use std::sync::Arc;
 
 impl EventEmitter<Back> for SeriesView {}
 impl EventEmitter<OpenAddons> for SeriesView {}
+impl EventEmitter<OpenKey> for SeriesView {}
 impl EventEmitter<PlaybackChanged> for SeriesView {}
 impl EventEmitter<OpenTitle> for SeriesView {}
 
@@ -441,6 +442,8 @@ impl SeriesView {
         .detach();
         cx.subscribe(&view, |_, _, _: &OpenAddons, cx| cx.emit(OpenAddons))
             .detach();
+        cx.subscribe(&view, |_, _, _: &OpenKey, cx| cx.emit(OpenKey))
+            .detach();
         cx.subscribe(&view, |this, _, _: &PlaybackChanged, cx| {
             this.asked = None;
             cx.emit(PlaybackChanged)
@@ -607,6 +610,7 @@ impl SeriesView {
                 title: "Temporadas",
                 close_key: "series/seasons/close",
                 note: None,
+                inset: false,
             }
             .render(
                 vec![fading_list(&self.seasons_scroll, list, cx).into_any_element()],

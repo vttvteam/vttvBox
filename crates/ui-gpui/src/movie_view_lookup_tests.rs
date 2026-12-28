@@ -296,7 +296,9 @@ fn each_addon_is_shown_when_it_answers_and_the_untouched_focus_stays_first(
     let last = it.row("source-1-1");
     it.advance(15);
     assert!(!it.painted("sources-more"));
-    assert_eq!(it.row("source-1-1"), last, "al irse el indicador");
+    // Al terminar, la tarjeta se lleva la primera fila y las demás suben ese alto (AD-199).
+    let (before, after) = (last.unwrap(), it.row("source-1-1").unwrap());
+    assert_eq!(before.top() - after.top(), before.size.height);
     assert!(!it.painted("sources-silent"));
     assert!(!it.painted("sources-error"));
 }

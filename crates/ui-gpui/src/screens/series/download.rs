@@ -199,6 +199,7 @@ impl SeriesView {
             title: "Descargar",
             close_key: "series/download/close",
             note: None,
+            inset: false,
         };
         Some(panel.render(body, Self::close_download, cx))
     }

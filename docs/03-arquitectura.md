@@ -259,3 +259,7 @@ Según ISO/IEC/IEEE 42010. La lista la propuso el asistente a partir de `00-cont
 - [AD-196](features/proveedor-de-metadatos/decisiones.md#ad-196-la-clave-también-se-pone-donde-falta) La clave también se pone donde falta
 - [AD-197](features/proveedor-de-metadatos/decisiones.md#ad-197-la-mascota-se-anima-por-capas-y-sin-dibujos-nuevos-por-fotograma) La mascota se anima por capas y sin dibujos nuevos por fotograma
 - [AD-198](features/proveedor-de-metadatos/decisiones.md#ad-198-la-interfaz-sigue-el-ajuste-de-animaciones-de-windows) La interfaz sigue el ajuste de animaciones de Windows
+- [AD-199](features/elegir-fuente/decisiones.md#ad-199-la-fuente-destacada-es-una-fila-más-con-forma-de-tarjeta) La fuente destacada es una fila más con forma de tarjeta
+- [AD-200](features/elegir-fuente/decisiones.md#ad-200-se-quita-el-aviso-del-motor-de-la-cabecera) Se quita el aviso del motor de la cabecera
+- [AD-201](features/elegir-fuente/decisiones.md#ad-201-el-filtro-de-resolución-no-se-guarda-y-sus-botones-pueden-pasar-de-línea) El filtro de resolución no se guarda y sus botones pueden pasar de línea
+- [AD-202](features/elegir-fuente/decisiones.md#ad-202-con-la-ventana-baja-el-botón-de-la-tarjeta-va-al-lado) Con la ventana baja, el botón de la tarjeta va al lado

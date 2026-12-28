@@ -134,12 +134,16 @@ pub fn downloads_folder(error: &StorageError) -> &'static str {
 pub fn streams(error: &StreamsError) -> &'static str {
     match error {
         StreamsError::Metadata(error) => metadata(error, SOURCES),
-        StreamsError::NoImdbId => "Los addons no reconocen este título. Prueba con otro.",
+        StreamsError::NoImdbId => NO_IMDB,
         _ => SOURCES,
     }
 }
 
-const SOURCES: &str = "No se pudieron cargar las fuentes. Inténtalo de nuevo en unos minutos.";
+/// El título no tiene con qué pedirlo a los addons.
+pub const NO_IMDB: &str = "Los addons no reconocen este título. Prueba con otro.";
+
+/// Cualquier otro fallo al pedir las fuentes.
+pub const SOURCES: &str = "No se pudieron cargar las fuentes. Inténtalo de nuevo en unos minutos.";
 
 /// Fallo al leer los addons instalados.
 pub const ADDONS: &str = "No se pudieron leer los addons. Reinicia vttvBox.";

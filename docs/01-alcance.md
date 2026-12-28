@@ -55,6 +55,8 @@ Corte `omitir-intros`, pedido y aprobado por el usuario el 2026-12-24: un botón
 
 Alcance pedido el 2026-12-27: descargar películas y series para verlas sin internet (RF-41). El usuario eligió empezar por las películas (HU-140 a HU-143, `docs/features/descarga-de-peliculas/`, aprobado) y seguir con las series en otro corte (HU-138, HU-139 y HU-144, `docs/features/descarga-de-series/`), cuyos detalles delegó en el asistente.
 
+Rediseño de «Elegir fuente», pedido y aprobado sobre maquetas el 2026-12-28: fuente destacada, tabla comparativa, filtro por resolución, estados de búsqueda y sin fuentes (RF-04.5 a RF-04.7, HU-147 a HU-150, `docs/features/elegir-fuente/`).
+
 ## Fuera del alcance
 
 - **Elementos de los mockups que nadie ha pedido** (2026-12-20): idioma de la interfaz, filtros avanzados y órdenes del catálogo distintos de "Más populares", avatares con imagen propia o incluida, el engranaje de ajustes del reproductor y la sección “Acerca de” en Configuración.

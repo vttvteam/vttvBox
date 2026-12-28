@@ -327,7 +327,7 @@ impl MovieView {
                 return;
             };
             let table = found.table(key, &self.checks);
-            let first = (table.rows.iter().take(TestCount::get(cx) as usize))
+            let first = (table.all().take(TestCount::get(cx) as usize))
                 .map(|source| source.stream.source.clone())
                 .collect();
             self.checks.first = Some((tab, first));

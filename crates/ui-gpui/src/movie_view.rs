@@ -13,6 +13,7 @@ use crate::player::next::{Departure, NextUp};
 use crate::player::progress::PlaybackProgress;
 use crate::player::view::{Episodes, PlayerAction, PlayerView};
 use crate::screens::library::{ActiveLibrary, DiscardSilent, Languages, SkipIntros};
+use crate::screens::mascot::Mascot;
 use crate::screens::movie::{Controls, Detail, Show, back_link};
 use crate::screens::sources::{self, StreamsState};
 use crate::torrent_panel::{Engine, TorrentPanel, category};
@@ -36,7 +37,9 @@ use gpui::{
     AnyWindowHandle, AsyncApp, ClickEvent, Context, Entity, EventEmitter, Image, Pixels,
     ScrollHandle, Task, WeakEntity, Window, div, prelude::*,
 };
+use std::cell::RefCell;
 use std::collections::HashSet;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 use upcoming::{Ahead, Found, Upcoming};
@@ -310,6 +313,10 @@ impl EventEmitter<Back> for MovieView {}
 pub(crate) struct OpenAddons;
 impl EventEmitter<OpenAddons> for MovieView {}
 
+/// Pide abrir la clave de TMDB en Configuración.
+pub(crate) struct OpenKey;
+impl EventEmitter<OpenKey> for MovieView {}
+
 /// Pide abrir «Descargas» en la biblioteca.
 pub(crate) struct OpenDownloads;
 impl EventEmitter<OpenDownloads> for MovieView {}
@@ -392,6 +399,10 @@ pub struct MovieView {
     tabs_scroll: ScrollHandle,
     /// Se ven los idiomas en lugar de las fuentes (AD-110).
     choosing: bool,
+    /// La resolución que se ve sola; no se guarda (AD-201).
+    resolution: Option<u16>,
+    /// La mascota del panel sin fuentes.
+    mascot: Rc<RefCell<Option<Mascot>>>,
     add_to: AddToPanel,
     detail: Detail,
     streams_scroll: ScrollHandle,
@@ -474,6 +485,8 @@ impl MovieView {
             tabs: Vec::new(),
             tabs_scroll: ScrollHandle::new(),
             choosing: false,
+            resolution: None,
+            mascot: Rc::default(),
             add_to: AddToPanel::default(),
             detail: Detail::new(),
             streams_scroll: ScrollHandle::new(),
@@ -621,6 +634,8 @@ impl MovieView {
         self.tabs.clear();
         self.tabs_scroll = ScrollHandle::new();
         self.choosing = false;
+        self.resolution = None;
+        self.mascot = Rc::default();
         self.streams_scroll = ScrollHandle::new();
         self.lookup.clear();
         self.query = None;
@@ -745,6 +760,8 @@ impl MovieView {
             last: self.last_source.clone(),
             discard: DiscardSilent::on(cx),
             download: self.download.map(|_| self.torrents_on(cx).is_some()),
+            resolution: self.resolution.filter(|_| self.download.is_none()),
+            searching: !self.unanswered.is_empty(),
         }
     }
 
@@ -757,6 +774,16 @@ impl MovieView {
             tab: self.tab.clone(),
         }
         .shown(self.language)
+    }
+
+    /// Deja solo las de una resolución, o todas. La lista vuelve arriba.
+    pub(crate) fn choose_resolution(&mut self, lines: Option<u16>, cx: &mut Context<Self>) {
+        if self.resolution != lines {
+            self.resolution = lines;
+            self.listing.reorder(cx.background_executor().now());
+            self.streams_scroll.set_offset(Default::default());
+            cx.notify();
+        }
     }
 
     /// Abre la lista de idiomas en lugar de la de fuentes.
@@ -901,9 +928,11 @@ impl MovieView {
         cx.emit(OpenAddons);
     }
 
-    /// «Activar» de la cabecera de fuentes: el mismo consentimiento que al elegir un torrent.
-    pub(crate) fn ask_engine(&mut self, cx: &mut Context<Self>) {
-        self.torrents.update(cx, |panel, cx| panel.ask(cx));
+    /// Cierra las fuentes y lleva a la clave de TMDB (CA-151.1).
+    pub(crate) fn go_to_key(&mut self, cx: &mut Context<Self>) {
+        self.upcoming = None;
+        self.close_sources(cx);
+        cx.emit(OpenKey);
     }
 
     /// Cierra lo último que se abrió del diálogo de fuentes: el menú de idiomas o el diálogo
@@ -1810,12 +1839,14 @@ impl Render for MovieView {
         };
         let key = self.table_key(cx);
         let (languages, tab, profile) = (key.languages, key.tab.clone(), key.profile);
+        let resolution = key.resolution;
         let searching = !self.unanswered.is_empty();
-        let (table, lead) = match &mut self.streams {
-            StreamsState::Ready(found) if self.sources_open => (
-                found.table(key, &self.checks),
-                sources::lead(&found.report, searching),
-            ),
+        let (table, answered) = match &mut self.streams {
+            StreamsState::Ready(found) if self.sources_open => {
+                let total = found.report.addons.len();
+                let answered = total.saturating_sub(self.unanswered.len());
+                (found.table(key, &self.checks), Some((answered, total)))
+            }
             _ => Default::default(),
         };
         let mut new: Vec<_> = (table.counts.iter())
@@ -1834,8 +1865,11 @@ impl Render for MovieView {
         let notice = self.download.is_none() && table.none_in(&tab, searching);
         let anchor = match &self.streams {
             StreamsState::Ready(_) if self.sources_open => self.listing.sync(
-                table.rows.iter().map(|source| source.id).collect(),
-                (table.slots(lead, notice), notice, table.failed()),
+                (
+                    table.card.as_ref().map(|(_, source)| source.id),
+                    table.rows.iter().map(|source| source.id).collect(),
+                ),
+                (table.slots(notice), notice, table.failed()),
                 &self.streams_scroll,
                 self.choosing,
                 window,
@@ -1845,7 +1879,7 @@ impl Render for MovieView {
         };
         let engine_on = *self.torrents.read(cx).engine() == Engine::On;
         let mut focused = None;
-        for source in &table.rows {
+        for source in table.all() {
             let id = source.id;
             if input::is_focused(&sources::row_key(id), window, cx) {
                 focused = Some(id);
@@ -1879,6 +1913,9 @@ impl Render for MovieView {
                 waiting: self.waiting.is_some(),
                 error: self.message.as_deref(),
                 download: self.download,
+                answered,
+                resolution,
+                mascot: &self.mascot,
             }
             .render(cx)
         });

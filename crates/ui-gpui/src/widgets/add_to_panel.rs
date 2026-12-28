@@ -352,6 +352,7 @@ impl Panel {
             title: "Agregar a",
             close_key: "add-to/close",
             note: None,
+            inset: false,
         }
         .render(content, move |view, cx| state(view).close(cx), cx);
         div()

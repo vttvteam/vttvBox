@@ -518,8 +518,8 @@ fn a_click_on_a_button_that_just_went_away_does_not_play(cx: &mut TestAppContext
     // En «Todas» la fila no cambia de sitio con el resultado.
     t.open(None, seven());
     t.asked(5);
-    let button = t.cx.debug_bounds("sources/check/0-0").unwrap().center();
-    t.answer('a', Ok(&["es-419"]));
+    let button = t.cx.debug_bounds("sources/check/0-1").unwrap().center();
+    t.answer('b', Ok(&["es-419"]));
     t.cx.simulate_click(button, Modifiers::default());
     assert!(!t.played());
     t.cx.executor().advance_clock(Duration::from_secs(1));
@@ -618,7 +618,7 @@ fn the_fastest_is_named_when_every_test_ends(cx: &mut TestAppContext) {
                 panic!("sin fuentes");
             };
             let table = found.table(key, &movie.checks);
-            let rows = table.rows.iter().filter(|row| row.fastest);
+            let rows = table.all().filter(|row| row.fastest);
             rows.map(|row| row.id).collect::<Vec<_>>()
         })
     };
@@ -645,7 +645,7 @@ fn sources_go_from_the_fastest_to_the_slowest(cx: &mut TestAppContext) {
             panic!("sin fuentes");
         };
         let table = found.table(key, &movie.checks);
-        table.rows.iter().map(|row| row.id.1).collect::<Vec<_>>()
+        table.all().map(|row| row.id.1).collect::<Vec<_>>()
     });
     // «f» tarda 100 ms; «b», 300; las demás, 1200 y conservan su orden. Sin probar: «k» y «l».
     assert_eq!(order, [5, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 0]);
@@ -666,7 +666,7 @@ fn silent_sources_kept_go_right_after_the_tested_ones(cx: &mut TestAppContext) {
                 panic!("sin fuentes");
             };
             let table = found.table(key, &movie.checks);
-            table.rows.iter().map(|row| row.id.1).collect::<Vec<_>>()
+            table.all().map(|row| row.id.1).collect::<Vec<_>>()
         })
     };
     t.cx.simulate_keystrokes("down");
@@ -882,7 +882,6 @@ fn downloads_test_twenty_sources_and_more_on_request(cx: &mut TestAppContext) {
 fn downloads_do_not_turn_the_engine_on(cx: &mut TestAppContext) {
     let mut t = setup(cx, false);
     open_download(&mut t, vec![source('a', "👤 9")]);
-    assert!(t.painted("sources-engine-off"));
     assert!(t.engine.tested.lock().unwrap().is_empty());
     t.turn_on();
     assert_eq!(t.tested(1), hashes("a"));

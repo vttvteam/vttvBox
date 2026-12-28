@@ -1039,3 +1039,32 @@ Con «Ventana aparte» se observaron además salto, cambio de la pista de audio 
 | HU-146 | CA-146.4: Dormida. | pass | 2026-12-28 | Observado en Windows con la compilación de desarrollo en una copia portable aislada: sin conexión quedó dormida, con su póster en gris. El paso de despierta a dormida lo cubre `it_falls_asleep_once`. |
 | HU-146 | CA-146.5: Movimiento reducido. | blocked | 2026-12-28 | Observado en Windows con la compilación de desarrollo en una copia portable aislada: con las animaciones de Windows apagadas, la mascota apareció ya en su sitio, no se movió al escribir ni al validar, y sin conexión salió dormida y en gris. Al rechazar TMDB una clave inventada cambió de cara sin moverse. Falta ver la aceptación de una clave con ese ajuste; `motion_follows_the_system_and_a_failed_read_changes_nothing`. |
 | HU-146 | CA-146.6: Quieta no pide fotogramas. | pass | 2026-12-28 | Observado en Windows con la compilación de desarrollo en una copia portable aislada: con el avatar de la barra apagado, Inicio con la mascota quieta usó 281 ms de procesador en 10 s; Buscar, 359 ms, y Rendimiento, 328 ms. Los fotogramas se comprueban en `it_peeks_in_greets_once_and_rests` y `every_scene_starts_where_the_last_one_was_and_ends_at_rest`. |
+
+## Elegir fuente (HU-147 a HU-151, AD-199 a AD-202)
+
+Observado en Windows con la compilación de desarrollo en una copia portable aislada y un addon local de prueba, con títulos inventados (2026-12-28). `cargo test --locked --workspace`, `clippy`, `doc` y `fmt` pasan; `cargo deny` y `cargo audit` no están instalados en este equipo.
+
+| Historia | Criterio | Resultado | Fecha | Observación |
+| --- | --- | --- | --- | --- |
+| HU-147 | CA-147.1: La tarjeta. | blocked | 2026-12-28 | «Respuesta más rápida» y «Primera de la lista», con «Reproducir» y «Activar motor y reproducir», y la fuente fuera de la tabla. Faltan «Última usada» y «Misma que el episodio anterior», que piden una reproducción previa, y ver el foco al abrir sin haber pulsado teclas. |
+| HU-147 | CA-147.2: Columnas. | blocked | 2026-12-28 | Las seis columnas, centradas y con una línea por fuente, con el motor apagado. Falta verlas con el motor encendido, que conecta a redes de torrents y pide permiso. |
+| HU-147 | CA-147.3: Audio, subtítulos y cifras. | pass | 2026-12-28 | Banderas con «Latino» y «Latino +1», subtítulos «ES, EN +2», «11,7 GB», «0,4 s» y «—» en lo que no se sabe. |
+| HU-147 | CA-147.4: Audio desconocido. | blocked | 2026-12-28 | Con el motor apagado, la celda es solo el icono. Faltan el botón, su texto al pasar el puntero y la comprobación, que piden el motor encendido. |
+| HU-147 | CA-147.5: Pie fijo. | pass | 2026-12-28 | El pie, siempre abajo, siguió a la fila con el foco del teclado y bajo el puntero, sin ninguna describió la de la tarjeta, y al desplazarlo se leyó el texto completo del addon. |
+| HU-147 | CA-147.6: Filas a la vista. | pass | 2026-12-28 | A 1280×720 en Escritorio, la tarjeta y cinco filas o más, también con la barra de teclas, y el borde de abajo difuminado. |
+| HU-147 | CA-147.7: Sin respuesta. | pass | 2026-12-28 | Un enlace caído apareció bajo «No respondieron» con su botón de volver a probar en Respuesta. |
+| HU-147 | CA-147.8: Lector de pantalla. | blocked | 2026-12-28 | Falta escucharlo con un lector de pantalla. |
+| HU-148 | CA-148.1: Resolución. | pass | 2026-12-28 | Botones «Todas», «4K», «1080p» y «720p»; al elegir uno cambiaron la tarjeta y la tabla, y al cerrar y abrir volvió «Todas». |
+| HU-148 | CA-148.2: Botón de idiomas. | blocked | 2026-12-28 | Bandera con «Latino» y «Latino +1», e «Idiomas» con todos. Falta oír su nombre accesible. |
+| HU-148 | CA-148.3: Lista de idiomas. | pass | 2026-12-28 | «Todos los idiomas» primero con su cuenta, «Por idioma» con casilla, bandera y cuenta, «Listo» abajo; al elegir «Todos» se desmarcaron los demás. |
+| HU-149 | CA-149.1: Sin respuestas. | pass | 2026-12-28 | Ondas, «Buscando fuentes», «0 de 3 addons respondieron», tres tramos, títulos, filas de carga y huecos de los filtros. |
+| HU-149 | CA-149.2: Primeras fuentes. | blocked | 2026-12-28 | La cabecera dijo «Buscando: 1 de 3 addons» con las filas reales. Las filas de carga quedaban fuera de la vista; falta verlas debajo con pocas fuentes. |
+| HU-149 | CA-149.3: Tarjeta mientras se busca. | blocked | 2026-12-28 | Sin fuente recordada siguió la espera. Falta el caso con fuente recordada. |
+| HU-149 | CA-149.4: Movimiento reducido. | blocked | 2026-12-28 | No se cambió el ajuste de animaciones de Windows. |
+| HU-150 | CA-150.1: La mascota. | pass | 2026-12-28 | Centrada entre dos pósteres vacíos, sobre póster amarillo en los tres casos, con título, frase y botones. |
+| HU-150 | CA-150.2: Sin fuentes. | blocked | 2026-12-28 | Con una película: «No hay fuentes», «3 addons respondieron. Ninguno tiene esta película.», «Reintentar» e «Ir a Fuentes». Falta el caso de un episodio. |
+| HU-150 | CA-150.3: Addons sin respuesta. | pass | 2026-12-28 | Con los tres addons devolviendo error: el título, la frase y «Reintentar». |
+| HU-150 | CA-150.4: Sin addons. | pass | 2026-12-28 | «Aún no tienes addons», su explicación e «Ir a Fuentes». |
+| HU-151 | CA-151.1: Clave de TMDB. | blocked | 2026-12-28 | Observado en la copia aislada: sin clave y con una clave inventada salieron «Falta la clave de TMDB» y «TMDB rechazó la clave», con su mascota, e «Ir a Catálogo» abrió Configuración → Catálogo. La clave que no se puede leer solo se comprobó en `each_failed_search_says_why_and_offers_one_action`, con el fallo puesto a mano. |
+| HU-151 | CA-151.2: Sin conexión u otro fallo. | blocked | 2026-12-28 | `each_failed_search_says_why_and_offers_one_action` comprueba las pantallas con el fallo puesto a mano. Falta provocarlo en la aplicación. |
+| HU-151 | CA-151.3: Título no reconocido. | blocked | 2026-12-28 | La misma prueba comprueba la pantalla y que «Cerrar» cierra. Falta un título que TMDB no identifique, con una clave válida. |
