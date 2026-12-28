@@ -396,17 +396,27 @@ fn the_list_cannot_be_scrolled_past_its_last_row(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     update_sources(&page, ready(vec![http(); 20]), cx);
     let list = cx.debug_bounds("sources-list").unwrap();
+    // Los fotogramas que la lista pide al pintar: las pruebas no tienen bucle.
+    let settle = |cx: &mut VisualTestContext| {
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.simulate_next_frame(cx);
+            });
+        }
+        cx.run_until_parked();
+    };
     let scroll = |pixels: f32, cx: &mut VisualTestContext| {
         cx.simulate_event(gpui::ScrollEvent {
             position: list.center(),
             delta: gpui::ScrollDelta::Pixels(point(px(0.), px(pixels))),
             ..Default::default()
         });
-        cx.run_until_parked();
+        settle(cx);
     };
     scroll(-200., cx);
     update_sources(&page, ready(vec![http(); 30]), cx);
-    cx.run_until_parked();
+    settle(cx);
     scroll(-20_000., cx);
     let last = cx.debug_bounds("source-0-29").unwrap();
     assert!(last.bottom() > list.top() && last.top() < list.bottom());
