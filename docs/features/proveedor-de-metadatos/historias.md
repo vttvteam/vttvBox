@@ -127,4 +127,4 @@ Como persona que se encuentra una pantalla sin catálogo, quiero que la mascota 
 - CA-146.5 Con el movimiento reducido del sistema solo cambian la cara y el color, sin esperas.
 - CA-146.6 Quieta no pide fotogramas.
 
-Estado: implementada, sin verificar (2026-12-28): falta CA-146.5 al rechazar y al aceptar una clave. Decisiones AD-197 y AD-198.
+Estado: implementada, sin verificar (2026-12-28): falta CA-146.5 al aceptar una clave. Decisiones AD-197 y AD-198.
