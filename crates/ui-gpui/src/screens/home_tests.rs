@@ -507,5 +507,7 @@ fn a_rejected_key_is_reported_even_with_a_saved_home(cx: &mut TestAppContext) {
         view.loaded(Err(MetadataError::Unauthorized), cx)
     });
     settle(cx);
-    assert!(painted("home/retry", cx));
+    // CA-145.3: se resuelve con otra clave, no repitiendo la petición.
+    assert!(cx.debug_bounds("outage-Rejected").is_some());
+    assert!(painted("settings/tmdb-key", cx) && !painted("home/retry", cx));
 }

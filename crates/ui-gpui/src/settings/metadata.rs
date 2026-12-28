@@ -2,17 +2,23 @@
 use crate::compose::{CREDENTIAL, Provided, ProviderSetup};
 use crate::input::{self, Spot};
 use crate::messages::VAULT;
+use crate::screens::mascot::Scene;
 use crate::theme;
 use crate::widgets::{
-    button::{button, confirm_button},
+    button::{button, confirm_button, ivory_button},
     collection_name,
     text_field::{Submit, TextField},
 };
 use gpui::{
-    Context, Div, Entity, EventEmitter, Task, Window, anchored, div, point, prelude::*, px,
+    Context, Div, Entity, EventEmitter, Task, Window, accesskit::Role, anchored, div, point,
+    prelude::*, px, rems,
 };
 
+/// Lo que se ve la mascota contenta antes de que entre el catálogo.
+const CELEBRATION: std::time::Duration = std::time::Duration::from_millis(600);
 const DIALOG: &str = "delete-key";
+/// Donde TMDB da las claves.
+const KEYS_PAGE: &str = "https://www.themoviedb.org/settings/api";
 
 /// Panel de la clave de TMDB (HU-123).
 pub struct MetadataPanel {
@@ -26,6 +32,10 @@ pub struct MetadataPanel {
     deleting: bool,
     /// El campo de la clave está a la vista.
     open: bool,
+    /// La clave valió y la mascota lo celebra antes de que entre el catálogo.
+    accepted: bool,
+    /// El campo se pinta en una pantalla sin catálogo.
+    inline: bool,
 }
 
 impl EventEmitter<Provided> for MetadataPanel {}
@@ -60,6 +70,8 @@ impl MetadataPanel {
         .detach();
         Self {
             open: false,
+            accepted: false,
+            inline: false,
             saved: false,
             deleting: false,
             field,
@@ -116,8 +128,19 @@ impl MetadataPanel {
                 }
             }
             .await;
+            let celebrates = this.update(cx, |this, cx| {
+                this.accepted = result.is_ok() && this.inline && !cx.reduce_motion();
+                if this.accepted {
+                    this.note = "Clave guardada.";
+                }
+                cx.notify();
+                this.accepted
+            });
+            if celebrates.unwrap_or(false) {
+                cx.background_executor().timer(CELEBRATION).await;
+            }
             this.update(cx, |this, cx| {
-                this.pending = None;
+                (this.pending, this.accepted) = (None, false);
                 match result {
                     Ok(provider) => {
                         this.saved = matches!(action, Action::Key);
@@ -203,8 +226,82 @@ impl MetadataPanel {
         self.setup.as_ref().is_some_and(|setup| setup.app_key)
     }
 
+    /// Qué hace la mascota mientras se pone la clave (HU-146).
+    pub(crate) fn scene(&self, cx: &gpui::App) -> Scene {
+        let typed = self.field.read(cx).text().chars().count();
+        if self.accepted {
+            Scene::Accepted
+        } else if self.pending.is_some() {
+            Scene::Checking
+        } else if typed > 0 {
+            Scene::Typing(typed)
+        } else if !self.note.is_empty() {
+            Scene::Refused
+        } else {
+            Scene::Waiting
+        }
+    }
+
+    /// El campo de la clave para una pantalla sin catálogo (HU-145), con el motivo debajo si no
+    /// vale. `save` es el texto del botón.
+    pub(crate) fn inline(&mut self, save: &'static str, cx: &mut Context<Self>) -> Div {
+        self.inline = true;
+        self.field
+            .update(cx, |field, _| (field.initial, field.tall) = (true, true));
+        let link = input::clickable(
+            theme::pointer(div().id("tmdb-keys-page"))
+                .role(Role::Link)
+                .aria_label("Conseguir una clave en TMDB")
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .text_sm()
+                .text_color(theme::accent())
+                .child("Conseguir una clave en TMDB"),
+            Spot::new("settings/tmdb-keys-page"),
+            cx,
+            |_, _, _, cx| cx.open_url(KEYS_PAGE),
+        );
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .child(div().w(rems(21.)).child(self.field.clone()))
+                    .child(input::clickable(
+                        ivory_button("settings/tmdb-confirm", save),
+                        Spot::new("settings/tmdb-confirm"),
+                        cx,
+                        |this, _, _, cx| this.apply(Action::Key, cx),
+                    )),
+            )
+            // Con su sitio reservado, el motivo no mueve el campo al salir.
+            .child(
+                div()
+                    .min_h(rems(1.5))
+                    .children((!self.note.is_empty()).then(|| {
+                        div()
+                            .id("tmdb-key-note")
+                            .role(Role::Status)
+                            .aria_label(self.note)
+                            .text_sm()
+                            .text_center()
+                            .child(self.note)
+                    })),
+            )
+            .child(link)
+    }
+
     /// El campo de la clave con sus botones.
-    fn key_form(&self, cx: &mut Context<Self>) -> Div {
+    fn key_form(&mut self, cx: &mut Context<Self>) -> Div {
+        self.inline = false;
+        self.field.update(cx, |field, _| field.tall = false);
         div()
             .self_stretch()
             .flex()
@@ -459,6 +556,32 @@ mod tests {
             assert_eq!(panel.read_with(cx, |panel, _| panel.saved), events == 1);
             // La clave no se queda en el campo.
             panel.read_with(cx, |panel, cx| assert_eq!(panel.field.read(cx).text(), ""));
+            let scene = panel.read_with(cx, |panel, cx| panel.scene(cx));
+            let expected = if events == 0 {
+                Scene::Refused
+            } else {
+                Scene::Waiting
+            };
+            assert_eq!(scene, expected);
         }
+
+        // CA-146.3: en una pantalla sin catálogo, la mascota lo celebra antes de que entre.
+        let scene = |cx: &gpui::VisualTestContext| panel.read_with(cx, |p, cx| p.scene(cx));
+        panel.update(cx, |panel, cx| {
+            panel.inline = true;
+            panel
+                .field
+                .update(cx, |field, cx| field.set_text("buena", cx));
+        });
+        assert_eq!(scene(cx), Scene::Typing(5));
+        panel.update(cx, |panel, cx| panel.apply(Action::Key, cx));
+        assert_eq!(scene(cx), Scene::Checking);
+        cx.run_until_parked();
+        assert_eq!(scene(cx), Scene::Accepted);
+        assert_eq!(seen[0].load(Ordering::SeqCst), 1, "aún no entra");
+        cx.executor().advance_clock(CELEBRATION);
+        cx.run_until_parked();
+        assert_eq!(seen[0].load(Ordering::SeqCst), 2);
+        assert_eq!(scene(cx), Scene::Waiting);
     }
 }

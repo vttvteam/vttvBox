@@ -34,7 +34,7 @@ use domain::{Profile, Title, TitleKind};
 use gpui::{
     Context, Div, Entity, EventEmitter, Image, ScrollHandle, Window, div, prelude::*, px, rems,
 };
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -97,6 +97,8 @@ pub struct CatalogView {
     addons: Entity<AddonsPanel>,
     /// Panel del proveedor de metadatos, en Configuración.
     pub(crate) metadata: Entity<settings::metadata::MetadataPanel>,
+    /// La mascota de las pantallas sin catálogo.
+    pub(super) mascot: Rc<RefCell<Option<super::mascot::Mascot>>>,
     /// Sección Almacenamiento de Configuración.
     pub(crate) storage: Entity<settings::storage::StoragePanel>,
     /// Almacenamiento está a la vista: al entrar se mide otra vez (HU-137).
@@ -193,6 +195,8 @@ impl CatalogView {
                 .with_profile(profiles, &profile)
         });
         let metadata = cx.new(|cx| settings::metadata::MetadataPanel::new(setup, cx));
+        // Su campo también se pinta en las pantallas sin catálogo (HU-145).
+        cx.observe(&metadata, |_, _, cx| cx.notify()).detach();
         let (addons, streams, settings, progress) = match store {
             Ok(store) => (
                 Ok(store.addons),
@@ -259,6 +263,7 @@ impl CatalogView {
             discover,
             addons,
             metadata,
+            mascot: Rc::default(),
             storage,
             storage_shown: false,
             home_scroll: ScrollHandle::new(),
@@ -447,7 +452,7 @@ impl CatalogView {
 
     /// Elegir un destino de la barra cierra la ficha abierta (CA-09.3). El foco se queda en el
     /// elemento de la barra que se eligió: el origen de la ficha ya no tiene a dónde volver.
-    fn go(&mut self, to: Destination, cx: &mut Context<Self>) {
+    pub(super) fn go(&mut self, to: Destination, cx: &mut Context<Self>) {
         // Un episodio abierto también dejó su ficha en la pila de foco.
         if matches!(&self.opened, Some(Opened::Series(series)) if series.read(cx).has_episode()) {
             input::forget_screen(cx);
@@ -1066,6 +1071,94 @@ mod tests {
         cx.update(|window, cx| {
             assert!(input::is_focused(key, window, cx), "foco esperado: {key}");
         });
+    }
+
+    /// CA-145.1 y CA-145.5: la clave se pone en cualquiera de las pantallas del catálogo.
+    #[gpui::test]
+    fn without_a_key_every_catalog_screen_asks_for_one(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.bind_keys(input::actions::bindings()));
+        let missing = || crate::messages::NO_KEY.to_owned();
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let services = Services {
+                catalog: Err(missing()),
+                discover: Err(missing()),
+                store: Err("sin almacén".into()),
+                search: Err(missing()),
+                player: Err("sin reproductor".into()),
+                torrents: Err("sin motor".into()),
+            };
+            let profile = Profile {
+                id: domain::ProfileId(1),
+                name: "Ana".into(),
+                preferences: Default::default(),
+            };
+            CatalogView::new(services, profile, cx)
+        });
+        cx.run_until_parked();
+        focused("settings/tmdb-key", cx);
+        cx.simulate_accessibility_activation();
+        for screen in ["home", "movies", "series", "search"] {
+            click(&format!("shell/{screen}"), cx);
+            cx.run_until_parked();
+            for key in ["tmdb-key", "tmdb-confirm", "tmdb-keys-page"] {
+                assert!(painted(&format!("settings/{key}"), cx), "{key} en {screen}");
+            }
+            assert!(cx.debug_bounds("outage-NoKey").is_some());
+            let (names, _) = cx.update(|window, _| input::accessible_for_test(window));
+            assert!(
+                names
+                    .iter()
+                    .any(|name| name.ends_with("Input Tu clave de TMDB")),
+                "{names:?}"
+            );
+        }
+        assert!(!painted("search/field", cx) && !painted("catalog/movie/genre/all", cx));
+        // Con las flechas, que es lo mismo que hace el mando.
+        cx.update(|window, cx| input::focus_for_test("settings/tmdb-key", window, cx));
+        cx.simulate_keystrokes("down");
+        focused("settings/tmdb-keys-page", cx);
+        cx.simulate_keystrokes("up right");
+        cx.update(|window, cx| input::focus_for_test("settings/tmdb-confirm", window, cx));
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(
+            view.read_with(cx, |view, _| view.destination),
+            Destination::Search
+        );
+    }
+
+    #[gpui::test]
+    fn offline_the_library_is_one_step_away(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.bind_keys(input::actions::bindings()));
+        let (view, cx) = cx.add_window_view(catalog(0));
+        view.update(cx, |view, cx| {
+            view.state = State::Failed(crate::messages::OFFLINE.into());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        click("outage/library", cx);
+        assert_eq!(
+            view.read_with(cx, |view, _| view.destination),
+            Destination::Library
+        );
+        cx.update(|_, cx| {
+            assert!(!input::is_painted_for_test(
+                "library/downloads/1/cancel",
+                cx
+            ))
+        });
+
+        // CA-145.7: con algo descargado va directo a «Descargas».
+        cx.update(|_, cx| {
+            let store = Arc::new(crate::screens::outage::OneFilm);
+            let links = Arc::new(infra_addons::StremioAddons);
+            let downloads = application::ManageDownloads::new(store, links).unwrap();
+            cx.set_global(crate::movie_view::download::Downloads(downloads));
+        });
+        click("shell/home", cx);
+        click("outage/library", cx);
+        cx.run_until_parked();
+        cx.update(|_, cx| assert!(input::is_painted_for_test("library/downloads/1/cancel", cx)));
     }
 
     #[gpui::test]

@@ -1,5 +1,5 @@
 > Estado: aprobado
-> Última actualización: 2026-12-25
+> Última actualización: 2026-12-28
 > Modo: new-feature
 
 # HU-46 Elegir proveedor de metadatos
@@ -86,3 +86,45 @@ Como espectador quiero abrir la aplicación y ver el catálogo en español sin c
 - CA-123.8 La clave no está en ningún archivo versionado ni aparece en el registro de la aplicación.
 
 Estado: implementada, sin verificar (2026-12-25): falta observar los criterios `blocked` de `docs/04-calidad.md`. Decisión AD-168.
+
+# HU-145 Resolver un catálogo que no se puede mostrar
+
+Cubre: RF-42.
+
+Como persona que abre vttvBox sin catálogo disponible, quiero saber qué falta y resolverlo ahí mismo.
+
+**Diseño aprobado (2026-12-28).** Sustituye a la caja con borde de error. Va centrado en la pantalla: una fila simétrica de cinco pósteres vacíos con la mascota en el del medio, un título, una frase y la acción. Sin conexión o sin respuesta, la mascota sale apagada, en gris.
+
+| Situación | Título | Acción |
+| --- | --- | --- |
+| Falta la clave | Añade tu clave de TMDB | Campo de la clave, «Guardar clave» y enlace para conseguir una |
+| TMDB rechaza la clave | TMDB rechazó la clave | El mismo campo, con «Cambiar clave» |
+| Sin conexión | Sin conexión | «Reintentar» e «Ir a Biblioteca» |
+| TMDB no responde | TMDB no responde | «Reintentar» |
+
+- CA-145.1 Sin clave, Inicio muestra el campo para añadirla y el enlace para conseguirla.
+- CA-145.2 Una clave válida carga el catálogo sin reiniciar. Una inválida muestra el motivo junto al campo.
+- CA-145.3 Cada una de las otras tres situaciones muestra su título y su acción.
+- CA-145.4 «Continuar viendo» se mantiene debajo si hay contenido empezado.
+- CA-145.5 Películas, Series y Buscar usan el mismo diseño.
+- CA-145.6 Todo funciona con teclado y lector de pantalla.
+- CA-145.7 Sin conexión y con algo descargado en la aplicación, el segundo botón es «Ir a Descargas» y abre esa pestaña. Pedido por el usuario el 2026-12-28.
+
+Estado: implementada, sin verificar (2026-12-28): faltan CA-145.3 con TMDB sin responder y CA-145.6 con el Narrador. Decisión AD-196.
+
+# HU-146 Una mascota que acompaña lo que pasa
+
+Cubre: RF-42.
+
+Como persona que se encuentra una pantalla sin catálogo, quiero que la mascota reaccione a lo que hago para saber de un vistazo cómo va.
+
+**Diseño aprobado (2026-12-28), con una maqueta animada.** El cuerpo es siempre el del icono y solo cambian los ojos. Cada gesto se ve una vez y termina quieto.
+
+- CA-146.1 Al entrar, la mascota asoma desde abajo, los pósteres aparecen de dentro afuera, pone ojos de estrella con un salto y vuelve a su cara.
+- CA-146.2 Al escribir mira al campo y sigue el texto. Al validar mira a los lados.
+- CA-146.3 Si la clave se rechaza, pone cara traviesa y niega. Si se acepta, pone ojos de corazón y salta antes de que entre el catálogo, que espera 0,6 s.
+- CA-146.4 Sin conexión o sin respuesta, su póster se apaga y se queda dormida.
+- CA-146.5 Con el movimiento reducido del sistema solo cambian la cara y el color, sin esperas.
+- CA-146.6 Quieta no pide fotogramas.
+
+Estado: implementada, sin verificar (2026-12-28): falta CA-146.5 al rechazar y al aceptar una clave. Decisiones AD-197 y AD-198.

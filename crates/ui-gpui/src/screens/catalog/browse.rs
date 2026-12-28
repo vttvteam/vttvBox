@@ -5,6 +5,7 @@
 
 use super::CatalogView;
 use crate::input::{self, Spot, nav::Dir};
+use crate::screens::outage::{Outage, centered};
 use crate::theme;
 use crate::widgets::button::{RING_ROOM, button};
 use crate::widgets::poster_card::{self, Card, Picture, poster_card};
@@ -162,10 +163,7 @@ fn retry_button(kind: TitleKind, cx: &mut Context<CatalogView>) -> impl IntoElem
         button("retry", "Reintentar", theme::surface_2()),
         Spot::new(format!("catalog/{id}/retry")),
         cx,
-        move |this, _: &ClickEvent, _, cx| {
-            this.browse_mut(kind).status = Status::Idle;
-            cx.notify();
-        },
+        move |this, _: &ClickEvent, _, cx| this.retry_page(kind, cx),
     )
 }
 
@@ -504,24 +502,30 @@ impl CatalogView {
             .into_any_element()
     }
 
+    fn retry_page(&mut self, kind: TitleKind, cx: &mut Context<Self>) {
+        self.browse_mut(kind).status = Status::Idle;
+        cx.notify();
+    }
+
     /// Mensaje en lugar de la rejilla: carga, error con reintento o vacío con salida.
     fn browse_message(&self, kind: TitleKind, card: f32, cx: &mut Context<Self>) -> AnyElement {
         let (id, _) = names(kind);
         let browse = self.browse_ref(kind);
         let panel = div().flex().flex_col().items_start().gap_3();
         match &browse.status {
-            Status::Failed(message) => panel
-                .child(
-                    div()
-                        .p_4()
-                        .rounded_md()
-                        .bg(theme::surface_2())
-                        .border_1()
-                        .border_color(theme::error())
-                        .child(message.clone()),
-                )
-                .child(retry_button(kind, cx))
-                .into_any_element(),
+            Status::Failed(message) => {
+                let outage = match Outage::of(message) {
+                    Outage::Silent if browse.catalog.is_some() => Outage::AddonSilent,
+                    outage => outage,
+                };
+                let retry = self.discover.is_ok().then(|| {
+                    let spot = Spot::new(format!("catalog/{id}/retry"));
+                    let again =
+                        move |this: &mut Self, cx: &mut Context<Self>| this.retry_page(kind, cx);
+                    (spot, again)
+                });
+                centered(&browse.scroll, self.outage(outage, retry, cx))
+            }
             _ if browse.next.is_none() => {
                 let panel = panel.child(match browse.catalog {
                     Some(_) => "Este catálogo no tiene títulos que se puedan abrir.",
@@ -563,6 +567,11 @@ impl CatalogView {
     ) -> AnyElement {
         self.ask_genres(kind, cx);
         self.ask_catalogs(kind, cx);
+        // Sin proveedor se sabe ya: al pedir la página saldría un fotograma tarde.
+        if let Err(message) = &self.discover {
+            let message = message.clone();
+            self.browse_mut(kind).status = Status::Failed(message);
+        }
         let (id, heading) = names(kind);
         let rem = f32::from(window.rem_size());
         let browse = self.browse_ref(kind);
@@ -700,7 +709,13 @@ impl CatalogView {
                 .child(watch)
                 .into_any_element()
         };
-        let chips = self.genre_chips(kind, cx);
+        // Si no cargó nada, «Todo» sería un filtro sin nada que filtrar.
+        let browse = self.browse_ref(kind);
+        let bare = len == 0
+            && browse.genres.is_empty()
+            && browse.catalog.is_none()
+            && matches!(browse.status, Status::Failed(_));
+        let chips = (!bare).then(|| self.genre_chips(kind, cx));
         self.browse_mut(kind).focused_row = focused_row;
         if more {
             self.fetch_page(Feed::Grid(kind), cx);
@@ -722,7 +737,7 @@ impl CatalogView {
                     .child(theme::screen_title(heading))
                     .children(self.catalog_button(kind, cx)),
             )
-            .child(chips)
+            .children(chips)
             .child(body)
             .children(self.catalog_panel(kind, window, cx))
             .into_any_element()

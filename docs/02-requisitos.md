@@ -1,5 +1,5 @@
 > Estado: aprobado
-> Última actualización: 2026-12-27
+> Última actualización: 2026-12-28
 > Modo: new-project
 
 # Requisitos
@@ -228,6 +228,11 @@ Cada perfil conserva sus ajustes para todos sus vídeos. Los cambios en el repro
 
 La persona debe poder descargar películas y series de las fuentes de sus addons, conocer el tamaño antes de empezar y ver sin conexión, desde Biblioteca, lo que guardó dentro de la aplicación. Las películas también se pueden guardar en una carpeta que elija.
 Fuente: petición del usuario (2026-12-27). Primero las películas (`docs/features/descarga-de-peliculas/`) y después las series.
+
+### RF-42: Resolver un catálogo que no se puede mostrar
+
+Cuando el catálogo no se puede mostrar, la pantalla debe decir por qué y ofrecer ahí mismo la acción que lo resuelve: poner una clave, cambiarla o reintentar.
+Fuente: petición del usuario (2026-12-28).
 
 ## No funcionales
 

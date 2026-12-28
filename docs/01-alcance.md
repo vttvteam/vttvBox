@@ -45,7 +45,7 @@ Alcance pedido el 2026-12-24: espacio para imágenes dentro de Almacenamiento (H
 
 Alcance pedido el 2026-12-24: probar las primeras fuentes de la lista y apartar las que no responden, apagado por defecto (RF-35, HU-122, `docs/features/prueba-de-fuentes/`). El 2026-12-26 se añadió elegir adónde van las que no responden (HU-124).
 
-Alcance pedido y aprobado el 2026-12-28: restablecer un perfil y borrar todos los datos desde Almacenamiento (RF-39, HU-135 y HU-136, `docs/features/ubicacion-de-los-archivos/`), y ver cuánto ocupa la aplicación (RF-40, HU-137).
+Alcance pedido y aprobado el 2026-12-28: restablecer un perfil y borrar todos los datos desde Almacenamiento (RF-39, HU-135 y HU-136, `docs/features/ubicacion-de-los-archivos/`), y ver cuánto ocupa la aplicación (RF-40, HU-137). El mismo día aprobó resolver en la propia pantalla un catálogo que no se puede mostrar (RF-42, HU-145 y HU-146, `docs/features/proveedor-de-metadatos/`).
 
 Aprobado el 2026-12-24 y todavía sin hacer: medir y reducir lo que gasta dibujar la interfaz (HU-110 a HU-114, `docs/features/optimizacion-del-dibujo/`), y ver el vídeo con la mejor calidad que permita cada equipo y sistema (HU-115 a HU-118 y tres cortes posteriores, `docs/features/calidad-de-video/`).
 

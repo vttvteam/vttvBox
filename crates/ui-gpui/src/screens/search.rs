@@ -3,9 +3,9 @@
 //! en `CatalogView`, así que sobreviven a abrir una ficha y volver.
 
 use super::catalog::CatalogView;
+use super::outage::{Outage, centered};
 use crate::input::{self, Spot};
 use crate::theme;
-use crate::widgets::button::button;
 use crate::widgets::button::{RING_ROOM, icon_button};
 use crate::widgets::icon;
 use crate::widgets::osk::{self, Key, osk};
@@ -211,6 +211,22 @@ impl CatalogView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if let State::Failed(message) = &self.search.state {
+            let outage = Outage::of(message);
+            // Sin clave no hay nada que buscar: solo queda ponerla.
+            if outage.wants_key() {
+                let retry = None::<(Spot, fn(&mut Self, &mut Context<Self>))>;
+                let content = self.outage(outage, retry, cx);
+                return div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(theme::screen_title("Buscar"))
+                    .child(centered(&self.search.scroll, content))
+                    .into_any_element();
+            }
+        }
         // En escritorio el teclado en pantalla solo sale si lo último fue un mando.
         let keys_shown = television || input::help_state(cx).0.is_some();
         if !keys_shown && input::focused(window, cx).is_some_and(|k| k.starts_with("osk/")) {
@@ -284,27 +300,18 @@ impl CatalogView {
             State::Done(titles) if titles.is_empty() => {
                 note(format!("Sin resultados para «{}».", search.query)).into_any_element()
             }
-            State::Failed(message) => div()
-                .flex()
-                .flex_col()
-                .items_start()
-                .gap_3()
-                .child(
-                    div()
-                        .p_4()
-                        .rounded_md()
-                        .bg(theme::surface_2())
-                        .border_1()
-                        .border_color(theme::error())
-                        .child(message.clone()),
-                )
-                .child(input::clickable(
-                    button("search-retry", "Reintentar", theme::surface_2()),
-                    Spot::new("search/retry"),
-                    cx,
-                    |this, _: &ClickEvent, _, cx| this.search.run(cx),
-                ))
-                .into_any_element(),
+            State::Failed(message) => {
+                let retry = search.engine.is_ok().then(|| {
+                    let again = |this: &mut Self, cx: &mut Context<Self>| this.search.run(cx);
+                    (Spot::new("search/retry"), again)
+                });
+                let content = self.outage(Outage::of(message), retry, cx);
+                match side {
+                    true => centered(&search.scroll, content),
+                    // Debajo del campo se desplaza la pantalla entera.
+                    false => content.pt_6().into_any_element(),
+                }
+            }
             State::Done(titles) => {
                 let mut rows = Vec::new();
                 for (row, chunk) in titles.chunks(cols).enumerate() {

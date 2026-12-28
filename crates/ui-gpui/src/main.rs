@@ -8,6 +8,8 @@ mod messages;
 mod movie_view;
 /// Reproductor en pantalla: controles, pistas, carga y paso al episodio siguiente.
 mod player;
+#[cfg(target_os = "windows")]
+mod reduced_motion;
 mod screens;
 mod settings;
 mod shell;
@@ -85,7 +87,11 @@ fn main() {
                 input::gamepad::start(_window, cx);
                 video_window::attach(_window);
             }
-            cx.new(|cx| AppRoot::new(services, library, open_store, cx))
+            cx.new(|cx| {
+                #[cfg(target_os = "windows")]
+                reduced_motion::follow(_window, cx);
+                AppRoot::new(services, library, open_store, cx)
+            })
         });
         cx.spawn(async move |cx| {
             if let Err(error) = window.await {

@@ -7,6 +7,7 @@ use super::browse::{Browse, Feed, Status};
 use super::{CatalogView, State, release};
 use crate::input::{self, Spot};
 use crate::movie_view::MovieView;
+use crate::screens::outage::Outage;
 use crate::theme;
 use crate::widgets::button::named;
 use crate::widgets::button::{RING_ROOM, button, glass_button, primary_button};
@@ -323,11 +324,19 @@ impl CatalogView {
                 );
             }
             State::Failed(message) => {
-                let message = message.clone();
+                let retry = (self.service.is_some())
+                    .then(|| (Spot::new("home/retry").initial(), Self::start_load));
+                let outage = self.outage(Outage::of(message), retry, cx);
                 body = body.child(
                     rows()
-                        .pt(rems(6.))
-                        .child(self.offline(message, cx))
+                        .map(|rows| match resume_row {
+                            Some(_) => rows.pt(rems(6.)),
+                            // Sola, en el centro de lo que deja la barra.
+                            None => (rows.min_h(viewport.height).justify_center())
+                                .pt(rems(4.25))
+                                .pb_12(),
+                        })
+                        .child(outage)
                         .children(resume_row),
                 );
             }
@@ -940,30 +949,6 @@ impl CatalogView {
         cx.background_executor()
             .spawn(async move { service.save_home(&home) })
             .detach();
-    }
-
-    /// Sin conexión: el mensaje y Reintentar; el resto de la aplicación sigue funcionando.
-    fn offline(&self, message: String, cx: &mut Context<Self>) -> Div {
-        let retry = self.service.is_some().then(|| {
-            input::clickable(
-                button("home-retry", "Reintentar", theme::surface_2()),
-                Spot::new("home/retry").initial(),
-                cx,
-                |this, _, _, cx| this.start_load(cx),
-            )
-        });
-        div()
-            .p_4()
-            .flex()
-            .flex_col()
-            .items_start()
-            .gap_3()
-            .rounded_md()
-            .bg(theme::surface_2())
-            .border_1()
-            .border_color(theme::error())
-            .child(message)
-            .children(retry)
     }
 
     /// La portada: la foto a todo el ancho bajo el oscurecido y, encima, título, datos,

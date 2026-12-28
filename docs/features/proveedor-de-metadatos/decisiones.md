@@ -1,5 +1,5 @@
 > Estado: aprobado
-> Última actualización: 2026-12-25
+> Última actualización: 2026-12-28
 > Modo: new-feature
 
 # AD-81 Cinemeta y TMDB opcional
@@ -182,3 +182,34 @@ Pedida por el usuario el 2026-12-25: quitar Cinemeta por completo, usar TMDB por
 ### Atribución
 
 «Acerca de» muestra el logotipo de TMDB y el aviso con la redacción de sus términos. Cambia lo que decía AD-39 sobre no incluir el logotipo: los términos exigen usarlo y su página de atribución publica los archivos.
+
+# AD-196 La clave también se pone donde falta
+
+Aprobada por el usuario el 2026-12-28 con la maqueta y la historia HU-145.
+
+- Que falte la clave es un paso pendiente y no un error: deja de mostrarse en rojo y se resuelve en la misma pantalla. Configuración → Catálogo se conserva para cambiarla o quitarla.
+- Inicio, Películas, Series y Buscar usan el mismo campo que Configuración, con su validación y su almacén de credenciales. No hay un segundo camino para guardar la clave.
+- La situación se deduce del mensaje que ya llevan los servicios. Un motivo sin pantalla propia se trata como falta de respuesta.
+- Si el almacén de credenciales no se puede leer, se muestra el campo con ese motivo.
+- El catálogo de un addon que falla no se atribuye a TMDB: dice que el catálogo no responde.
+- Se descartó un asistente de primer uso: repetiría la misma pregunta en otro sitio.
+
+# AD-197 La mascota se anima por capas y sin dibujos nuevos por fotograma
+
+Aprobada por el usuario el 2026-12-28 con la maqueta y la historia HU-146.
+
+- El cuerpo y los ojos se separan por color al abrir la aplicación, a partir de los iconos de `assets/icons/mango/`. Se mueven y se cierran al pintar.
+- La cara dormida es un dibujo nuevo con el mismo cuerpo: `assets/icons/mango/dormida/`. El usuario eligió la variante B de tres.
+- Los gestos acompañan a un texto que ya dice lo mismo. La mascota no informa sola.
+- La espera de 0,6 s al aceptar la clave solo existe en las pantallas sin catálogo. En Configuración el cambio es inmediato.
+- Se descartó un vídeo o un GIF: pesan más, no pueden cambiar a medio gesto y no respetan el movimiento reducido.
+
+# AD-198 La interfaz sigue el ajuste de animaciones de Windows
+
+Pedida por el usuario el 2026-12-28 al verificar CA-146.5: la aplicación no leía el ajuste y se animaba siempre.
+
+- Con «Efectos de animación» apagado en Windows, la aplicación activa el movimiento reducido de GPUI. Lo siguen la mascota, el avatar de la barra y las transiciones que ya lo consultaban.
+- Se lee al abrir la ventana y cada vez que gana o pierde el foco. Si no se puede leer, queda como estaba.
+- En Linux y macOS no se lee: la interfaz se anima como antes.
+- No completa HU-34: siguen sin existir la opción propia de la aplicación y el corte de todas las animaciones. El latido de las pantallas de carga, por ejemplo, continúa.
+- No añade dependencias: usa la biblioteca de Windows que ya tenía la aplicación.

@@ -275,10 +275,11 @@ impl Render for AppRoot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::compose::StoreServices;
+    use crate::compose::{ProviderSetup, StoreServices};
+    use crate::shell::Destination;
     use application::{
-        ManageAddons, ManageProfiles, ManageSettings, MediaSource, TorrentEngine, TorrentError,
-        Torrents,
+        BrowseCatalog, ManageAddons, ManageProfiles, ManageSettings, MediaSource, TorrentEngine,
+        TorrentError, Torrents,
     };
     use domain::TorrentFile;
     use gpui::{InputEvent, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};
@@ -433,18 +434,17 @@ mod tests {
         }
     }
 
-    #[gpui::test]
-    fn changing_the_key_keeps_the_place_and_drops_late_answers(cx: &mut TestAppContext) {
-        use crate::compose::ProviderSetup;
-        use crate::settings::Section;
-        use crate::shell::Destination;
+    use named::Named;
+
+    /// Proveedor cuyos títulos llevan un nombre fijo, para saber de quién son.
+    mod named {
         use application::{
-            BrowseCatalog, CatalogPage, CatalogProvider, Genre, LinkProbe, MetadataError,
-            MetadataProvider, SearchError, SearchFilter, SearchProvider, SpeedSample,
+            CatalogPage, CatalogProvider, Genre, LinkProbe, MetadataError, MetadataProvider,
+            SearchError, SearchFilter, SearchProvider, SpeedSample,
         };
         use domain::{Episode, Title, TitleDetails, TitleKind};
 
-        struct Named(&'static str);
+        pub struct Named(pub &'static str);
         impl MetadataProvider for Named {
             fn list(&self, kind: TitleKind) -> Result<Vec<Title>, MetadataError> {
                 Ok(vec![Title {
@@ -505,7 +505,11 @@ mod tests {
                 Err(MetadataError::Unavailable(String::new()))
             }
         }
+    }
 
+    #[gpui::test]
+    fn changing_the_key_keeps_the_place_and_drops_late_answers(cx: &mut TestAppContext) {
+        use crate::settings::Section;
         let database = Arc::new(SqliteStore::open(Path::new(":memory:")).unwrap());
         let next = ProviderSetup::new(database).bundle(Arc::new(Named("Nuevo")));
         let mut services = services(&["Ana"]);
@@ -535,6 +539,46 @@ mod tests {
             assert!(view.featured_names().iter().all(|name| name == "Nuevo"));
         });
         cx.update(|window, cx| assert!(input::is_focused("settings/metadata", window, cx)));
+    }
+
+    /// CA-145.2: la clave puesta en Inicio lo carga ahí mismo.
+    #[gpui::test]
+    fn a_key_saved_from_home_loads_it_without_restarting(cx: &mut TestAppContext) {
+        let database = Arc::new(SqliteStore::open(Path::new(":memory:")).unwrap());
+        let next = ProviderSetup::new(database).bundle(Arc::new(Named("Nuevo")));
+        let mut services = services(&["Ana"]);
+        services.catalog = Err(crate::messages::NO_KEY.into());
+        let (app, cx) = open(services, cx);
+        app.update(cx, |app, cx| {
+            app.enter(
+                domain::Profile {
+                    id: domain::ProfileId(1),
+                    name: "Ana".into(),
+                    preferences: Default::default(),
+                },
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| assert!(input::is_focused("settings/tmdb-key", window, cx)));
+        app.update(cx, |app, cx| {
+            let view = app.catalog.clone().unwrap();
+            view.read(cx)
+                .metadata
+                .clone()
+                .update(cx, |_, cx| cx.emit(Ok(next)));
+        });
+        cx.run_until_parked();
+        let view = app.read_with(cx, |app, _| app.catalog.clone().unwrap());
+        view.read_with(cx, |view, _| {
+            assert!(view.place().0 == Destination::Home);
+            assert!(view.featured_names().iter().all(|name| name == "Nuevo"));
+            assert!(!view.featured_names().is_empty());
+        });
+        cx.update(|window, cx| {
+            assert!(!input::is_painted_for_test("settings/tmdb-key", cx));
+            assert!(input::is_focused("home/play", window, cx));
+        });
     }
 
     /// Motor que solo recuerda si está encendido.

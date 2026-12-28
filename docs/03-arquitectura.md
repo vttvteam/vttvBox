@@ -256,3 +256,6 @@ Según ISO/IEC/IEEE 42010. La lista la propuso el asistente a partir de `00-cont
 - [AD-193](features/descarga-de-peliculas/decisiones.md#ad-193-el-estado-va-en-la-base-de-datos-y-el-vídeo-en-download) El estado va en la base de datos y el vídeo en `download`
 - [AD-194](features/descarga-de-peliculas/decisiones.md#ad-194-el-reproductor-lee-los-archivos-locales-a-través-de-la-aplicación) El reproductor lee los archivos locales a través de la aplicación
 - [AD-195](features/descarga-de-peliculas/decisiones.md#ad-195-la-prueba-de-una-fuente-dice-también-su-tamaño-y-si-es-hls) La prueba de una fuente dice también su tamaño y si es HLS
+- [AD-196](features/proveedor-de-metadatos/decisiones.md#ad-196-la-clave-también-se-pone-donde-falta) La clave también se pone donde falta
+- [AD-197](features/proveedor-de-metadatos/decisiones.md#ad-197-la-mascota-se-anima-por-capas-y-sin-dibujos-nuevos-por-fotograma) La mascota se anima por capas y sin dibujos nuevos por fotograma
+- [AD-198](features/proveedor-de-metadatos/decisiones.md#ad-198-la-interfaz-sigue-el-ajuste-de-animaciones-de-windows) La interfaz sigue el ajuste de animaciones de Windows
