@@ -8,15 +8,15 @@
 
 1. HU-140: responde la mayor duda, si se puede saber qué responde y cuánto pesa, sin escribir nada en el disco.
 2. HU-141: necesita la fuente elegida en HU-140.
-3. HU-135: necesita archivos terminados por HU-141.
-4. HU-136: añade a la lectura de archivos de HU-135 la espera por lo que aún no llega.
+3. HU-142: necesita archivos terminados por HU-141.
+4. HU-143: añade a la lectura de archivos de HU-142 la espera por lo que aún no llega.
 
 Después, el corte `descarga-de-series`, ya aprobado en líneas generales por el usuario (2026-12-27): solo dentro de la aplicación, con toda la serie marcada y opción de elegir temporadas, la fuente más parecida que responda en cada episodio con aviso de los que falten, y el peso total. Se documenta al terminar este.
 
 ## Dependencias
 
 - [AD-190](../streams-por-torrent/decisiones.md#ad-190-las-descargas-que-pide-la-persona-se-conservan-al-cerrar-el-torrent): permite conservar los torrents que se piden descargar.
-- [Decisiones de arquitectura](decisiones.md) AD-184 a AD-186, AD-191 y AD-192, aprobadas. HU-140 usa AD-186; HU-141, AD-184, AD-191 y AD-192; HU-135 y HU-136, AD-185.
+- [Decisiones de arquitectura](decisiones.md) AD-191 a AD-195, aprobadas. HU-140 usa AD-195; HU-141, AD-191 a AD-193; HU-142 y HU-143, AD-194.
 
 ## Fuera de este corte
 

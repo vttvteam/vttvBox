@@ -1,4 +1,4 @@
-//! Con qué fuente se descarga cada episodio de una serie (HU-137, AD-188).
+//! Con qué fuente se descarga cada episodio de una serie (HU-144, AD-188).
 
 use crate::{ListStreams, ReadSource, SourceProbe, StreamsReport, Torrents};
 use domain::{Episode, Language, Stream, StreamSource, Title};
@@ -33,7 +33,7 @@ pub struct SeriesPlan {
 }
 
 /// Busca para cada episodio de `rest` la fuente más parecida a la de `chosen` que responda y no
-/// sea HLS (CA-137.3). Sin `torrents` no usa ninguno. `each` recibe el tamaño de cada episodio
+/// sea HLS (CA-144.3). Sin `torrents` no usa ninguno. `each` recibe el tamaño de cada episodio
 /// resuelto, o `None` si falta. Bloquea; con `stop` acaba antes y lo que quede cuenta como que
 /// falta.
 pub fn plan_series(
@@ -229,7 +229,7 @@ mod tests {
         }
     }
 
-    /// CA-137.3 y CA-137.4: la primera que responde y no es HLS, y se sabe cuáles faltan.
+    /// CA-144.3 y CA-144.4: la primera que responde y no es HLS, y se sabe cuáles faltan.
     #[test]
     fn each_episode_takes_the_first_source_that_answers() {
         let find = |episode: &Episode| match episode.number {
@@ -274,7 +274,7 @@ mod tests {
         assert_eq!(told.into_inner(), 3);
     }
 
-    /// CA-137.6: un torrent sin índice daría siempre el mismo vídeo.
+    /// CA-144.6: un torrent sin índice daría siempre el mismo vídeo.
     #[test]
     fn two_episodes_never_take_the_same_file() {
         let probe = |_: &StreamSource| Some(SourceProbe::default());
@@ -294,7 +294,7 @@ mod tests {
         assert_eq!((pack.found.len(), pack.missing.len()), (3, 0));
     }
 
-    /// CA-137.3: primero el mismo torrent, después el idioma y después la resolución.
+    /// CA-144.3: primero el mismo torrent, después el idioma y después la resolución.
     #[test]
     fn the_most_similar_source_goes_first() {
         let list = vec![

@@ -367,11 +367,11 @@ pub struct MovieView {
     download: Option<download::Download>,
     /// Se eligió qué descargar y falta decir dónde (HU-141).
     saving: Option<download::Saving>,
-    /// Los episodios de una serie que se van a descargar juntos (HU-137).
+    /// Los episodios de una serie que se van a descargar juntos (HU-144).
     batch: Option<Vec<Episode>>,
     /// La búsqueda de sus fuentes.
     planning: Option<batch::Planning>,
-    /// La descarga que se reproduce desde el disco, en lugar de una fuente (HU-135).
+    /// La descarga que se reproduce desde el disco, en lugar de una fuente (HU-142).
     film: Option<i64>,
     /// Idioma del audio del perfil, leído al abrir las fuentes (HU-64). Con «Idioma original»
     /// es el del título, y sigue vacío si no se sabe.

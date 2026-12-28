@@ -81,7 +81,7 @@ pub struct SeriesView {
     /// que se reproduce algo.
     asked: Option<(u16, u16)>,
     add_to: AddToPanel,
-    /// Las temporadas que se van a descargar, con su panel abierto (HU-137).
+    /// Las temporadas que se van a descargar, con su panel abierto (HU-144).
     download: Option<download::Choice>,
     /// Episodio abierto, que ocupa el lugar de la ficha.
     episode: Option<Entity<MovieView>>,

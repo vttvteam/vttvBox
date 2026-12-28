@@ -244,12 +244,12 @@ Según ISO/IEC/IEEE 42010. La lista la propuso el asistente a partir de `00-cont
 - [AD-181](features/prioridades-de-idiomas/decisiones.md#ad-181-ordenar-audios-con-subtítulos-propios) Ordenar audios con subtítulos propios
 - [AD-182](features/menu-de-reproduccion/decisiones.md#ad-182-mostrar-un-selector-por-ajuste-de-vídeo) Mostrar un selector por ajuste de vídeo
 - [AD-183](features/menu-de-reproduccion/decisiones.md#ad-183-compactar-los-límites-de-transferencia) Compactar los límites de transferencia
-- [AD-184](features/descarga-de-peliculas/decisiones.md#ad-184-el-estado-va-en-la-base-de-datos-y-el-vídeo-en-download) El estado va en la base de datos y el vídeo en `download`
-- [AD-185](features/descarga-de-peliculas/decisiones.md#ad-185-el-reproductor-lee-los-archivos-locales-a-través-de-la-aplicación) El reproductor lee los archivos locales a través de la aplicación
-- [AD-186](features/descarga-de-peliculas/decisiones.md#ad-186-la-prueba-de-una-fuente-dice-también-su-tamaño-y-si-es-hls) La prueba de una fuente dice también su tamaño y si es HLS
 - [AD-187](features/interfaz-adaptativa/decisiones.md#ad-187-el-anillo-de-foco-lleva-siempre-una-línea-oscura-por-dentro) El anillo de foco lleva siempre una línea oscura por dentro
 - [AD-188](features/descarga-de-series/decisiones.md#ad-188-la-fuente-de-cada-episodio-se-decide-en-application-antes-de-descargar) La fuente de cada episodio se decide en `application` antes de descargar
 - [AD-189](features/descarga-de-series/decisiones.md#ad-189-un-episodio-es-una-descarga-más-con-su-temporada-y-su-número) Un episodio es una descarga más, con su temporada y su número
 - [AD-190](features/streams-por-torrent/decisiones.md#ad-190-las-descargas-que-pide-la-persona-se-conservan-al-cerrar-el-torrent) Las descargas que pide la persona se conservan al cerrar el torrent
 - [AD-191](features/descarga-de-peliculas/decisiones.md#ad-191-la-cola-vive-en-application-y-cada-adaptador-descarga-lo-suyo) La cola vive en `application` y cada adaptador descarga lo suyo
 - [AD-192](features/descarga-de-peliculas/decisiones.md#ad-192-cada-torrent-que-se-descarga-va-en-una-sesión-aparte-y-a-un-archivo-completo) Cada torrent que se descarga va en una sesión aparte y a un archivo completo
+- [AD-193](features/descarga-de-peliculas/decisiones.md#ad-193-el-estado-va-en-la-base-de-datos-y-el-vídeo-en-download) El estado va en la base de datos y el vídeo en `download`
+- [AD-194](features/descarga-de-peliculas/decisiones.md#ad-194-el-reproductor-lee-los-archivos-locales-a-través-de-la-aplicación) El reproductor lee los archivos locales a través de la aplicación
+- [AD-195](features/descarga-de-peliculas/decisiones.md#ad-195-la-prueba-de-una-fuente-dice-también-su-tamaño-y-si-es-hls) La prueba de una fuente dice también su tamaño y si es HLS

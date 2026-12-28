@@ -6,7 +6,7 @@
 
 ## HU-140: Elegir qué fuente descargar
 
-Cubre: RF-39.1.
+Cubre: RF-41.1.
 
 **Historia.** Como espectador, quiero ver solo las fuentes que funcionan y cuánto pesan, para no empezar una descarga que no avanza o que no me cabe.
 
@@ -25,7 +25,7 @@ Cubre: RF-39.1.
 
 ## HU-141: Guardar la película
 
-Cubre: RF-39.2, RF-39.3.
+Cubre: RF-41.2, RF-41.3.
 
 **Historia.** Como espectador, quiero elegir dónde se guarda y controlar la descarga, para usar mi disco y mi conexión cuando me convenga.
 
@@ -48,41 +48,41 @@ Cubre: RF-39.2, RF-39.3.
 
 **Estado.** implementada, sin verificar (2026-12-27): falta observar los criterios `blocked` de `docs/04-calidad.md`.
 
-## HU-135: Ver las películas descargadas sin internet
+## HU-142: Ver las películas descargadas sin internet
 
-Cubre: RF-39.4.
+Cubre: RF-41.4.
 
 **Historia.** Como espectador, quiero abrir desde Biblioteca lo que descargué, para verlo sin conexión.
 
 **Criterios de aceptación.**
 
-1. CA-135.1: Sin conexión, la aplicación abre y «Descargas» muestra las películas terminadas con póster, título, año y tamaño, y el espacio total que ocupan.
-2. CA-135.2: Sin conexión, elegir una la reproduce, con salto a cualquier punto y con sus pistas de audio y de subtítulos.
-3. CA-135.3: Los subtítulos externos que se ofrecerían al reproducirla con conexión se guardan con la película y se pueden elegir sin ella. Si no se pudieron obtener, la película se guarda igual.
-4. CA-135.4: El progreso se guarda por perfil, y al volver a abrirla ofrece continuar.
-5. CA-135.5: Las descargas terminadas y en curso se ven en todos los perfiles.
-6. CA-135.6: En la ficha de una película ya descargada, el botón de descarga aparece marcado y lleva a «Descargas». Reproducir sigue abriendo las fuentes.
-7. CA-135.7: «Borrar descarga» pide confirmación, dice cuánto espacio libera y borra solo la carpeta de esa película. No quita su progreso ni sus listas.
-8. CA-135.8: Si el archivo ya no está en el disco, la película lo dice y ofrece quitarla de la lista. La aplicación sigue funcionando.
-9. CA-135.9: Lo guardado con «Elegir carpeta…» sale de «Descargas» al terminar, tras decir en qué carpeta quedó: se quita con «Quitar de la lista» o al cerrar la aplicación, sin tocar el archivo.
-10. CA-135.10: Cada descarga terminada tiene «Abrir carpeta», que abre su carpeta en el explorador del sistema.
+1. CA-142.1: Sin conexión, la aplicación abre y «Descargas» muestra las películas terminadas con póster, título, año y tamaño, y el espacio total que ocupan.
+2. CA-142.2: Sin conexión, elegir una la reproduce, con salto a cualquier punto y con sus pistas de audio y de subtítulos.
+3. CA-142.3: Los subtítulos externos que se ofrecerían al reproducirla con conexión se guardan con la película y se pueden elegir sin ella. Si no se pudieron obtener, la película se guarda igual.
+4. CA-142.4: El progreso se guarda por perfil, y al volver a abrirla ofrece continuar.
+5. CA-142.5: Las descargas terminadas y en curso se ven en todos los perfiles.
+6. CA-142.6: En la ficha de una película ya descargada, el botón de descarga aparece marcado y lleva a «Descargas». Reproducir sigue abriendo las fuentes.
+7. CA-142.7: «Borrar descarga» pide confirmación, dice cuánto espacio libera y borra solo la carpeta de esa película. No quita su progreso ni sus listas.
+8. CA-142.8: Si el archivo ya no está en el disco, la película lo dice y ofrece quitarla de la lista. La aplicación sigue funcionando.
+9. CA-142.9: Lo guardado con «Elegir carpeta…» sale de «Descargas» al terminar, tras decir en qué carpeta quedó: se quita con «Quitar de la lista» o al cerrar la aplicación, sin tocar el archivo.
+10. CA-142.10: Cada descarga terminada tiene «Abrir carpeta», que abre su carpeta en el explorador del sistema.
 
 **Estado.** implementada, sin verificar (2026-12-27): falta observar los criterios `blocked` de `docs/04-calidad.md`.
 
-## HU-136: Ver una película mientras se descarga
+## HU-143: Ver una película mientras se descarga
 
-Cubre: RF-39.5.
+Cubre: RF-41.5.
 
 **Historia.** Como espectador, quiero empezar a ver la película sin esperar a que termine la descarga, para no perder tiempo.
 
 **Criterios de aceptación.**
 
-1. CA-136.1: En «Descargas», una película en curso tiene «Reproducir». Antes de empezar avisa de que la descarga puede tardar más y la reproducción puede ir peor, con pausas o cortes. Ofrece «Reproducir» y «Cancelar».
-2. CA-136.2: Al aceptar, la película se reproduce desde lo que se está descargando, sin bajarla por segunda vez, y la descarga continúa. Al cerrar el reproductor, la descarga sigue.
-3. CA-136.3: Si la reproducción alcanza lo recibido, espera con el indicador de carga de siempre y continúa sola cuando llegan más datos.
-4. CA-136.4: En un torrent se puede saltar a una parte no recibida: esa parte se pide primero. En una fuente directa solo se salta dentro de lo recibido, y la aplicación lo dice.
-5. CA-136.5: Si el archivo no se puede abrir hasta estar completo, la aplicación lo dice y la descarga sigue.
-6. CA-136.6: Si la descarga está en pausa, detenida o en espera, «Reproducir» no aparece hasta que vuelva a estar en curso.
-7. CA-136.7: Si la descarga termina durante la reproducción, esta sigue sin cortes y el archivo queda completo.
+1. CA-143.1: En «Descargas», una película en curso tiene «Reproducir». Antes de empezar avisa de que la descarga puede tardar más y la reproducción puede ir peor, con pausas o cortes. Ofrece «Reproducir» y «Cancelar».
+2. CA-143.2: Al aceptar, la película se reproduce desde lo que se está descargando, sin bajarla por segunda vez, y la descarga continúa. Al cerrar el reproductor, la descarga sigue.
+3. CA-143.3: Si la reproducción alcanza lo recibido, espera con el indicador de carga de siempre y continúa sola cuando llegan más datos.
+4. CA-143.4: En un torrent se puede saltar a una parte no recibida: esa parte se pide primero. En una fuente directa solo se salta dentro de lo recibido, y la aplicación lo dice.
+5. CA-143.5: Si el archivo no se puede abrir hasta estar completo, la aplicación lo dice y la descarga sigue.
+6. CA-143.6: Si la descarga está en pausa, detenida o en espera, «Reproducir» no aparece hasta que vuelva a estar en curso.
+7. CA-143.7: Si la descarga termina durante la reproducción, esta sigue sin cortes y el archivo queda completo.
 
 **Estado.** implementada, sin verificar (2026-12-27): falta observar los criterios `blocked` de `docs/04-calidad.md`.

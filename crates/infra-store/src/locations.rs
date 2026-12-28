@@ -25,7 +25,7 @@ const OURS: &str = "vttvBox.txt";
 const OURS_TEXT: &str =
     "vttvBox guarda aquí imágenes y vídeo temporal, y los borra solo. No guardes nada aquí.\n";
 const IMAGES: &str = "images";
-/// Películas que la persona pidió guardar. Va con los datos: no se borra sola (AD-184).
+/// Películas que la persona pidió guardar. Va con los datos: no se borra sola (AD-193).
 const FILMS: &str = "download";
 const TORRENTS: &str = "torrents";
 /// Carpeta elegida para lo descargado, en la tabla de preferencias.

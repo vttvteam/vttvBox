@@ -1,5 +1,5 @@
 //! Pestaña «Descargas»: el avance de cada una y sus botones (CA-141.5), y las terminadas, que se
-//! ven sin internet (HU-135) o mientras se descargan (HU-136). Los episodios de una serie van
+//! ven sin internet (HU-142) o mientras se descargan (HU-143). Los episodios de una serie van
 //! juntos en su fila (HU-138).
 
 use super::{ActiveLibrary, CatalogView, Library, Tab, openable};
@@ -572,7 +572,7 @@ impl Library {
         cx.notify();
     }
 
-    /// Avisa de lo que cuesta ver una película mientras se descarga (CA-136.1).
+    /// Avisa de lo que cuesta ver una película mientras se descarga (CA-143.1).
     pub(super) fn watch_dialog(&self, cx: &mut Context<CatalogView>) -> Option<AnyElement> {
         let (id, name, window) = self.downloads.watch.as_ref()?;
         let (id, window) = (*id, *window);
@@ -825,7 +825,7 @@ impl SeriesState {
     }
 }
 
-/// Cuántas películas y series hay en la aplicación y cuánto ocupan (CA-135.1).
+/// Cuántas películas y series hay en la aplicación y cuánto ocupan (CA-142.1).
 fn total_text(list: &[DownloadStatus], missing: &HashSet<i64>) -> Option<String> {
     let done: Vec<_> = (list.iter().map(|status| &status.download))
         .filter(|of| of.state == DownloadState::Done && of.folder.is_none())

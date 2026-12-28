@@ -6,13 +6,13 @@
 
 ## Orden
 
-1. HU-137: responde la mayor duda, si de una fuente elegida se puede llegar a las de los demás episodios, sin escribir nada en el disco.
-2. HU-138: necesita los episodios y fuentes que encuentra HU-137.
+1. HU-144: responde la mayor duda, si de una fuente elegida se puede llegar a las de los demás episodios, sin escribir nada en el disco.
+2. HU-138: necesita los episodios y fuentes que encuentra HU-144.
 3. HU-139: necesita archivos terminados por HU-138.
 
 ## Dependencias
 
-- La cola, el disco y la lectura de `descarga-de-peliculas` (AD-184 a AD-186, AD-191 y AD-192).
+- La cola, el disco y la lectura de `descarga-de-peliculas` (AD-191 a AD-195).
 - [AD-128](../interfaz-adaptativa/decisiones.md#ad-128-seguir-con-la-misma-fuente-al-cambiar-de-episodio): la regla que ya decide con qué fuente se sigue en otro episodio.
 - [Decisiones de este corte](decisiones.md): AD-188 y AD-189.
 

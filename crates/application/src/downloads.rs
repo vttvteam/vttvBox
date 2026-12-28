@@ -150,7 +150,7 @@ pub struct DownloadStatus {
     pub restarted: bool,
 }
 
-/// Lo que acompaña a una película para verla sin internet (CA-135.1, CA-135.3).
+/// Lo que acompaña a una película para verla sin internet (CA-142.1, CA-142.3).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Extras {
     /// Imagen del póster.
@@ -159,7 +159,7 @@ pub struct Extras {
     pub subtitles: Vec<ExternalSubtitle>,
 }
 
-/// Puerto donde se guardan las descargas: su lista y sus archivos (AD-184).
+/// Puerto donde se guardan las descargas: su lista y sus archivos (AD-193).
 pub trait DownloadStore: Send + Sync {
     /// Las guardadas, en el orden en que se pidieron: completas o en pausa. Olvida las completas
     /// que fueron a una carpeta de la persona.
@@ -213,7 +213,7 @@ pub trait DownloadStore: Send + Sync {
     fn delete(&self, download: &Download) -> Result<(), DownloadError>;
     /// El vídeo de una descarga terminada, si sigue en el disco.
     fn file(&self, download: &Download) -> Option<PathBuf>;
-    /// Abre para leer el vídeo de una descarga, también si está incompleto (AD-185).
+    /// Abre para leer el vídeo de una descarga, también si está incompleto (AD-194).
     ///
     /// # Errors
     ///
@@ -467,11 +467,11 @@ pub struct OpenFilm {
     pub source: Box<dyn MediaSource>,
     /// Los subtítulos que se guardaron con ella.
     pub subtitles: Vec<ExternalSubtitle>,
-    /// Hasta dónde se puede saltar, si llega en orden y aún no terminó (CA-136.4).
+    /// Hasta dónde se puede saltar, si llega en orden y aún no terminó (CA-143.4).
     pub received: Option<Received>,
 }
 
-/// Un vídeo que se lee mientras se descarga (AD-185). Lo que falta se espera; al completarse se
+/// Un vídeo que se lee mientras se descarga (AD-194). Lo que falta se espera; al completarse se
 /// lee solo del archivo.
 struct Arriving {
     file: Box<dyn MediaSource>,
@@ -565,7 +565,7 @@ const fn index_ahead(at: u64, received: u64, size: u64) -> bool {
 }
 
 /// Si un archivo que llega en orden se puede abrir con sus primeros `received` bytes. Un MP4 con el
-/// índice detrás del vídeo, no (CA-136.5).
+/// índice detrás del vídeo, no (CA-143.5).
 fn opens_early(file: &mut dyn MediaSource, received: u64) -> io::Result<bool> {
     let mut at = 0_u64;
     loop {
@@ -793,7 +793,7 @@ impl ManageDownloads {
         Ok(())
     }
 
-    /// Borra una película terminada dentro de la aplicación, con su carpeta (CA-135.7).
+    /// Borra una película terminada dentro de la aplicación, con su carpeta (CA-142.7).
     ///
     /// # Errors
     ///
@@ -806,7 +806,7 @@ impl ManageDownloads {
         })
     }
 
-    /// Quita de la lista una terminada, sin borrar su vídeo si aparece (CA-135.8, CA-135.9).
+    /// Quita de la lista una terminada, sin borrar su vídeo si aparece (CA-142.8, CA-142.9).
     ///
     /// # Errors
     ///
@@ -835,7 +835,7 @@ impl ManageDownloads {
         self.0.store.file(&download)
     }
 
-    /// Las terminadas cuyo archivo ya no está (CA-135.8). Toca el disco.
+    /// Las terminadas cuyo archivo ya no está (CA-142.8). Toca el disco.
     pub fn missing(&self) -> Vec<i64> {
         let mut done = lock(&self.0.queue).items.clone();
         done.retain(|of| of.state == DownloadState::Done && self.0.store.file(of).is_none());
@@ -1265,7 +1265,7 @@ mod tests {
         assert_eq!(*t.disk.discarded.lock().unwrap(), [1]);
     }
 
-    /// CA-135.7 y CA-135.9: borrar solo vale para las terminadas, y nunca en una carpeta ajena.
+    /// CA-142.7 y CA-142.9: borrar solo vale para las terminadas, y nunca en una carpeta ajena.
     #[test]
     fn only_a_finished_film_of_the_app_loses_its_folder() {
         let t = bench();
@@ -1377,7 +1377,7 @@ mod tests {
         Box::new(Bytes(io::Cursor::new(data.to_vec())))
     }
 
-    /// CA-136.3 y CA-136.7: espera por lo que falta y, al completarse, lee del archivo.
+    /// CA-143.3 y CA-143.7: espera por lo que falta y, al completarse, lee del archivo.
     #[test]
     fn a_film_being_downloaded_waits_for_what_is_missing() {
         let progress = Arc::new(Progress::new(0, Some(6), |_, _| {}));
@@ -1446,7 +1446,7 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::Interrupted);
     }
 
-    /// CA-136.5: el índice de un MP4 puede ir detrás del vídeo.
+    /// CA-143.5: el índice de un MP4 puede ir detrás del vídeo.
     #[test]
     fn an_mp4_with_its_index_at_the_end_does_not_open_early() {
         let mp4 = |second: &[u8; 4]| {

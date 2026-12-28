@@ -43,7 +43,7 @@ impl Downloads {
     }
 }
 
-/// Si esa película ya está descargada dentro de la aplicación (CA-135.6).
+/// Si esa película ya está descargada dentro de la aplicación (CA-142.6).
 pub(super) fn in_app(title: &Title, cx: &App) -> bool {
     Downloads::get(cx).is_some_and(|downloads| {
         downloads.list().iter().any(|status| {
@@ -289,7 +289,7 @@ impl MovieView {
     }
 
     /// Baja el póster y los subtítulos que se ofrecerían con conexión y los guarda con la película
-    /// (CA-135.3). Un fallo solo se registra: la película se descarga igual.
+    /// (CA-142.3). Un fallo solo se registra: la película se descarga igual.
     fn keep_extras(&self, id: i64, cx: &mut Context<Self>) {
         let (Some(saving), Some(downloads)) = (&self.saving, Downloads::get(cx)) else {
             return;
@@ -343,8 +343,8 @@ impl MovieView {
             .detach();
     }
 
-    /// Reproduce una película descargada, sin conexión (HU-135), o la que se está descargando
-    /// (HU-136). `art` es la foto de la pantalla
+    /// Reproduce una película descargada, sin conexión (HU-142), o la que se está descargando
+    /// (HU-143). `art` es la foto de la pantalla
     /// de apertura.
     pub(crate) fn play_film(
         &mut self,

@@ -1,4 +1,4 @@
-//! Elegir las temporadas que se descargan (CA-137.1, CA-137.2). La fuente se elige después, en el
+//! Elegir las temporadas que se descargan (CA-144.1, CA-144.2). La fuente se elige después, en el
 //! panel del primer episodio.
 
 use super::{Load, SeriesView, error_box, season_label};

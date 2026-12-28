@@ -66,7 +66,7 @@ impl PlaybackProgress {
         }
     }
 
-    /// Olvida dónde retomar si es después de `limit`, y dice si lo hizo (CA-136.4).
+    /// Olvida dónde retomar si es después de `limit`, y dice si lo hizo (CA-143.4).
     pub fn drop_resume_after(&mut self, limit: f64) -> bool {
         self.resume.take_if(|position| *position > limit).is_some()
     }

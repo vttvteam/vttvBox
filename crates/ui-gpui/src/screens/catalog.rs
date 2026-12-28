@@ -578,7 +578,7 @@ impl CatalogView {
     }
 
     /// Reproduce una película o un episodio, descargado o en curso; al salir se vuelve a
-    /// «Descargas» (CA-135.2).
+    /// «Descargas» (CA-142.2).
     pub(super) fn play_download(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         if let Err(why) = &self.player {
             self.library.download_failed(why.clone());

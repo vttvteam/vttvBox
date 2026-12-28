@@ -122,7 +122,7 @@ async fn release(session: &Arc<Session>, handle: &Arc<ManagedTorrent>) {
 }
 
 /// El vídeo leído mientras se baja: la posición de lectura decide qué piezas se piden primero
-/// (AD-185). Se usa desde hilos que no son del runtime, así que `block_on` es válido.
+/// (AD-194). Se usa desde hilos que no son del runtime, así que `block_on` es válido.
 struct LiveFile {
     runtime: Handle,
     stream: Box<dyn ReadSeek>,
@@ -215,7 +215,7 @@ impl Video {
                 }
                 if stats.finished {
                     progress.advance(self.size);
-                    // Antes de quitar el torrent: quien lo lee sigue en el archivo (CA-136.7).
+                    // Antes de quitar el torrent: quien lo lee sigue en el archivo (CA-143.7).
                     progress.complete();
                     return Ok(());
                 }

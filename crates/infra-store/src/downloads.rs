@@ -1,4 +1,4 @@
-//! Las descargas: su lista en SQLite y sus archivos en el disco (HU-141, AD-184).
+//! Las descargas: su lista en SQLite y sus archivos en el disco (HU-141, AD-193).
 
 use crate::SqliteStore;
 use application::{
@@ -49,7 +49,7 @@ struct SavedSubtitle {
     text: String,
 }
 
-/// Un vídeo del disco, que se lee dentro del proceso (AD-185).
+/// Un vídeo del disco, que se lee dentro del proceso (AD-194).
 struct FileSource {
     file: fs::File,
     size: u64,
@@ -356,7 +356,7 @@ impl DownloadStore for DiskDownloads {
             _ => partial_name(&download.file),
         };
         let path = self.folder(download)?.join(name);
-        // `File` comparte también el cambio de nombre: al terminar, la lectura sigue (AD-185).
+        // `File` comparte también el cambio de nombre: al terminar, la lectura sigue (AD-194).
         let file = fs::File::open(path).map_err(storage)?;
         let size = file.metadata().map_err(storage)?.len();
         Ok(Box::new(FileSource { file, size }))
@@ -608,7 +608,7 @@ mod tests {
         assert_eq!((&saved.state, &saved.file), (&DownloadState::Done, &name));
     }
 
-    /// CA-135.2, CA-135.3, CA-135.7 y CA-135.8: se abre con lo guardado, borrarla quita solo su
+    /// CA-142.2, CA-142.3, CA-142.7 y CA-142.8: se abre con lo guardado, borrarla quita solo su
     /// carpeta, y sin su archivo se quita de la lista sin borrar lo demás.
     #[test]
     fn a_finished_film_opens_with_its_extras_and_deletes_only_its_folder() {
@@ -626,7 +626,7 @@ mod tests {
                 }],
             };
             shelf.keep(&film, &extras).unwrap();
-            // CA-136.7: una lectura abierta antes de terminar sigue después del cambio de nombre.
+            // CA-143.7: una lectura abierta antes de terminar sigue después del cambio de nombre.
             let mut early = shelf.open(&film).unwrap();
             film.file = shelf.finish(&film).unwrap().0;
             film.state = DownloadState::Done;
@@ -724,7 +724,7 @@ mod tests {
         assert!(shelf.list().unwrap().is_empty());
     }
 
-    /// AD-184: tras cambiar de modo se encuentra lo que quedó en el otro.
+    /// AD-193: tras cambiar de modo se encuentra lo que quedó en el otro.
     #[test]
     fn a_film_of_the_other_mode_is_found_where_it_was() {
         let temp = Temp::new("portable");

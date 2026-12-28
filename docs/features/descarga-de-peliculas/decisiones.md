@@ -34,7 +34,7 @@ Consequences: continuar una descarga grande tarda lo que se tarde en leer lo ya 
 Comprobado (2026-12-27, en el equipo de desarrollo, Windows 11 y NTFS): escribir 1 MiB a 2 GB del principio de un archivo normal tardó 21,5 s y ocupó 2 GB de golpe; en un archivo disperso, a 8 GB del principio, tardó 10 ms y ocupó 1 MB. El archivo de la descarga se marca como disperso antes de escribir. Lo hace el almacenamiento en disco de `librqbit`, que ya es público: la descarga lo usa con la ruta del vídeo y descarta lo demás. Al implementarlo (2026-12-27) no hizo falta ampliar el parche de `vendor/`, como se había previsto, e `infra-streaming` sigue sin `unsafe`.
 Status: active
 
-## AD-184: El estado va en la base de datos y el vídeo en `download`
+## AD-193: El estado va en la base de datos y el vídeo en `download`
 
 Date: 2026-12-27
 Context: la descarga debe sobrevivir al cierre. El enlace directo hace falta para continuar y puede contener claves.
@@ -54,7 +54,7 @@ Decision: A.
 Consequences: si se pierde la base de datos, los archivos quedan en el disco pero no aparecen en «Descargas». En un equipo distinto, el modo portable solo ve las películas que están junto a la aplicación.
 Status: active
 
-## AD-185: El reproductor lee los archivos locales a través de la aplicación
+## AD-194: El reproductor lee los archivos locales a través de la aplicación
 
 Date: 2026-12-27
 Context: libmpv solo acepta `http` y `https`, a propósito: `file://` permitiría a un contenido externo abrir archivos personales.
@@ -71,7 +71,7 @@ Decision: A.
 Consequences: no cambia la lista de protocolos de libmpv. Comprobado (2026-12-27, Windows 11): un archivo abierto para leer y escribir se puede renombrar, y la lectura abierta sigue, si todas las aperturas comparten el borrado, que es lo que hace `std::fs::File`. Se renombra al terminar, aunque se esté viendo.
 Status: active
 
-## AD-186: La prueba de una fuente dice también su tamaño y si es HLS
+## AD-195: La prueba de una fuente dice también su tamaño y si es HLS
 
 Date: 2026-12-27
 Context: HU-140 pide el tamaño exacto y apartar HLS. La prueba de HU-122 ya abre cada fuente, pero solo devuelve cuánto tardó.

@@ -1,4 +1,4 @@
-//! Descargar una serie de una vez (HU-137, HU-138): con la fuente elegida para el primer episodio
+//! Descargar una serie de una vez (HU-144, HU-138): con la fuente elegida para el primer episodio
 //! se buscan las de los demás, se dice cuánto suman y se añaden juntos.
 
 use super::checks::LinkKey;
@@ -418,7 +418,7 @@ mod tests {
             .collect()
     }
 
-    /// CA-137.4: se dice cuáles faltan sin llenar la pantalla.
+    /// CA-144.4: se dice cuáles faltan sin llenar la pantalla.
     #[test]
     fn a_long_list_of_episodes_is_cut() {
         assert_eq!(names(episodes(2).iter()), "T2 E1, T2 E2");

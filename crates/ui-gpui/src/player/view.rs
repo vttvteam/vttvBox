@@ -183,7 +183,7 @@ pub(crate) struct PlayerView {
     hide: Option<Task<()>>,
     pub(super) tracks: Tracks,
     drag: Option<Drag>,
-    /// Qué parte del vídeo se puede ver ya, si aún se descarga en orden (CA-136.4).
+    /// Qué parte del vídeo se puede ver ya, si aún se descarga en orden (CA-143.4).
     received: Option<Received>,
     volume_target: Option<f64>,
     muted_target: Option<bool>,

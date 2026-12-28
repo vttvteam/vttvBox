@@ -108,7 +108,7 @@ pub trait StreamProvider: Send + Sync {
     }
 }
 
-/// Lo que se sabe de una fuente al probarla (AD-186).
+/// Lo que se sabe de una fuente al probarla (AD-195).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SourceProbe {
     /// Tamaño del archivo en bytes, si se declara. No es el del texto del addon.
@@ -849,7 +849,7 @@ impl ListStreams {
     }
 
     /// Los subtítulos externos que se ofrecerían al reproducir `stream`, de `title` o de `episode`,
-    /// ya descargados y en su orden, y cuántas peticiones fallaron (CA-135.3). Pregunta también al
+    /// ya descargados y en su orden, y cuántas peticiones fallaron (CA-142.3). Pregunta también al
     /// respaldo si falta alguno de `wanted`: aún no se sabe cuáles trae el vídeo. Bloquea.
     pub fn external_subtitles(
         &self,
@@ -1980,7 +1980,7 @@ mod tests {
         );
     }
 
-    /// CA-135.3: primero los de la fuente, sin repetidos, y el respaldo solo si ninguno sirve.
+    /// CA-142.3: primero los de la fuente, sin repetidos, y el respaldo solo si ninguno sirve.
     #[test]
     fn a_download_takes_the_subtitles_it_would_offer_online() {
         let latam_then = |second| {

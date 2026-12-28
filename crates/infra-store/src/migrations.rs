@@ -102,7 +102,7 @@ const MIGRATIONS: &[&str] = &[
     // Prioridades de audio por perfil (AD-181). La primera conserva las columnas anteriores.
     "ALTER TABLE profiles ADD COLUMN subtitle_alternative TEXT;
     ALTER TABLE profiles ADD COLUMN audio_priorities TEXT NOT NULL DEFAULT '[]';",
-    // Películas que se pidió descargar, comunes a todos los perfiles (AD-184). Sin `source`, está
+    // Películas que se pidió descargar, comunes a todos los perfiles (AD-193). Sin `source`, está
     // completa. `folder` es la carpeta que eligió la persona; NULL es dentro de la aplicación.
     "CREATE TABLE downloads (
         id INTEGER PRIMARY KEY,

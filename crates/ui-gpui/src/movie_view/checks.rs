@@ -175,7 +175,7 @@ pub(crate) struct Checks {
     settled: HashMap<FileKey, Instant>,
     /// Pruebas de conexión.
     pub(crate) links: HashMap<LinkKey, Link>,
-    /// Tamaño y formato de las que respondieron (AD-186).
+    /// Tamaño y formato de las que respondieron (AD-195).
     pub(crate) probes: HashMap<LinkKey, SourceProbe>,
     link_queue: VecDeque<StreamSource>,
     link_running: HashMap<LinkKey, Job>,
