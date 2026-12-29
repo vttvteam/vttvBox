@@ -1153,6 +1153,25 @@ fn the_download_lead_stays_with_the_first_preferred_source(cx: &mut TestAppConte
     assert!(card(&mut t, "source-0-1"));
 }
 
+/// CA-160.6 y CA-65.9: el idioma lo dice el segundo addon que da el mismo torrent, y sus pistas
+/// solo «spa». No es de los preferidos: la propuesta espera a la que sí lo es.
+#[gpui::test]
+fn the_download_lead_knows_what_another_addon_says_of_the_same_file(cx: &mut TestAppContext) {
+    let mut t = setup(cx, true);
+    let streams = vec![
+        source('a', "👤 9"),
+        source('a', "👤 9 Castellano"),
+        source('c', "👤 5 Latino"),
+    ];
+    open_download(&mut t, streams);
+    t.tested(2);
+    t.answer('a', Ok(&["spa"]));
+    assert!(t.painted("source-0-0") && !t.painted("sources-lit"));
+    t.answer('c', Ok(&["es-419"]));
+    let mark = t.cx.debug_bounds("sources-lit").unwrap().center();
+    assert!(t.cx.debug_bounds("source-0-2").unwrap().contains(&mark));
+}
+
 /// CA-160.6: sin ninguna de los preferidos, al terminar lleva la primera.
 #[gpui::test]
 fn the_download_lead_takes_the_first_one_at_the_end(cx: &mut TestAppContext) {

@@ -75,7 +75,7 @@ Alternatives considered:
 - C) Seguir con el globo (AD-212). Es lo que el usuario pidió cambiar.
 Decision: A, propuesta del asistente a partir de la petición del usuario; el dibujo, aprobado por el usuario (2026-12-29).
 Consequences: se añaden de flag-icons 7.10.0 las 13 banderas que faltaban para los 16 idiomas con nombre y sin icono. Los de la India comparten la suya, como ya hacían el hindi y el tamil. El suajili lleva la de Tanzania. El globo solo queda en «Otro» y en códigos sin nombre.
-Status: active
+Status: superseded by AD-218
 
 ## AD-215: La fila señalada es el botón
 
@@ -87,4 +87,29 @@ Alternatives considered:
 - C) Sin botón: la fila señalada va en marfil. Cada fila ya se reproducía al pulsarla; el botón repetía lo que hacía la primera.
 Decision: C, elegida por el usuario sobre maquetas (2026-12-29).
 Consequences: sustituye a AD-199, a AD-202 y a la parte de AD-210 sobre la tarjeta. Vuelve el aviso del motor sobre la tabla que quitó AD-200, porque ya no hay botón que lo diga. Como el foco sigue a la propuesta mientras no se toque nada, el medio segundo de gracia que protegía los clics protege también Enter.
+Status: active
+
+## AD-218: Insignia «ES» para el español sin precisar
+
+Date: 2026-12-29
+Context: en uso, la bandera partida le resulta incómoda al usuario. Además, quien no conoce el detalle ve «Español», «Español +1», «Latino» y «España» sin saber en qué se diferencian.
+Alternatives considered:
+- A) Una insignia «ES» del tamaño de una bandera y, al señalar la fila, «Puede ser latino o de España» en el pie.
+- B) Solo la insignia. Cambia el dibujo, pero no explica la diferencia.
+- C) Un bocadillo sin letras. Lo propuso el revisor externo y lo retiró al verlo: parece un botón de comentarios.
+- D) La bandera de España o la de la variante del perfil. Dirían algo que no se sabe.
+- E) No contar esas fuentes en Latino ni en España. Saldrían de los dos filtros y cambiaría qué fuentes se prueban solas.
+Decision: A, elegida por el usuario sobre maquetas (2026-12-29).
+Consequences: sustituye a AD-214. El pie muestra un solo aviso, para que quepa el nombre del addon: la nota ocupa el sitio de «Respuesta más rápida», que ya se ve en su columna, y cede ante la fuente recordada. AD-111 sigue igual: esas fuentes cuentan en Latino y en España.
+Status: superseded by AD-222
+
+## AD-222: Vuelve la bandera partida, con la nota en el pie
+
+Date: 2026-12-29
+Context: AD-214 y AD-218 registran preferencias distintas para el mismo caso. Al unir los dos cambios, el usuario pidió la bandera partida y que al señalar la fila se explique la duda.
+Alternatives considered:
+- A) La bandera partida de AD-214 y la nota de AD-218, como «Puede ser latino o castellano».
+- B) La insignia «ES» de AD-218. El usuario la descartó al unir los cambios.
+Decision: A, elegida por el usuario (2026-12-29).
+Consequences: sustituye a AD-218 en el dibujo. Lo que AD-218 dice del pie sigue igual: un solo aviso, que cede ante la fuente recordada. La nota dice «castellano», aunque la opción se llama «España» (AD-111).
 Status: active

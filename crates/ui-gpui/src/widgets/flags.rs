@@ -1,7 +1,6 @@
 //! Banderas locales de flag-icons 7.10.0 (licencia en assets/flags/LICENSE).
 use super::icon;
-use crate::theme;
-use gpui::{Image, ImageFormat, div, img, prelude::*, px};
+use gpui::{Image, ImageFormat, Rgba, div, img, prelude::*, px};
 use std::sync::{Arc, LazyLock};
 
 // Cada recurso se decodifica bajo demanda y se reutiliza al buscar o reordenar.
@@ -21,7 +20,7 @@ fn sized(svg: &str) -> String {
     svg.replacen("<svg ", r#"<svg width="24" height="18" "#, 1)
 }
 
-/// México arriba a la izquierda y España abajo a la derecha: español sin saber cuál (AD-214).
+/// México arriba a la izquierda y España abajo a la derecha: español sin saber cuál (AD-222).
 static SPANISH: LazyLock<Arc<Image>> = LazyLock::new(|| {
     let mexico = include_str!("../../../../assets/flags/mx.svg");
     let spain = include_str!("../../../../assets/flags/es.svg");
@@ -31,10 +30,9 @@ static SPANISH: LazyLock<Arc<Image>> = LazyLock::new(|| {
     Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes()))
 });
 
-/// La etiqueta de idioma acompaña siempre al icono. Sin saber qué idioma es, lleva un globo del
-/// mismo ancho (CA-159.1).
-pub(crate) fn language_flag(language: domain::Language) -> impl IntoElement {
-    let image = match language.code() {
+/// La bandera de un idioma; `None` si no se sabe cuál es.
+fn image_of(language: domain::Language) -> Option<Arc<Image>> {
+    Some(match language.code() {
         "es-419" => flag!("mx"),
         "es" => SPANISH.clone(),
         "es-ES" => flag!("es"),
@@ -89,33 +87,51 @@ pub(crate) fn language_flag(language: domain::Language) -> impl IntoElement {
         "sw" => flag!("tz"),
         "tl" => flag!("ph"),
         "ur" => flag!("pk"),
-        _ => {
-            return div()
-                .w(px(24.))
-                .h(px(18.))
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .child(icon::glyph(icon::GLOBE, theme::text_secondary()))
-                .into_any_element();
-        }
-    };
-    img(image)
-        .w(px(24.))
-        .h(px(18.))
-        .flex_none()
-        .into_any_element()
+        _ => return None,
+    })
+}
+
+/// La etiqueta de idioma acompaña siempre al icono: su bandera, partida en un español sin precisar,
+/// o un globo del mismo ancho (CA-159.1). El globo va en `ink`, el color del texto de al lado.
+pub(crate) fn language_flag(language: domain::Language, ink: Rgba) -> impl IntoElement {
+    match image_of(language) {
+        Some(image) => img(image)
+            .w(px(24.))
+            .h(px(18.))
+            .flex_none()
+            .into_any_element(),
+        None => div()
+            .w(px(24.))
+            .h(px(18.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .child(icon::glyph(icon::GLOBE, ink))
+            .into_any_element(),
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::sized;
+    use super::{image_of, sized};
+    use domain::Language;
+    use std::sync::Arc;
 
     #[test]
     fn a_flag_is_drawn_at_the_size_it_is_seen() {
         let flag = sized(include_str!("../../../../assets/flags/us.svg"));
         assert!(flag.starts_with(r#"<svg width="24" height="18" "#));
         assert!(flag.contains(r#"viewBox="0 0 640 480""#));
+    }
+
+    /// AD-222: sin saber si es latino o castellano lleva una bandera propia.
+    #[test]
+    fn a_plain_spanish_has_its_own_flag_and_differs_from_its_variants() {
+        let plain = image_of(Language::Spanish).unwrap();
+        assert!(image_of(Language::OTHER).is_none());
+        let [latam, spain] = Language::SPANISH_VARIANTS.map(|variant| image_of(variant).unwrap());
+        assert!(!Arc::ptr_eq(&plain, &latam) && !Arc::ptr_eq(&plain, &spain));
+        assert!(!Arc::ptr_eq(&latam, &spain));
     }
 }

@@ -1,4 +1,4 @@
-> Estado: terminado (el usuario lo probó y lo dio por funcional y mejorable el 2026-12-29)
+> Estado: en curso (falta volver a observar HU-163 y HU-164 tras la fusión)
 > Última actualización: 2026-12-29
 > Modo: new-feature
 
@@ -12,7 +12,7 @@
 ## Cómo quedó
 
 - `ReadSource::languages` cambia un español sin precisar por la variante que diga el texto. La base de datos sigue guardando lo que declara el vídeo.
-- Del nombre del archivo solo se lee lo que sigue a un año, un episodio o una resolución.
+- Del nombre del archivo solo se lee lo que sigue a un año, un episodio o una resolución, y solo si el texto no dice ningún idioma. Para precisar un español se lee entero (AD-219).
 - Un enlace directo pide bloques de 64 KiB, 64 como mucho, y solo si su texto no aclara el idioma. En una lista HLS se leen sus líneas `#EXT-X-MEDIA`.
 - La cola que ya existía deja 5 comprobaciones a la vez, así que ampliar el límite a 20 no necesitó código de tandas.
 

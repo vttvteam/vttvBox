@@ -26,7 +26,7 @@ Solo las que declaró el usuario:
 - El contenido llega solo mediante extensiones (addons) externas, que no vienen incluidas. Los proveedores de contenido adicionales se agregarán más adelante. La aplicación avisa al usuario de que los addons externos no están asociados al proyecto, pueden ser peligrosos y se usan bajo su propia responsabilidad. El proyecto se concibe como agregador neutral e intermediario tecnológico pasivo, amparado en el uso sustancial no infractor.
 - La licencia de las dependencias no limita la elección (declaración del usuario, 2026-12-20, AD-35).
 - No hay cuentas de usuario. Solo existen perfiles locales, sin inicio de sesión.
-- El objetivo a largo plazo es que funcione en cualquier sistema operativo, incluidos los dispositivos móviles. El primer objetivo funcional es Windows.
+- El objetivo a largo plazo es que funcione en cualquier sistema operativo, incluidos los dispositivos móviles. macOS queda fuera por falta de alguien que lo desarrolle, abierto a quien quiera hacerlo (declaración del usuario, 2026-12-29, AD-217). El primer objetivo funcional es Windows.
 - No hay fecha límite.
 - El repositorio es público (AD-132).
 - Flujo de trabajo del repositorio: solo existen `develop` y `main`. Todo el trabajo va directo a `develop` y pasa a `main` por pull request (confirmado por el usuario el 2026-12-18, AD-13).

@@ -1,7 +1,7 @@
-//! Pistas de un enlace directo (HU-165, AD-218): lee por partes las cabeceras de un MKV o un MP4, o
+//! Pistas de un enlace directo (HU-165, AD-220): lee por partes las cabeceras de un MKV o un MP4, o
 //! los audios que declara una lista HLS. La dirección puede llevar credenciales: no sale en errores.
 
-use super::{EnvError, HLS_START, TIMED_OUT, client, send, whole_size};
+use super::{EnvError, HLS_START, client, retry_within, send, whole_size};
 use application::{TrackInfo, Tracks};
 use reqwest::StatusCode;
 use reqwest::blocking::Response;
@@ -83,18 +83,18 @@ impl Ranges<'_> {
         }
         self.left = (self.left.checked_sub(1))
             .ok_or_else(|| EnvError::Other("las pistas piden demasiados datos".into()))?;
-        let timeout = self.deadline.saturating_duration_since(Instant::now());
-        if timeout.is_zero() {
-            return Err(EnvError::Fetch(TIMED_OUT.into()));
-        }
+        let client = client()?;
         let last = at.saturating_add(BLOCK - 1);
-        let request = client()?
-            .get(self.url.clone())
-            .header(RANGE, format!("bytes={at}-{last}"))
-            // La del reproductor, como en `first_bytes`.
-            .header(USER_AGENT, "libmpv")
-            .timeout(timeout);
-        send(request).map_err(|(error, _)| error)
+        let budget = self.deadline.saturating_duration_since(Instant::now());
+        retry_within(budget, Instant::now, std::thread::sleep, |timeout| {
+            let request = client
+                .get(self.url.clone())
+                .header(RANGE, format!("bytes={at}-{last}"))
+                // La del reproductor, como en `first_bytes`.
+                .header(USER_AGENT, "libmpv")
+                .timeout(timeout);
+            send(request)
+        })
     }
 }
 

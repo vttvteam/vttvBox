@@ -12,7 +12,7 @@
 
 ## Pospuesto
 
-- Probar macOS en la CI (2026-12-29, decisión del usuario, AD-216). Hay que comprobarlo antes de publicar para macOS.
+- Probar macOS en la CI (2026-12-29, decisión del usuario, AD-216). Se retomaría si alguien mantiene macOS (AD-217).
 
 ## Features siguientes
 

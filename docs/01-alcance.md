@@ -8,7 +8,7 @@
 
 Objetivo del proyecto:
 
-- Una aplicación de escritorio que reúne películas y series de distintos proveedores mediante addons externos. El primer objetivo funcional es Windows. El objetivo a largo plazo es que funcione en cualquier sistema operativo, incluidos los dispositivos móviles.
+- Una aplicación de escritorio que reúne películas y series de distintos proveedores mediante addons externos. El primer objetivo funcional es Windows. El objetivo a largo plazo es que funcione en cualquier sistema operativo, incluidos los dispositivos móviles, salvo macOS (AD-217).
 - Reproducción flexible de la mayoría de los formatos de video, con HLS, MKV y MP4 como ejemplos de referencia.
 - Carga de addons y de subtítulos con el motor de Stremio en Rust: `stremio-core` embebido, y un motor de torrents integrado en el mismo proceso, apagado por defecto, que se activa con el consentimiento del usuario (AD-34).
 - Interfaz en GPUI como interfaz principal, para llegar a todos los dispositivos que sea posible.
@@ -75,6 +75,7 @@ Acierto de idioma, pedido y aprobado el 2026-12-29: combinar texto, nombre de ar
 - **Cuentas de usuario con inicio de sesión y servidor propio.** Solo hay perfiles locales (decidido por el usuario, 2026-12-18).
 - **IMDb como proveedor de metadatos.** Se usa su identificador para las fuentes.
 - **Funcionamiento verificado en sistemas distintos de Windows en la primera prueba.** El objetivo multiplataforma es a largo plazo (2026-12-18). GPUI no tiene soporte de Android confirmado, por lo que el objetivo móvil queda en riesgo (AD-10).
+- **macOS** (2026-12-29, AD-217). Nadie en el equipo puede desarrollarlo ni probarlo. El código que ya existe se queda, y se aceptan contribuciones.
 - **Incluir, distribuir o preconfigurar addons, o integraciones propias con sitios de contenido.** La aplicación es compatible con ellos, pero el usuario los instala bajo su propia responsabilidad (decisión AD-09, 2026-12-18).
 - **Servidor de streaming en la primera prueba.** Es un módulo opcional y la primera prueba usa streams que no lo necesitan. Se verifica en un corte posterior (RF-11).
 - **Activar el motor de torrents por defecto.** Viene integrado pero apagado en una instalación nueva (AD-34, 2026-12-20; antes, AD-12 lo dejaba fuera de la instalación).

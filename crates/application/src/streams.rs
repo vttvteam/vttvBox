@@ -318,8 +318,14 @@ pub struct ReadSource {
     pub id: (usize, usize),
     /// El stream tal como llegó del addon.
     pub stream: Stream,
-    /// Idiomas de audio que declara.
+    /// Idiomas de audio que declara su texto.
     pub audio: Vec<Language>,
+    /// Los que dice el nombre del archivo, que solo cuentan si nadie dice otros (AD-219).
+    pub file_audio: Vec<Language>,
+    /// Qué español dice el texto; vacío si no lo dice.
+    pub spanish: Vec<Language>,
+    /// Qué español dice el nombre del archivo, que vale menos que el texto (AD-219).
+    pub file_spanish: Vec<Language>,
     /// Idiomas de subtítulos que declara.
     pub subtitles: Vec<Language>,
     /// Dice que trae varios audios sin decir todos cuáles.
@@ -334,28 +340,16 @@ pub struct ReadSource {
     pub version: String,
 }
 
-/// `found` con su español sin precisar cambiado por las variantes de `said` que aún no trae; si no
-/// hay ninguna, igual.
-fn with_variant(mut found: Vec<Language>, said: &[Language]) -> Vec<Language> {
-    let Some(at) = found.iter().position(|&one| one == Language::Spanish) else {
-        return found;
-    };
-    let variants: Vec<_> = (said.iter().copied())
-        .filter(|one| matches!(one, Language::SpanishLatam | Language::SpanishSpain))
-        .filter(|one| !found.contains(one))
-        .collect();
-    if !variants.is_empty() {
-        found.splice(at..=at, variants);
-    }
-    found
-}
-
 impl ReadSource {
     /// Lee el texto de `stream` y lo guarda con su posición `id`.
     pub fn new(id: (usize, usize), stream: &Stream) -> Self {
+        let audio = stream.text_languages();
         Self {
             id,
-            audio: stream.languages(),
+            spanish: Language::spanish_variants(&audio),
+            file_spanish: stream.file_spanish(),
+            file_audio: stream.file_languages(),
+            audio,
             subtitles: stream.subtitle_languages(),
             many_dubs: stream.many_dubs(),
             seeders: stream.seeders(),
@@ -368,11 +362,18 @@ impl ReadSource {
 
     /// Completa lo que no dice con lo que dice `other`, la misma fuente en otro addon.
     fn add(&mut self, other: Self) {
-        self.audio = if self.audio.is_empty() {
-            other.audio
-        } else {
-            with_variant(std::mem::take(&mut self.audio), &other.audio)
-        };
+        if self.audio.is_empty() {
+            self.audio = other.audio;
+        }
+        if self.spanish.is_empty() {
+            self.spanish = other.spanish;
+        }
+        if self.file_audio.is_empty() {
+            self.file_audio = other.file_audio;
+        }
+        if self.file_spanish.is_empty() {
+            self.file_spanish = other.file_spanish;
+        }
         if self.subtitles.is_empty() {
             self.subtitles = other.subtitles;
         }
@@ -385,18 +386,33 @@ impl ReadSource {
     }
 
     /// Los idiomas de audio, para ordenar, filtrar y etiquetar: lo comprobado en el video si dice
-    /// alguno, con la variante del español que precise el texto (AD-217), y si no, lo que declara
-    /// su texto (CA-65.5).
+    /// alguno, si no, lo que declara su texto (CA-65.5) y, si tampoco, el nombre del archivo
+    /// (CA-164.4). Una pista que solo dice «español» es la variante que precise el texto o, si no la
+    /// dice, el nombre del archivo (CA-65.9).
     pub fn languages(&self, checked: Option<Vec<Language>>) -> Vec<Language> {
-        checked.filter(|found| !found.is_empty()).map_or_else(
-            || self.audio.clone(),
-            |found| with_variant(found, &self.audio),
-        )
+        let found = checked
+            .filter(|found| !found.is_empty())
+            .unwrap_or_else(|| self.said().to_vec());
+        let said = if self.spanish.is_empty() {
+            &self.file_spanish
+        } else {
+            &self.spanish
+        };
+        Language::with_spanish(found, said)
+    }
+
+    /// Los idiomas de audio sin comprobar el video.
+    fn said(&self) -> &[Language] {
+        if self.audio.is_empty() {
+            &self.file_audio
+        } else {
+            &self.audio
+        }
     }
 
     /// Si el texto no dice todo el audio que trae: nada, o «multi audio».
     pub fn unsaid(&self) -> bool {
-        self.many_dubs || self.audio.is_empty()
+        self.many_dubs || self.said().is_empty()
     }
 
     /// Con qué se reconoce la misma fuente otro día (AD-122): el archivo del torrent o, si es
@@ -1838,40 +1854,6 @@ mod tests {
         );
     }
 
-    /// CA-163.1 a CA-163.5 y CA-163.8.
-    #[test]
-    fn the_text_tells_the_variant_of_an_unspecified_spanish_track() {
-        use Language::{English, Spanish, SpanishLatam, SpanishSpain};
-        for (text, checked, expected) in [
-            ("Latino", vec![Spanish], vec![SpanishLatam]),
-            ("Castellano", vec![Spanish], vec![SpanishSpain]),
-            ("Latino", vec![SpanishSpain], vec![SpanishSpain]),
-            ("Latino", vec![English], vec![English]),
-            ("Español", vec![Spanish], vec![Spanish]),
-            (
-                "Latino",
-                vec![Spanish, English],
-                vec![SpanishLatam, English],
-            ),
-            (
-                "Latino",
-                vec![SpanishLatam, Spanish],
-                vec![SpanishLatam, Spanish],
-            ),
-            ("Latino", vec![], vec![SpanishLatam]),
-        ] {
-            let source = ReadSource::new((0, 0), &torrent(text));
-            assert_eq!(
-                source.languages(Some(checked.clone())),
-                expected,
-                "{text} {checked:?}"
-            );
-        }
-        let mut source = ReadSource::new((0, 0), &torrent("Español"));
-        source.add(ReadSource::new((0, 0), &torrent("Latino")));
-        assert_eq!(source.audio, [SpanishLatam]);
-    }
-
     /// CA-154.1: el mismo archivo de dos addons es una fila con lo que sepa cualquiera.
     #[test]
     fn the_same_file_from_two_addons_is_one_source() {
@@ -1932,6 +1914,91 @@ mod tests {
             let found = service.answers("http://h/v", declared);
             assert_eq!(found.is_ok(), answers, "{declared:?}");
         }
+    }
+
+    /// CA-65.9: una pista que solo dice «spa» no borra lo que precisa el texto.
+    #[test]
+    fn the_text_says_which_spanish_a_plain_track_is() {
+        use Language::{English, Spanish, SpanishLatam, SpanishSpain};
+        for (text, checked, expected) in [
+            (
+                "Peli 2024 [Castellano 5.1][Subs].mkv",
+                vec![Spanish, English],
+                vec![SpanishSpain, English],
+            ),
+            (
+                "Latino",
+                vec![English, Spanish],
+                vec![English, SpanishLatam],
+            ),
+            (
+                "Latino Castellano",
+                vec![Spanish],
+                vec![SpanishLatam, SpanishSpain],
+            ),
+            // Sin un español en el archivo, el texto no lo añade.
+            ("Latino", vec![English], vec![English]),
+            // Lo que precisa la pista vale más que el texto.
+            ("Latino", vec![SpanishSpain], vec![SpanishSpain]),
+            (
+                "Latino",
+                vec![SpanishLatam, Spanish],
+                vec![SpanishLatam, Spanish],
+            ),
+            ("Spanish", vec![Spanish], vec![Spanish]),
+            ("1080p", vec![Spanish], vec![Spanish]),
+        ] {
+            let read = ReadSource::new((0, 0), &torrent(text));
+            assert_eq!(read.languages(Some(checked)), expected, "{text:?}");
+        }
+
+        // Lo dice solo el nombre del archivo, aunque el texto no diga ningún idioma.
+        let named = Stream {
+            file_name: Some("Peli (2024) [1080p][Castellano AC3 5.1].mkv".into()),
+            ..torrent("1080p")
+        };
+        let read = ReadSource::new((0, 0), &named);
+        assert_eq!(read.languages(Some(vec![Spanish])), [SpanishSpain]);
+        // Sin nada mejor, el nombre del archivo dice el idioma (CA-164.4).
+        assert_eq!(read.languages(None), [SpanishSpain]);
+
+        // O el otro addon que da el mismo torrent.
+        let same = |text: &str| Stream {
+            description: text.into(),
+            ..torrent("x")
+        };
+        let both = one_addon(vec![same("Spanish"), same("Castellano")]).read();
+        assert_eq!(both.len(), 1);
+        assert_eq!(both.0[0].languages(None), [SpanishSpain]);
+
+        // El texto de un addon vale más que el nombre del archivo del otro, llegue antes o después.
+        for vague in ["1080p", "Spanish"] {
+            let named = Stream {
+                file_name: Some("Peli (2024) [1080p][Castellano AC3 5.1].mkv".into()),
+                ..same(vague)
+            };
+            for streams in [
+                vec![named.clone(), same("Latino")],
+                vec![same("Latino"), named.clone()],
+            ] {
+                let both = one_addon(streams).read();
+                assert_eq!(both.len(), 1);
+                for checked in [None, Some(vec![Spanish])] {
+                    assert_eq!(both.0[0].languages(checked), [SpanishLatam], "{vague:?}");
+                }
+            }
+            let alone = ReadSource::new((0, 0), &named);
+            assert_eq!(alone.languages(Some(vec![Spanish])), [SpanishSpain]);
+        }
+
+        let report = one_addon(vec![torrent("Castellano")]).read();
+        let known = |_: &Stream| Some(vec![Spanish]);
+        let shown = |language| {
+            let tab = SourceTab::language(language);
+            report.in_tab(&tab, &known).shown.len()
+        };
+        assert_eq!((shown(SpanishSpain), shown(SpanishLatam)), (1, 0));
+        assert_eq!(report.language_counts(&known), [(SpanishSpain, 1)]);
     }
 
     #[test]

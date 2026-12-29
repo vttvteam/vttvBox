@@ -721,6 +721,12 @@ async fn a_direct_download_continues_or_starts_again() {
 async fn the_tracks_of_a_direct_link_are_read_by_ranges() {
     let padding = vec![0; 8 << 20];
     let server = MockServer::start().await;
+    // Un fallo pasajero se reintenta.
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(503))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
     for (at, file) in [
         ("/mkv", infra_media::fixtures::mkv(&padding)),
         ("/mp4", infra_media::fixtures::mp4(&padding)),
@@ -758,7 +764,7 @@ async fn the_tracks_of_a_direct_link_are_read_by_ranges() {
         assert_eq!(found.audio[0].title.as_deref(), Some("Latino"), "{at}");
     }
     let asked = server.received_requests().await.unwrap().len();
-    assert!(asked <= 6, "{asked} peticiones");
+    assert!(asked <= 7, "{asked} peticiones");
     assert!(tracks("/entero", false).await.is_err());
     assert!(tracks("/mkv", true).await.is_err());
 }

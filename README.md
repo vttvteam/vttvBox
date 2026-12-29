@@ -57,7 +57,7 @@ vttvBox es la versión 0.1.0 y aún no hay instalador. Lo publicaremos aquí cua
 | -------------- | ----------------------------------------------------------------------------- |
 | Windows x86_64 | Objetivo principal.                                                           |
 | Linux x86_64   | Funciona en una distribución basada en Arch con Wayland. Sin mando.            |
-| macOS          | Sin verificar. libmpv se debe instalar a mano.                                |
+| macOS          | Sin soporte. Si quieres encargarte, [mira cómo](CONTRIBUTING.md).             |
 
 El mando solo funciona en Windows, y falta probarlo con más modelos reales. La interfaz está en español. Varias funciones siguen en verificación; el detalle está en [Calidad](docs/04-calidad.md). Si algo falla, [cuéntalo en un issue](https://github.com/vttvteam/vttvBox/issues).
 

@@ -21,8 +21,7 @@ use std::time::{Duration, Instant};
 /// Comprobaciones y pruebas a la vez; las demás esperan turno aquí, porque en el motor la espera les
 /// gastaría el plazo.
 const AT_ONCE: usize = 5;
-/// Cuántas se comprueban solas al abrir las fuentes (CA-166.1); de `AT_ONCE` en
-/// `AT_ONCE`.
+/// Cuántas se comprueban solas al abrir las fuentes (CA-166.1).
 const AUTOMATIC: usize = 20;
 /// Con cuántos torrents se intenta como mucho, si no se piden más (CA-158.1).
 const ATTEMPTS: usize = 40;
@@ -595,7 +594,13 @@ impl MovieView {
                         Ok((after, probe)) => {
                             let found = languages
                                 .then(|| service.check_languages(url, flag))
-                                .and_then(Result::ok);
+                                .and_then(|found| {
+                                    found
+                                        .inspect_err(|error| {
+                                            tracing::warn!(%error, "no se leyeron las pistas de una fuente directa");
+                                        })
+                                        .ok()
+                                });
                             Tested::Alive(after, probe, found)
                         }
                         Err(error) => {

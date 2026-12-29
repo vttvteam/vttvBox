@@ -585,6 +585,7 @@ impl Found {
                 waiting: waiting(source),
                 fastest: fastest.is_some() && checks.link(&source.stream) == fastest,
                 download: key.download.is_some(),
+                preferred: !other_language(&key.preferred, source, &known),
                 // Lo ya probado no se comprueba aparte.
                 last: last
                     .filter(|(id, _)| *id == source.id)
@@ -599,8 +600,7 @@ impl Found {
             let kept = id.and_then(|(_, id)| sources.iter().position(|source| source.id == id));
             // La primera de un idioma preferido o, terminada la tanda, la primera sin más.
             let at = kept.or_else(|| {
-                let languages = |source: &Source| source.preferred(&key.preferred, &known);
-                (sources.iter().position(languages))
+                (sources.iter().position(|source| source.preferred))
                     .or((tested.pending == 0 && !sources.is_empty()).then_some(0))
             });
             self.kept = at.map(|at| (filters, sources[at].id));
@@ -883,8 +883,13 @@ pub(crate) struct Source {
     pub(crate) fastest: bool,
     /// Elegirla la descarga en vez de reproducirla.
     download: bool,
+    /// Es de alguno de los idiomas preferidos; sin ninguno, todas lo son. Se decide con lo que
+    /// dicen todos los addons que la dan.
+    preferred: bool,
     /// La bandera y el nombre corto del audio que se ve.
     heard: Option<(Option<Language>, String)>,
+    /// El audio que se ve es un español que no dice cuál (CA-159.4).
+    vague: bool,
     /// Los códigos de los subtítulos.
     codes: Option<String>,
     /// El audio y los subtítulos con sus nombres enteros, para el pie.
@@ -957,21 +962,13 @@ impl Source {
             link: None,
             fastest: false,
             download: false,
+            preferred: false,
+            vague: matches!(shown.heard, Some((Some(Language::Spanish), _))),
             heard: shown.heard,
             codes: shown.codes,
             in_full: shown.in_full,
             stream: stream.clone(),
         }
-    }
-
-    /// Si es de alguno de los idiomas `preferred`; sin ninguno, todas lo son.
-    fn preferred(
-        &self,
-        preferred: &[Language],
-        known: &dyn Fn(&Stream) -> Option<Vec<Language>>,
-    ) -> bool {
-        let read = || ReadSource::new(self.id, &self.stream);
-        !other_language(preferred, &read(), known)
     }
 
     /// Si no respondió y se puede volver a probar.
@@ -983,6 +980,16 @@ impl Source {
     /// Si su fila lleva un botón, de probar o de comprobar el idioma.
     pub(crate) fn has_button(&self, engine_on: bool) -> bool {
         self.retryable(engine_on) || (engine_on && self.checkable)
+    }
+
+    /// El único aviso del pie, para que quepa el addon: por qué se propone (`lead`) o que es la
+    /// recordada y, si no lo es, qué puede ser un español sin precisar (CA-159.4). «Respuesta más
+    /// rápida» le cede el sitio porque ya se ve en su columna.
+    fn notice(&self, lead: Option<&'static str>) -> Option<&'static str> {
+        if self.last.is_none() && self.vague {
+            return Some(EITHER_SPANISH);
+        }
+        lead.or(self.last)
     }
 
     /// Cuánto tardó en responder, si respondió.
@@ -1003,6 +1010,9 @@ impl Source {
         })
     }
 }
+
+/// Lo que se dice de un español sin precisar.
+const EITHER_SPANISH: &str = "Puede ser latino o castellano";
 
 /// La celda de un archivo que se miró y no trae subtítulos.
 const NO_SUBTITLES: &str = "No";
@@ -1327,7 +1337,7 @@ impl Panel<'_> {
                     all.bg(theme::surface_2()).font_weight(FontWeight::SEMIBOLD)
                 })
                 .child(look::checkbox(on))
-                .children(language.map(language_flag))
+                .children(language.map(|language| language_flag(language, theme::text())))
                 .child(div().flex_1().min_w_0().truncate().child(name))
                 .children(count.map(|count| secondary().child(count.to_string())));
             let option = input::clickable(
@@ -1601,8 +1611,9 @@ impl Panel<'_> {
             // Por qué se propone (CA-161.4) o, sin proponerla, que es la recordada (CA-75.4).
             let why = (self.table.lead)
                 .filter(|&(title, id)| id == source.id && title != FIRST)
-                .map(|(title, _)| title)
-                .or(source.last);
+                .map(|(title, _)| title);
+            let why = source.notice(why);
+            let vague = why == Some(EITHER_SPANISH);
             div()
                 .child(
                     div()
@@ -1618,6 +1629,9 @@ impl Panel<'_> {
                             div()
                                 .when(last, |why| {
                                     why.debug_selector(move || format!("source-last-{addon}-{n}"))
+                                })
+                                .when(vague, |why| {
+                                    why.debug_selector(move || format!("source-vague-{addon}-{n}"))
                                 })
                                 .flex_none()
                                 .child(why)
@@ -1981,7 +1995,14 @@ impl Panel<'_> {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(language_flag(language.unwrap_or(Language::OTHER)))
+                .child(language_flag(
+                    language.unwrap_or(Language::OTHER),
+                    if lit {
+                        theme::on_ivory()
+                    } else {
+                        theme::text()
+                    },
+                ))
                 .child(div().child(name.clone()))
                 // Una «multi audio» dice su idioma y aun así se comprueba (CA-65.3).
                 .children(check_button(cx).map(|button| {
@@ -2427,6 +2448,9 @@ fn accessible_name(source: &Source, engine_on: bool, download: Option<&'static s
         source.seeders.map(seeds_text),
         source.link_note(),
         source.audio.as_ref().map(|audio| audio.spoken.clone()),
+        source
+            .vague
+            .then(|| "puede ser latino o castellano".to_owned()),
         source.note.map(str::to_lowercase),
         Some(source.stream.addon.clone()),
         source.subtitles.as_ref().map(|(_, spoken)| spoken.clone()),
@@ -2583,11 +2607,48 @@ mod tests {
             name(&stream, None, true)
                 .contains("doblada al español latino, Prueba, subtítulos en español")
         );
+        // CA-159.4: un español sin precisar lo dice.
+        assert!(!name(&stream, None, true).contains("puede ser"));
+        stream.description = "Spanish".into();
+        assert!(
+            name(&stream, None, true)
+                .contains("doblada al español, puede ser latino o castellano, Prueba")
+        );
+        let read = |stream: &Stream| Source::new(&ReadSource::new((0, 0), stream), None, &key);
+        // El archivo dice «spa» y su nombre, «Castellano»: no se dice que pueda ser latino.
+        let tracks = Check::Known(application::SourceLanguages {
+            audio: vec![Language::Spanish, Language::English],
+            subtitles: None,
+        });
+        let checked = |text: &str| {
+            let stream = Stream {
+                description: text.into(),
+                ..stream.clone()
+            };
+            Source::new(&ReadSource::new((0, 0), &stream), Some(&tracks), &key).notice(None)
+        };
+        let file = "Peli (2024) [1080p][Castellano EAC3 5.1Ingles AC3 5.1][Subs].mkv";
+        assert_eq!(checked(file), None);
+        assert_eq!(
+            checked("Peli.2024.1080p.mkv"),
+            Some("Puede ser latino o castellano")
+        );
+        let mut plain = read(&stream);
+        let fast = Some("Respuesta más rápida");
+        assert_eq!(plain.notice(None), Some("Puede ser latino o castellano"));
+        assert_eq!(plain.notice(fast), Some("Puede ser latino o castellano"));
+        plain.last = Some("última usada");
+        let before = Some("Misma que el episodio anterior");
+        assert_eq!(plain.notice(before), before);
+        assert_eq!(plain.notice(None), Some("última usada"));
+        stream.description = "Latino".into();
+        assert_eq!(read(&stream).notice(fast), fast);
+        assert_eq!(read(&stream).notice(None), None);
         // La pestaña manda sobre el perfil: en la de inglés, el original no es un doblaje.
         stream.description = "English Latino".into();
         for (tab, expected) in [
-            (SourceTab::language(Language::English), "EN"),
-            (SourceTab::All, "Doblada ES-MX"),
+            (SourceTab::language(Language::English), "EN +1"),
+            (SourceTab::All, "Doblada ES-MX +1"),
         ] {
             let key = TableKey {
                 tab,

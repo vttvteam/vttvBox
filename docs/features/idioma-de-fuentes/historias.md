@@ -40,8 +40,9 @@ Cubre: RF-04, RF-11.
 6. CA-65.6: Los resultados se recuerdan en el dispositivo y esa fuente no se vuelve a comprobar. También se recuerda el idioma de las fuentes por torrent que se reproducen.
 7. CA-65.7: Reproducir, cerrar el panel o apagar el motor cancela las comprobaciones pendientes. Reproducir una fuente que se está comprobando funciona igual que cualquier otra.
 8. CA-65.8: El aviso para encender el motor explica la comprobación, y Configuración → Fuentes tiene un interruptor para la automática, encendido por defecto. El botón manual funciona con él apagado.
+9. CA-65.9: Si las pistas del vídeo o el texto de la fuente solo dicen «español» y el texto de la fuente o el nombre del archivo dicen «latino» o «castellano», cuenta como esa variante en la fila, los filtros, los recuentos y el orden (AD-219).
 
-**Estado.** implementada (2026-12-22), revisada; pendiente de los criterios `blocked` de `docs/04-calidad.md`. Decisión [AD-106](decisiones.md#ad-106-comprobar-el-idioma-leyendo-el-principio-del-vídeo).
+**Estado.** implementada (2026-12-22), revisada; pendiente de los criterios `blocked` de `docs/04-calidad.md`. Decisión [AD-106](decisiones.md#ad-106-comprobar-el-idioma-leyendo-el-principio-del-vídeo). CA-65.9 se añade como corrección (2026-12-29).
 
 ## HU-60: Ver en un idioma con subtítulos en otro
 

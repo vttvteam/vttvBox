@@ -8,7 +8,7 @@ Medir el acierto con una muestra se propuso y se retiró el 2026-12-29 antes de 
 
 ## HU-163: No perder la variante del español
 
-Cubre: RF-04.14. Cambia CA-65.5 y CA-62.4 solo para el español sin precisar del audio.
+Cubre: RF-04.14. Cambia CA-65.5 y CA-62.4 solo para el español sin precisar del audio. Regla en [AD-219](../idioma-de-fuentes/decisiones.md#ad-219-el-texto-precisa-una-pista-que-solo-dice-español).
 
 **Historia.** Como espectador, quiero que una fuente que dice «Latino» lo siga diciendo después de comprobarla, para no perder un dato que ya tenía.
 
@@ -17,13 +17,13 @@ Cubre: RF-04.14. Cambia CA-65.5 y CA-62.4 solo para el español sin precisar del
 1. CA-163.1: Si el texto dice «Latino» y la única pista de español no precisa variante, la fila dice latino. Lo mismo con «Castellano».
 2. CA-163.2: Si la pista precisa la variante, manda la pista, aunque el texto diga la otra.
 3. CA-163.3: Si las pistas no traen español, la fila no lo dice, aunque el texto lo diga.
-4. CA-163.4: Si el texto solo dice «Español» y la pista tampoco precisa, la fila dice «Español», con la bandera partida de AD-214.
+4. CA-163.4: Si el texto solo dice «Español» y la pista tampoco precisa, la fila dice «Español», con la bandera partida de AD-222.
 5. CA-163.5: Los demás idiomas de las pistas se conservan: «Latino» con pistas de español e inglés muestra latino e inglés.
 6. CA-163.6: La etiqueta, el filtro y las cuentas de idiomas dan el mismo idioma para la misma fuente.
 7. CA-163.7: Lo comprobado antes de actualizar sigue sirviendo sin volver a comprobarlo.
 8. CA-163.8: Si dos addons ofrecen el mismo torrent, uno con «Español» y otro con «Latino», la fila dice latino.
 
-**Estado.** verificada
+**Estado.** implementada; en verificación tras unirse con AD-219 (2026-12-29)
 
 ## HU-164: Leer mejor el texto y el nombre del archivo
 
@@ -40,7 +40,7 @@ Cubre: RF-04.14.
 5. CA-164.5: En el nombre del archivo solo cuenta lo que va detrás del año, del episodio o de la resolución. `The.Spanish.Lighthouse.mkv` no dice ningún idioma.
 6. CA-164.6: Los subtítulos nombrados en el archivo no cuentan como audio.
 
-**Estado.** verificada
+**Estado.** implementada; en verificación tras unirse con AD-219 (2026-12-29)
 
 ## HU-165: Comprobar el idioma de los enlaces directos
 

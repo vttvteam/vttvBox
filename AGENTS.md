@@ -57,7 +57,7 @@ crates/
   application/   casos de uso y traits (puertos)
   infra-addons/  adaptador de stremio-core (protocolo de addons)
   infra-streaming/ motor de torrents integrado en el proceso, apagado por defecto (AD-34)
-  infra-media/   lector de las pistas de un MKV o un MP4 (AD-218)
+  infra-media/   lector de las pistas de un MKV o un MP4 (AD-220)
   infra-meta/    adaptadores de metadatos (TMDB) y de tiempos de intro
   infra-player/  puerto del reproductor, con backend libmpv
   infra-store/   persistencia SQLite

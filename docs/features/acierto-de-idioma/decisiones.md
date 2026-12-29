@@ -4,24 +4,9 @@
 
 # Decisiones: acierto de idioma
 
-## AD-217: La pista dice el idioma y el texto precisa la variante
+Que el texto precise una pista que solo dice «español» se decidió a la vez en otra feature y rige allí: [AD-219](../idioma-de-fuentes/decisiones.md#ad-219-el-texto-precisa-una-pista-que-solo-dice-español).
 
-**Fecha** 2026-12-29
-
-**Contexto.** Lo que dice el vídeo sustituye por completo al texto (CA-65.5). Muchas pistas llevan solo `spa`, así que comprobar una fuente «Latino» puede dejarla en «Español».
-
-**Alternativas.**
-- A) Combinar al leer: si las pistas dan español sin precisar y el texto dice una variante que las pistas no traen, se usa la del texto.
-- B) Combinar antes de guardar. Mezcla lo leído en el vídeo con lo que dice un addon, y un error quedaría guardado.
-- C) Puntuar cada señal con pesos. Es más difícil de explicar y de probar, y todavía no hay datos para fijar los pesos.
-
-**Decisión.** A.
-
-**Consecuencias.** No cambia la base de datos y lo ya comprobado mejora solo. Un addon que diga «Latino» sobre una pista castellana con `spa` seguirá mal.
-
-**Estado** Aprobada por el usuario el 2026-12-29. Limita CA-65.5 y AD-106.
-
-## AD-218: El lector de pistas pasa a un crate común
+## AD-220: El lector de pistas pasa a un crate común
 
 **Fecha** 2026-12-29
 
@@ -38,7 +23,7 @@
 
 **Estado** Aprobada por el usuario el 2026-12-29.
 
-## AD-219: Hasta 20 torrents, en tandas de 5
+## AD-221: Hasta 20 torrents, en tandas de 5
 
 **Fecha** 2026-12-29
 

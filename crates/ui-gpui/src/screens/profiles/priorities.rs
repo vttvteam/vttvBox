@@ -73,7 +73,7 @@ impl Choice {
 
     fn flag(self) -> Option<impl IntoElement> {
         match self {
-            Self::Language(language) => Some(language_flag(language)),
+            Self::Language(language) => Some(language_flag(language, theme::text())),
             _ => None,
         }
     }
