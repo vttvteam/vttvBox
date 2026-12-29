@@ -156,9 +156,13 @@ fn candidates(report: &StreamsReport, like: &Stream, engine_on: bool) -> Vec<Str
 }
 
 /// 0 si dicen los mismos idiomas, 2 si no comparten ninguno y 1 si no se sabe o solo coinciden en
-/// parte.
+/// parte. Un español sin precisar puede ser cualquiera de sus variantes.
 fn language_gap(wanted: &[Language], found: &[Language]) -> u8 {
-    let shares = found.iter().any(|language| wanted.contains(language));
+    let either = |a: &Language, b: &Language| {
+        *a == Language::Spanish && Language::SPANISH_VARIANTS.contains(b)
+    };
+    let shares =
+        (found.iter()).any(|a| (wanted.iter()).any(|b| a == b || either(a, b) || either(b, a)));
     if wanted.len() == found.len() && wanted.iter().all(|language| found.contains(language)) {
         0
     } else if shares || wanted.is_empty() || found.is_empty() {
@@ -296,6 +300,22 @@ mod tests {
     }
 
     /// CA-144.3: primero el mismo torrent, después el idioma y después la resolución.
+    /// Un «Español» a secas no es otro idioma que «Castellano» o «Latino».
+    #[test]
+    fn a_plain_spanish_is_not_another_language_than_its_variants() {
+        use Language::{English, Spanish, SpanishLatam, SpanishSpain};
+        for (a, b, gap) in [
+            (Spanish, SpanishSpain, 1),
+            (Spanish, SpanishLatam, 1),
+            (SpanishLatam, SpanishSpain, 2),
+            (Spanish, English, 2),
+            (Spanish, Spanish, 0),
+        ] {
+            assert_eq!(language_gap(&[a], &[b]), gap, "{a:?} {b:?}");
+            assert_eq!(language_gap(&[b], &[a]), gap, "{b:?} {a:?}");
+        }
+    }
+
     #[test]
     fn the_most_similar_source_goes_first() {
         let list = vec![
