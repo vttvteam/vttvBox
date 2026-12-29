@@ -247,6 +247,8 @@ fn movie(id: u64) -> Title {
 fn the_intro_is_asked_once_and_neither_a_failure_nor_the_switch_stops_the_video(
     cx: &mut TestAppContext,
 ) {
+    // Los enlaces directos se comprueban en un hilo propio.
+    cx.executor().allow_parking();
     let (mut services, player, _, profile, _) = services();
     let intros = Arc::new(Intros::default());
     let store = services.store.as_mut().unwrap();
@@ -471,6 +473,8 @@ fn a_position_still_waiting_for_data_is_not_saved(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn switching_profile_releases_playback_and_saves_for_the_original_profile(cx: &mut TestAppContext) {
+    // Los enlaces directos se comprueban en un hilo propio.
+    cx.executor().allow_parking();
     let (services, player, progress, profile, other) = services();
     cx.update(|cx| cx.bind_keys(input::actions::bindings()));
     let (app, cx) = cx.add_window_view(|_, cx| {
