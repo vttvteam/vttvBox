@@ -23,6 +23,8 @@ use std::time::{Duration, Instant};
 const AT_ONCE: usize = 5;
 /// Cuántas se comprueban solas al abrir las fuentes (CA-65.1).
 const AUTOMATIC: usize = 5;
+/// Cuántos enlaces directos se comprueban siempre (CA-152.1).
+const DIRECT: usize = 20;
 
 /// Un archivo de un torrent: lo que se comprueba y se recuerda.
 pub(crate) type FileKey = (String, Option<u32>);
@@ -211,7 +213,8 @@ impl Checks {
         });
     }
 
-    fn busy(&self) -> usize {
+    /// Comprobaciones y pruebas en curso.
+    pub(crate) fn busy(&self) -> usize {
         self.running.len() + self.link_running.len()
     }
 
@@ -306,11 +309,7 @@ impl MovieView {
         if self.download.is_some() {
             return self.test_downloads(cx);
         }
-        if !TestSources::on(cx)
-            || !self.sources_open
-            || self.choosing
-            || !self.unanswered.is_empty()
-        {
+        if !self.sources_open || self.choosing || !self.unanswered.is_empty() {
             return;
         }
         let key = self.table_key(cx);
@@ -327,8 +326,20 @@ impl MovieView {
                 return;
             };
             let table = found.table(key, &self.checks);
-            let first = (table.all().take(TestCount::get(cx) as usize))
-                .map(|source| source.stream.source.clone())
+            // Con la prueba apagada, solo los enlaces directos (AD-203).
+            let count = if TestSources::on(cx) {
+                TestCount::get(cx) as usize
+            } else {
+                0
+            };
+            let mut direct = 0;
+            let first = (table.all().enumerate())
+                .filter(|(at, source)| {
+                    let url = matches!(source.stream.source, StreamSource::Url(_));
+                    direct += usize::from(url);
+                    *at < count || (url && direct <= DIRECT)
+                })
+                .map(|(_, source)| source.stream.source.clone())
                 .collect();
             self.checks.first = Some((tab, first));
         }
@@ -376,17 +387,25 @@ impl MovieView {
                 LinkKey::Url(_) => false,
             };
             let (torrents, service) = (self.torrents_on(cx), self.service.clone().ok());
+            let declared = match &self.streams {
+                StreamsState::Ready(found) => (found.report.streams())
+                    .find(|stream| stream.source == source)
+                    .and_then(Stream::size),
+                _ => None,
+            };
             let work = move |flag: &AtomicBool| match (&source, torrents, service) {
                 (StreamSource::Torrent(file), Some(torrents), _) => {
                     test_torrent(&torrents, file, languages, flag)
                 }
-                (StreamSource::Url(url), _, Some(service)) => match service.answers(url) {
-                    Ok((after, probe)) => Tested::Alive(after, probe, None),
-                    Err(error) => {
-                        tracing::warn!(%error, "una fuente directa no respondió");
-                        Tested::Silent
+                (StreamSource::Url(url), _, Some(service)) => {
+                    match service.answers(url, declared) {
+                        Ok((after, probe)) => Tested::Alive(after, probe, None),
+                        Err(error) => {
+                            tracing::warn!(%error, "una fuente directa no respondió");
+                            Tested::Silent
+                        }
                     }
-                },
+                }
                 _ => Tested::Untested,
             };
             let done = key.clone();

@@ -628,7 +628,28 @@ async fn a_direct_source_answers_with_the_start_of_its_video() {
         let found = answers(format!("{}{at}", server.uri())).await;
         assert_eq!(found, Ok(SourceProbe { size, hls }), "{at}");
     }
-    for at in ["/vacio", "/pagina", "/no-esta"] {
+    // CA-152.3: con cualquier tipo declarado, ni texto ni un comprimido son un video.
+    for (at, body) in [
+        ("/json", br#"{"error":"sin permiso"}"#.to_vec()),
+        ("/texto", b"Link expired".to_vec()),
+        ("/comprimido", b"Rar!\x1a\x07\x00".to_vec()),
+        ("/ejecutable", b"MZ\x90\x00\x03".to_vec()),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(at))
+            .respond_with(video(200, "video/mp4", body))
+            .mount(&server)
+            .await;
+    }
+    for at in [
+        "/vacio",
+        "/pagina",
+        "/no-esta",
+        "/json",
+        "/texto",
+        "/comprimido",
+        "/ejecutable",
+    ] {
         let result = answers(format!("{}{at}", server.uri())).await;
         assert!(matches!(result, Err(StreamError::Unavailable(_))), "{at}");
     }

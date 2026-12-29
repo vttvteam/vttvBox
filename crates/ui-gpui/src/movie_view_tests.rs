@@ -174,6 +174,7 @@ fn stream(source: StreamSource) -> Stream {
         name: "Fuente de prueba".into(),
         description: String::new(),
         size_bytes: None,
+        file_name: None,
         binge_group: None,
         source,
         subtitles: vec![],
@@ -461,7 +462,7 @@ fn the_card_and_five_rows_fit_at_1280_by_720(cx: &mut TestAppContext) {
     let (page, cx, _) = movie_page(cx);
     cx.simulate_resize(gpui::size(px(1280.), px(720.)));
     cx.simulate_keystrokes("enter");
-    update_sources(&page, ready(vec![torrent_stream(); 9]), cx);
+    update_sources(&page, ready(copies(torrent_stream(), 9)), cx);
     let fifth = cx.debug_bounds("source-0-5").unwrap();
     let detail = cx.debug_bounds("sources-detail").unwrap();
     let panel = cx.debug_bounds("sources-panel").unwrap();
@@ -491,7 +492,7 @@ fn rows_with_a_language(
         cx.run_until_parked();
     }
     cx.simulate_keystrokes("enter");
-    update_sources(&page, ready(vec![torrent_stream(); 9]), cx);
+    update_sources(&page, ready(copies(torrent_stream(), 9)), cx);
     // La página de prueba tiene encima su botón: la ventana crece lo que él ocupa.
     let panel = cx.debug_bounds("sources-panel").unwrap();
     cx.simulate_resize(gpui::size(px(width), px(2. * height) - panel.size.height));
@@ -933,7 +934,25 @@ fn prefers(preferences: domain::Preferences, cx: &mut VisualTestContext) {
 fn seeded(description: &str) -> Stream {
     let mut stream = torrent_stream();
     stream.description = description.into();
+    // Cada descripción es un torrent distinto: los iguales se unen.
+    if let StreamSource::Torrent(file) = &mut stream.source {
+        let hash = |sum: u128, byte| sum.wrapping_mul(131).wrapping_add(u128::from(byte));
+        file.info_hash = format!("{:040x}", description.bytes().fold(0, hash));
+    }
     stream
+}
+
+/// `count` fuentes iguales en todo menos en su archivo: las del mismo se unen.
+fn copies(stream: Stream, count: u32) -> Vec<Stream> {
+    (0..count)
+        .map(|index| {
+            let mut copy = stream.clone();
+            if let StreamSource::Torrent(file) = &mut copy.source {
+                file.file_index = Some(index);
+            }
+            copy
+        })
+        .collect()
 }
 
 /// La primera tiene más semillas y es en inglés; la segunda, en latino.
@@ -995,7 +1014,7 @@ fn choosing_languages_keeps_the_focus_and_the_list_returns_to_the_top(cx: &mut T
     let strip = cx.debug_bounds("sources-tabs").expect("desde la carga");
 
     let mut streams = two_languages();
-    streams.extend(vec![seeded("👤 1"); 20]);
+    streams.extend(copies(seeded("👤 1"), 20));
     update_sources(&page, addons(streams.clone(), vec![]), cx);
     assert_eq!(cx.debug_bounds("sources-tabs").unwrap(), strip);
     chosen(&page, &[Language::SpanishLatam], cx);
@@ -1075,7 +1094,7 @@ fn languages_chosen_while_loading_keep_the_focus_when_sources_arrive(cx: &mut Te
 fn a_long_list_paints_only_what_is_near_the_view(cx: &mut TestAppContext) {
     let (page, cx, _) = movie_page(cx);
     click(sources::TRIGGER, cx);
-    update_sources(&page, ready(vec![seeded("👤 1"); 300]), cx);
+    update_sources(&page, ready(copies(seeded("👤 1"), 300)), cx);
     let painted = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
             (0..300)
@@ -1254,7 +1273,7 @@ fn the_fullest_row_fits(cx: &mut TestAppContext, engine_on: bool) {
         lang: "spa".into(),
     });
     // La primera va a la tarjeta: la segunda es la fila.
-    update_sources(&page, ready(vec![full.clone(), full]), cx);
+    update_sources(&page, ready(copies(full, 2)), cx);
     let row = cx.debug_bounds("source-0-1").unwrap();
     assert_eq!(row.size.height, px(55.));
     assert_eq!(cx.debug_bounds("sources/check/0-1").is_some(), engine_on);
@@ -1640,4 +1659,22 @@ fn the_next_episode_offers_the_same_pack(cx: &mut TestAppContext) {
     focus_is("sources/row/0-0", cx);
     assert!(cx.debug_bounds("source-last-0-0").is_some());
     assert!(cx.debug_bounds("source-last-0-1").is_none());
+}
+
+/// CA-155.1: lo menor de 720 comparte un botón, y lo que no dice su resolución no entra en él.
+#[gpui::test]
+fn resolutions_below_720_share_one_button(cx: &mut TestAppContext) {
+    let (page, cx, _) = movie_page(cx);
+    click(sources::TRIGGER, cx);
+    let found = ["👤 9 1080p", "👤 8 480p", "👤 7 360p", "👤 6"].map(seeded);
+    update_sources(&page, ready(found.into()), cx);
+    let painted = |lines, cx: &mut VisualTestContext| {
+        let key = sources::resolution_key(Some(lines));
+        cx.debug_bounds(key.leak()).is_some()
+    };
+    assert!(painted(1080, cx) && painted(480, cx));
+    assert!(!painted(360, cx));
+    assert!(cx.debug_bounds("source-0-3").is_some());
+    click(sources::resolution_key(Some(480)).leak(), cx);
+    assert!(cx.debug_bounds("source-0-3").is_none());
 }

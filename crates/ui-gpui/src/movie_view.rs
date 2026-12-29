@@ -12,7 +12,7 @@ use crate::player::loading::Cover;
 use crate::player::next::{Departure, NextUp};
 use crate::player::progress::PlaybackProgress;
 use crate::player::view::{Episodes, PlayerAction, PlayerView};
-use crate::screens::library::{ActiveLibrary, DiscardSilent, Languages, SkipIntros};
+use crate::screens::library::{ActiveLibrary, DiscardSilent, Languages, SkipIntros, TestSources};
 use crate::screens::mascot::Mascot;
 use crate::screens::movie::{Controls, Detail, Show, back_link};
 use crate::screens::sources::{self, StreamsState};
@@ -759,6 +759,7 @@ impl MovieView {
             languages,
             last: self.last_source.clone(),
             discard: DiscardSilent::on(cx),
+            by_speed: TestSources::on(cx),
             download: self.download.map(|_| self.torrents_on(cx).is_some()),
             resolution: self.resolution.filter(|_| self.download.is_none()),
             searching: !self.unanswered.is_empty(),

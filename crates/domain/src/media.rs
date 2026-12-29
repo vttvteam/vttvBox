@@ -32,6 +32,11 @@ pub fn is_known_non_media(name: &str) -> bool {
     has_extension(name, NOT_MEDIA)
 }
 
+/// Si `name` es un comprimido o una imagen de disco, que no se puede reproducir (CA-154.2).
+pub fn is_packed(name: &str) -> bool {
+    has_extension(name, &["iso", "rar", "zip", "7z"])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

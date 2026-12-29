@@ -111,12 +111,19 @@ impl StreamProvider for Fakes {
         _: Duration,
     ) -> Result<Vec<Stream>, StreamError> {
         self.asked.lock().unwrap().push(addon.name.clone());
-        let count = self.addons[addon.name.parse::<usize>().unwrap()];
+        let index = addon.name.parse::<usize>().unwrap();
+        let count = self.addons[index];
         let count = count.ok_or(StreamError::TimedOut)?;
         let mut stream = match *self.torrents.lock().unwrap() {
             true => torrent_stream(),
             false => http(),
         };
+        // Cada addon da su torrent, para que no se unan.
+        if let StreamSource::Torrent(file) = &mut stream.source
+            && index > 0
+        {
+            file.info_hash = format!("{index:040x}");
+        }
         // El archivo del torrent es el del episodio.
         if let (StreamSource::Torrent(file), &StreamTarget::Episode { episode, .. }) =
             (&mut stream.source, target)
@@ -192,6 +199,20 @@ impl Lookup<'_> {
     fn advance(&mut self, secs: u64) {
         self.cx.executor().advance_clock(Duration::from_secs(secs));
         self.cx.run_until_parked();
+        self.checked();
+    }
+
+    /// Espera a las comprobaciones de enlaces, que van en hilos de verdad.
+    fn checked(&mut self) {
+        let movie = self.page.read_with(self.cx, |page, _| page.movie.clone());
+        for _ in 0..3000 {
+            self.cx.run_until_parked();
+            if movie.read_with(self.cx, |movie, _| movie.checks.busy()) == 0 {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!("no terminaron las comprobaciones");
     }
 
     fn row(&mut self, selector: &'static str) -> Option<Bounds<Pixels>> {
@@ -235,8 +256,11 @@ fn open_on<'a>(
     original: Option<Language>,
     torrents: Torrents,
 ) -> Lookup<'a> {
+    // La comprobación de los enlaces directos va en un hilo propio.
+    cx.executor().allow_parking();
     let (page, cx, player) = movie_page_on(cx, torrents);
     prefers(preferences, cx);
+    let testing = cx.update(|_, cx| crate::screens::library::TestSources::on(cx));
     let fakes = Arc::new(Fakes {
         addons: addons.iter().map(|&(_, count)| count).collect(),
         asked: Mutex::default(),
@@ -248,7 +272,8 @@ fn open_on<'a>(
         grouped: Mutex::default(),
         torrents: Mutex::default(),
         other_torrent: Mutex::default(),
-        alive: Mutex::default(),
+        // Los enlaces responden, salvo en las pruebas de la conexión, que dicen cuándo.
+        alive: Mutex::new(!testing),
     });
     let service = ListStreams::new(
         fakes.clone(),
@@ -267,12 +292,14 @@ fn open_on<'a>(
     });
     click(sources::TRIGGER, cx);
     cx.run_until_parked();
-    Lookup {
+    let mut it = Lookup {
         page,
         cx,
         player,
         fakes,
-    }
+    };
+    it.checked();
+    it
 }
 
 #[gpui::test]
@@ -1740,4 +1767,15 @@ fn a_direct_source_is_tested_with_the_engine_off_and_again_on_request(cx: &mut T
     until(&mut it, false);
     assert!(!it.painted("sources/check/0-0"));
     assert_eq!(it.loads(), 0);
+}
+
+/// CA-152.1: con la prueba apagada, los enlaces directos se comprueban igual.
+#[gpui::test]
+fn direct_links_are_checked_with_the_test_off(cx: &mut TestAppContext) {
+    let mut it = open(cx, &[(0, Some(2))]);
+    let movie = it.page.read_with(it.cx, |page, _| page.movie.clone());
+    movie.read_with(it.cx, |movie, _| {
+        assert!(!movie.checks.links.is_empty());
+    });
+    assert!(!it.painted("sources-quiet"));
 }

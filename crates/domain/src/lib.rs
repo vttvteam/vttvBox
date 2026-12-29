@@ -8,7 +8,7 @@ mod stream_language;
 mod stream_text;
 
 pub use language::{Language, is_commentary, is_forced, is_sdh};
-pub use media::{is_known_non_media, is_video_file};
+pub use media::{is_known_non_media, is_packed, is_video_file};
 pub use profiles::{
     AudioPreference, AudioPriority, NAME_MAX_CHARS, Preferences, Profile, ProfileId,
     ProfileNameError, validate_profile_name,
@@ -105,6 +105,8 @@ pub struct Stream {
     pub description: String,
     /// Tamaño del vídeo en bytes, cuando el addon lo declara.
     pub size_bytes: Option<u64>,
+    /// `behaviorHints.filename`: el archivo que hay detrás, si el addon lo dice.
+    pub file_name: Option<String>,
     /// `behaviorHints.bingeGroup`: el addon lo repite en la fuente equivalente de otro episodio.
     pub binge_group: Option<String>,
     /// De dónde se lee el medio.

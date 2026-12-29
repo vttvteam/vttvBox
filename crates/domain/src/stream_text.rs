@@ -9,9 +9,13 @@ impl Stream {
         seeders(&self.name).or_else(|| seeders(&self.description))
     }
 
-    /// Líneas de la imagen (2160, 1080…) que declara el texto; 0 si no lo dice.
+    /// Líneas de la imagen (2160, 1080…) que declara el texto o, si no lo dice, el nombre del
+    /// archivo (CA-153.2); 0 si no lo dice ninguno.
     pub fn resolution(&self) -> u16 {
-        resolution(&self.name).max(resolution(&self.description))
+        match resolution(&self.name).max(resolution(&self.description)) {
+            0 => self.file_name.as_deref().map_or(0, resolution),
+            lines => lines,
+        }
     }
 
     /// Tamaño en bytes: el declarado o, si no, la cifra que el texto marca como tamaño.
@@ -25,6 +29,10 @@ impl Stream {
     /// algo más que el addon, la resolución, las semillas y el tamaño, que ya se ven aparte.
     /// Si ninguna lo dice, el nombre tal cual; vacío solo si el stream no trae texto.
     pub fn version_name(&self) -> String {
+        // El archivo distingue unas de otras mejor que un texto que repite el título (CA-153.3).
+        if let Some(file) = &self.file_name {
+            return file.clone();
+        }
         let known = Known {
             addon: self
                 .addon
@@ -295,6 +303,25 @@ mod tests {
         }
     }
 
+    /// CA-153.2 y CA-153.3.
+    #[test]
+    fn the_declared_file_gives_the_version_and_a_missing_resolution() {
+        let mut stream = Stream {
+            addon: "A".into(),
+            name: "HD".into(),
+            description: "Peli (2010)".into(),
+            size_bytes: None,
+            file_name: Some("Peli.2010.720p.mkv".into()),
+            binge_group: None,
+            source: crate::StreamSource::Url(String::new()),
+            subtitles: vec![],
+        };
+        assert_eq!(stream.resolution(), 720);
+        assert_eq!(stream.version_name(), "Peli.2010.720p.mkv");
+        stream.name = "4K".into();
+        assert_eq!(stream.resolution(), 2160);
+    }
+
     #[test]
     fn the_resolution_is_the_highest_one_named() {
         assert_eq!(resolution("4K HDR"), 2160);
@@ -309,6 +336,7 @@ mod tests {
             name: name.into(),
             description: description.into(),
             size_bytes: None,
+            file_name: None,
             binge_group: None,
             source: crate::StreamSource::Url(String::new()),
             subtitles: vec![],

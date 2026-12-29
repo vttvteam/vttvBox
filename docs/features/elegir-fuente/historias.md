@@ -33,7 +33,7 @@ Cubre: RF-04.6. Sustituye el botón de CA-66.1 y el orden de su lista.
 
 **Criterios de aceptación.**
 
-1. CA-148.1: Con dos o más resoluciones hay botones «Todas» y uno por resolución presente. Se elige uno y manda en la tarjeta y en la tabla. No se recuerda al cerrar.
+1. CA-148.1: Con dos o más resoluciones hay botones «Todas» y uno por resolución presente. Se elige uno y manda en la tarjeta y en la tabla. No se recuerda al cerrar. Las resoluciones menores de 720 comparten «SD» (CA-155.1, AD-206).
 2. CA-148.2: A la derecha, el botón de idiomas muestra la bandera y el nombre corto del primero elegido y «+N» con los demás, o «Idiomas» si no hay ninguno. Su nombre accesible los dice enteros.
 3. CA-148.3: La lista de idiomas pone primero «Todos los idiomas», destacado y con su cuenta; debajo, bajo «Por idioma», cada uno con casilla, bandera, nombre y cuenta; «Listo» queda abajo. Elegir «Todos» desmarca los demás.
 

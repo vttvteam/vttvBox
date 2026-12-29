@@ -192,6 +192,7 @@ mod tests {
             name: String::new(),
             description: text.into(),
             size_bytes: None,
+            file_name: None,
             binge_group: None,
             source: StreamSource::Url(String::new()),
             subtitles: external

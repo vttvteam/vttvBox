@@ -20,7 +20,7 @@ Cubre: RF-35.1, RF-35.2.
 6. CA-122.6: Probar lee solo el principio del vídeo. En un torrent que no dice su idioma, la misma prueba lo averigua, y no se vuelve a comprobar aparte.
 7. CA-122.7: Los torrents solo se prueban con el motor encendido. Apagarlo cancela sus pruebas y no las cuenta como fallo.
 8. CA-122.8: Reproducir o cerrar el panel cancela las pruebas pendientes.
-9. CA-122.9: Apagado, no se prueba ninguna fuente y la lista queda como antes.
+9. CA-122.9: Apagado, no se prueba ninguna fuente y la lista queda como antes. Los enlaces directos se comprueban igual (CA-152.1, AD-203).
 10. CA-122.10: Con la opción encendida, debajo aparece cuántas fuentes se prueban: un campo que solo admite de 1 a 99 y un botón «Default» que lo pone en 10. Empieza en 10, rige al volver a abrir las fuentes y se conserva al reabrir la aplicación. Con el campo vacío sigue valiendo el número anterior.
 
 **Estado.** implementada, sin verificar (2026-12-24): falta observar los criterios `blocked` de `docs/04-calidad.md`. Decisión [AD-164](decisiones.md#ad-164-probar-una-fuente-es-recibir-su-principio).

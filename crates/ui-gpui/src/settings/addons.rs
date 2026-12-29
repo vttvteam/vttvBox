@@ -698,7 +698,7 @@ impl Render for AddonsPanel {
                 name,
                 "Al abrir «Elegir fuente», prueba las primeras y aparta las que no \
                  responden. Se conecta a ellas aunque no las elijas. Los torrents solo se prueban \
-                 con su motor activo.",
+                 con su motor activo. Los enlaces directos se comprueban siempre.",
             ),
             TestSources::on(cx),
             cx,

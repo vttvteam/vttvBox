@@ -1068,3 +1068,21 @@ Observado en Windows con la compilación de desarrollo en una copia portable ais
 | HU-151 | CA-151.1: Clave de TMDB. | blocked | 2026-12-28 | Observado en la copia aislada: sin clave y con una clave inventada salieron «Falta la clave de TMDB» y «TMDB rechazó la clave», con su mascota, e «Ir a Catálogo» abrió Configuración → Catálogo. La clave que no se puede leer solo se comprobó en `each_failed_search_says_why_and_offers_one_action`, con el fallo puesto a mano. |
 | HU-151 | CA-151.2: Sin conexión u otro fallo. | blocked | 2026-12-28 | `each_failed_search_says_why_and_offers_one_action` comprueba las pantallas con el fallo puesto a mano. Falta provocarlo en la aplicación. |
 | HU-151 | CA-151.3: Título no reconocido. | blocked | 2026-12-28 | La misma prueba comprueba la pantalla y que «Cerrar» cierra. Falta un título que TMDB no identifique, con una clave válida. |
+
+## Fuentes fiables (HU-152 a HU-155, AD-203 a AD-206)
+
+| Historia | Criterio | Resultado | Fecha | Observación |
+| --- | --- | --- | --- | --- |
+| HU-152 | CA-152.1: Enlaces directos comprobados con la prueba apagada. | blocked | 2026-12-28 | Observado en la copia aislada, con la prueba apagada: los 9 enlaces directos quedaron comprobados y apartados al final. Falta una lista con más de 20 para ver el límite. |
+| HU-152 | CA-152.2: La tarjeta no lleva un enlace sin respuesta. | blocked | 2026-12-28 | Observado en la copia aislada: con los 9 enlaces rotos, la tarjeta llevó un torrent. Falta el caso de una fuente recordada que falla. |
+| HU-152 | CA-152.3: Lo que no es video no responde. | pass | 2026-12-28 | `a_direct_source_answers_with_the_start_of_its_video`: página, JSON, texto, comprimido y ejecutable no responden; la lista HLS sí. Con los 9 enlaces reales: 6 páginas web y 3 HTTP 403, todos rechazados. |
+| HU-152 | CA-152.4: Archivo mucho menor que lo anunciado. | pass | 2026-12-28 | `a_file_far_smaller_than_announced_does_not_answer`. |
+| HU-152 | CA-152.5: Texto del ajuste. | pass | 2026-12-28 | En Configuración → Fuentes, el texto termina en «Los enlaces directos se comprueban siempre.» |
+| HU-153 | CA-153.1: Idiomas tras el bocadillo. | pass | 2026-12-28 | `a_speech_bubble_is_audio_unless_the_audio_has_its_own_mark`. Con respuestas reales guardadas, las filas en inglés pasaron de 181 a 527 y la tabla mostró audio en filas que antes no lo tenían. |
+| HU-153 | CA-153.2: Resolución del nombre de archivo. | pass | 2026-12-28 | `the_declared_file_gives_the_version_and_a_missing_resolution`. Con respuestas reales, las filas sin calidad pasaron de 1.049 a 691. |
+| HU-153 | CA-153.3: Nombre de la versión. | pass | 2026-12-28 | La misma prueba; en la tabla, el pie mostró el nombre del archivo declarado. |
+| HU-154 | CA-154.1: Sin torrents repetidos. | pass | 2026-12-28 | `the_same_file_from_two_addons_is_one_source`. Con respuestas reales, la película pasó de 1.971 a 1.587 filas. |
+| HU-154 | CA-154.2: Sin comprimidos ni imágenes de disco. | pass | 2026-12-28 | `only_http_streams_with_a_url_are_kept`, con un `.ISO` y un `.rar` que no salen. |
+| HU-155 | CA-155.1: Botón «SD». | pass | 2026-12-28 | Con «SD» elegido la tabla mostró filas de 480p y 576p. `resolutions_below_720_share_one_button` comprueba además que una fuente sin resolución no entra. |
+| HU-155 | CA-155.2: Filtros en una línea. | pass | 2026-12-28 | Con «Todas», 4K, 1080p, 720p, SD e «Idiomas» en una línea, a 1280×720. |
+| HU-122 | CA-122.9: Prueba apagada. | blocked | 2026-12-28 | Cambiado por AD-203: los enlaces directos se comprueban igual. Falta observar, con el motor encendido y la prueba apagada, que no se prueba ningún torrent. |

@@ -344,6 +344,9 @@ pub(crate) struct TableKey {
     pub last: Option<Remembered>,
     /// Las que no respondieron van al final de toda la lista (HU-124).
     pub discard: bool,
+    /// Las que respondieron van por rapidez: con la prueba encendida, no al comprobar solo
+    /// los enlaces directos.
+    pub by_speed: bool,
     /// Se elige qué descargar (HU-140), con el motor de torrents encendido o no.
     pub download: Option<bool>,
     /// Solo las de esas líneas (CA-148.1).
@@ -403,6 +406,8 @@ pub(crate) struct Table {
     quiet: usize,
     /// Todas las fuentes, se vean o no.
     pub total: usize,
+    /// La tarjeta espera a que responda un enlace directo.
+    checking: bool,
     /// Idiomas que declara alguna, de más a menos fuentes.
     pub counts: Vec<(Language, usize)>,
     /// Las del idioma del perfil y de los elegidos que ninguna declara tal cual.
@@ -491,17 +496,29 @@ impl Found {
             .map(|source| source.resolution)
             .filter(|&lines| lines > 0)
             .collect();
+        for lines in &mut resolutions {
+            *lines = bucket(*lines);
+        }
         resolutions.sort_unstable_by(|a, b| b.cmp(a));
         resolutions.dedup();
         // Una que ya no está no deja la lista vacía.
         if let Some(only) = key.resolution.filter(|only| resolutions.contains(only)) {
             for group in [&mut rows.shown, &mut rows.unknown] {
-                group.retain(|source| source.resolution == only);
+                group.retain(|source| bucket(source.resolution) == only);
             }
         }
         // En cada grupo, de la más rápida a la más lenta; las demás conservan su orden (CA-122.5).
         for group in [&mut rows.shown, &mut rows.unknown] {
-            group.sort_by_key(|source| place(checks.link(&source.stream), key.discard));
+            group.sort_by_key(|source| {
+                let link = checks.link(&source.stream);
+                match key.by_speed {
+                    true => place(link, key.discard),
+                    false => (
+                        u8::from(!key.discard && link.is_some_and(Link::failed)),
+                        Duration::ZERO,
+                    ),
+                }
+            });
         }
         let failed = |source: &ReadSource| checks.link(&source.stream).is_some_and(Link::failed);
         let last = pin_last(&mut rows, key.last.as_ref(), |source| {
@@ -517,7 +534,7 @@ impl Found {
             quiet.append(&mut out);
         }
         let links = || (rows.shown.iter().chain(&rows.unknown)).map(|s| checks.link(&s.stream));
-        let fastest = fastest(links());
+        let fastest = key.by_speed.then(|| fastest(links())).flatten();
         let counts = if key.languages {
             report.language_counts(&known)
         } else {
@@ -548,6 +565,9 @@ impl Found {
             .collect();
         // Siempre que se pueda: si apareciera después, empujaría la lista que se mira.
         let card = featured(&sources[..quiet_from], &key);
+        let checking = card.is_none()
+            && (sources[..quiet_from].iter())
+                .any(|source| matches!(source.link, Some(Link::Testing { .. })));
         let (card, top, quiet_from) = match card {
             Some((title, at)) => {
                 let top = top - usize::from(at < top);
@@ -562,6 +582,7 @@ impl Found {
             top,
             quiet: quiet_from,
             total: report.len(),
+            checking,
             counts,
             own,
             tested: Tested::default(),
@@ -706,8 +727,27 @@ fn featured(listed: &[Source], key: &TableKey) -> Option<(&'static str, usize)> 
     if let Some(at) = listed.iter().position(|source| source.fastest) {
         return Some(("Respuesta más rápida", at));
     }
-    let works =
-        |source: &Source| source.seeders != Some(0) && !source.link.is_some_and(Link::failed);
+    let direct = |source: &Source| matches!(source.stream.source, StreamSource::Url(_));
+    // Hasta que responda un enlace directo de los que se comprueban, sigue la espera: así la
+    // tarjeta no cambia bajo el puntero.
+    let mut links = listed
+        .iter()
+        .filter(|source| direct(source))
+        .map(|source| source.link);
+    let pending = links
+        .clone()
+        .any(|link| matches!(link, Some(Link::Testing { .. })));
+    if pending && !links.any(|link| matches!(link, Some(Link::Alive(_)))) {
+        return None;
+    }
+    // Si se comprueban los enlaces directos, solo vale uno que ya respondió (CA-152.2).
+    let checking = (listed.iter()).any(|source| direct(source) && source.link.is_some());
+    let works = |source: &Source| {
+        let answered = matches!(source.link, Some(Link::Alive(_)));
+        source.seeders != Some(0)
+            && !source.link.is_some_and(Link::failed)
+            && (answered || !checking || !direct(source))
+    };
     let at = listed.iter().position(works)?;
     Some(("Primera de la lista", at))
 }
@@ -1092,7 +1132,7 @@ impl Panel<'_> {
                     (Some((title, source)), None) => {
                         content.push(self.card(title, source, cx));
                     }
-                    (None, None) if self.searching => {
+                    (None, None) if self.searching || self.table.checking => {
                         content.push(self.waiting_card(self.answered, cx));
                     }
                     _ => {}
@@ -1190,7 +1230,10 @@ impl Panel<'_> {
             .map(|lines| {
                 let key = resolution_key(lines);
                 let label = lines
-                    .and_then(resolution_label)
+                    .and_then(|lines| match lines {
+                        SD => Some("SD".to_owned()),
+                        lines => resolution_label(lines),
+                    })
                     .unwrap_or_else(|| "Todas".to_owned());
                 let selector = key.clone();
                 let on = chosen == lines;
@@ -2231,6 +2274,16 @@ fn row(source: &Source, engine_on: bool) -> gpui::Stateful<Div> {
         .rounded(px(10.))
 }
 
+/// El botón que comparten las resoluciones menores de 720 (CA-155.1).
+const SD: u16 = 480;
+
+fn bucket(lines: u16) -> u16 {
+    match lines {
+        1..720 => SD,
+        lines => lines,
+    }
+}
+
 fn resolution_label(lines: u16) -> Option<String> {
     match lines {
         0 => None,
@@ -2380,6 +2433,7 @@ mod tests {
             name: "Prueba\n4k".into(),
             description: "Versión.larga.mkv\n👤 45 💾 2.1 GB".into(),
             size_bytes: None,
+            file_name: None,
             binge_group: None,
             source: StreamSource::Torrent(domain::TorrentFile {
                 info_hash: "a".repeat(40),
@@ -2396,6 +2450,7 @@ mod tests {
             languages: true,
             last: None,
             discard: true,
+            by_speed: false,
             download: None,
             resolution: None,
             searching: false,

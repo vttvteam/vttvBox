@@ -51,7 +51,7 @@ pub fn plan_series(
         Err(_) => Vec::new(),
     };
     let test = |source: &StreamSource| match source {
-        StreamSource::Url(url) => streams.answers(url).ok().map(|(_, probe)| probe),
+        StreamSource::Url(url) => streams.answers(url, None).ok().map(|(_, probe)| probe),
         StreamSource::Torrent(file) => {
             let (_, size, _) = torrents?.answers(file, false, stop).ok()?;
             Some(SourceProbe {
@@ -203,6 +203,7 @@ mod tests {
             name: text.into(),
             description: String::new(),
             size_bytes: None,
+            file_name: None,
             binge_group: None,
             source: StreamSource::Url(url.into()),
             subtitles: vec![],

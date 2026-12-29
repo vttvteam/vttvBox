@@ -24,8 +24,12 @@ impl Stream {
     /// Los de audio y los de subtítulos.
     fn declared(&self) -> (Vec<Language>, Vec<Language>) {
         let (mut audio, mut subtitles) = (Vec::new(), Vec::new());
+        // Sin marca propia para el audio, `💬` es la del audio (AD-205).
+        let audio_marked = [&self.name, &self.description]
+            .iter()
+            .any(|text| text.contains(['🔊', '🎧', '🗣']));
         for line in self.name.lines().chain(self.description.lines()) {
-            let mut tokens = tokens(line);
+            let mut tokens = tokens(line, audio_marked);
             drop_title_words(&mut tokens);
             for language in drop_subtitles(&mut tokens) {
                 add(&mut subtitles, language);
@@ -151,7 +155,7 @@ enum Token {
     Other,
 }
 
-fn tokens(line: &str) -> Vec<Token> {
+fn tokens(line: &str, audio_marked: bool) -> Vec<Token> {
     let mut tokens = Vec::new();
     let mut rest = line;
     // Dentro de un paréntesis o corchete que empieza hablando de subtítulos.
@@ -182,7 +186,7 @@ fn tokens(line: &str) -> Vec<Token> {
         } else if matches!(c, ']' | ')') && aside {
             aside = false;
             tokens.push(Token::Break);
-        } else if c == '💬' {
+        } else if c == '💬' && audio_marked {
             tokens.push(Token::Subtitles);
         } else if matches!(c, '🔊' | '🎧' | '🗣') {
             tokens.push(Token::Audio);
@@ -492,6 +496,7 @@ mod tests {
             name: name.into(),
             description: description.into(),
             size_bytes: None,
+            file_name: None,
             binge_group: None,
             source: StreamSource::Url(String::new()),
             subtitles: vec![],
@@ -680,6 +685,17 @@ mod tests {
             stream("", "Movie 2019 JPN [Sub Esp][Eng]").subtitle_languages(),
             [Spanish]
         );
+    }
+
+    /// CA-153.1 (AD-205).
+    #[test]
+    fn a_speech_bubble_is_audio_unless_the_audio_has_its_own_mark() {
+        let bubble = stream("", "💬 Latino / Japanese / English  💾 4 GB");
+        assert_eq!(bubble.languages(), [SpanishLatam, Japanese, English]);
+        assert!(bubble.subtitle_languages().is_empty());
+        let marked = stream("", "🔊 Japanese\n💬 Latino");
+        assert_eq!(marked.languages(), [Japanese]);
+        assert_eq!(marked.subtitle_languages(), [SpanishLatam]);
     }
 
     #[test]

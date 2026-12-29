@@ -16,7 +16,7 @@ use application::{
     AddonError, AddonSource, FoundSubtitle, SourceProbe, StreamError, StreamProvider, StreamTarget,
     SubtitleFinder,
 };
-use domain::{Addon, Stream, StreamSource, Subtitle, TorrentFile, is_known_non_media};
+use domain::{Addon, Stream, StreamSource, Subtitle, TorrentFile, is_known_non_media, is_packed};
 use futures::future;
 use http::{Request, StatusCode};
 use reqwest::blocking::{Client, RequestBuilder, Response};
@@ -319,6 +319,14 @@ struct RawStream {
     subtitles: Vec<serde_json::Value>,
 }
 
+impl RawStream {
+    /// El archivo que declara `behaviorHints.filename`.
+    fn file_name(&self) -> Option<&str> {
+        let name = self.behavior_hints.as_ref()?.get("filename")?.as_str()?;
+        Some(name.trim()).filter(|name| !name.is_empty())
+    }
+}
+
 /// Lo que se lee de `behaviorHints` sobre el archivo.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -339,11 +347,7 @@ struct RawSubtitle {
 /// Si la dirección o el nombre que declara el addon (`behaviorHints.filename`) son de un
 /// archivo que no es multimedia (HU-40). En un torrent decide el motor, que ve sus archivos.
 fn is_non_media_url(raw: &RawStream) -> bool {
-    let named = raw
-        .behavior_hints
-        .as_ref()
-        .and_then(|hints| hints.get("filename")?.as_str())
-        .is_some_and(|name| is_known_non_media(name.trim()));
+    let named = raw.file_name().is_some_and(is_known_non_media);
     let path = raw
         .url
         .as_deref()
@@ -396,9 +400,11 @@ fn parse_streams(body: &[u8], addon: &str) -> Result<Vec<Stream>, StreamError> {
         .unwrap_or_default()
         .into_iter()
         .filter_map(|value| serde_json::from_value::<RawStream>(value).ok())
+        .filter(|raw| !raw.file_name().is_some_and(is_packed))
         .filter_map(|raw| source(&raw).map(|source| (raw, source)))
         .map(|(raw, source)| Stream {
             addon: addon.to_owned(),
+            file_name: raw.file_name().map(str::to_owned),
             name: raw.name.unwrap_or_default().trim().to_owned(),
             description: raw.description.unwrap_or_default().trim().to_owned(),
             binge_group: raw
@@ -454,6 +460,19 @@ fn whole_size(range: &str) -> Option<u64> {
 /// Con lo que empieza toda lista HLS.
 const HLS_START: &[u8] = b"#EXTM3U";
 
+/// Cuánto se mira del principio de una fuente.
+const START_BYTES: u64 = 64;
+
+/// Lo que seguro no es video: un comprimido, un programa, un documento o texto, como un error en
+/// JSON o una página (AD-204).
+fn not_video(start: &[u8]) -> bool {
+    let packed: [&[u8]; 5] = [b"PK\x03\x04", b"Rar!", b"7z\xbc\xaf", b"%PDF", b"MZ"];
+    let text = start
+        .iter()
+        .all(|&byte| byte >= b' ' || matches!(byte, b'\t' | b'\n' | b'\r'));
+    text || packed.iter().any(|mark| start.starts_with(mark))
+}
+
 /// Pide el principio de un vídeo y lee solo su primer trozo (HU-122).
 fn first_bytes(url: &str, timeout: Duration) -> Result<SourceProbe, (EnvError, bool)> {
     let client = client().map_err(|e| (e, false))?;
@@ -479,12 +498,13 @@ fn first_bytes(url: &str, timeout: Duration) -> Result<SourceProbe, (EnvError, b
         response.content_length()
     };
     let mut start = Vec::new();
-    match response
-        .take(HLS_START.len() as u64)
-        .read_to_end(&mut start)
-    {
+    match response.take(START_BYTES).read_to_end(&mut start) {
         Ok(1..) => {
-            let hls = listed || start == HLS_START;
+            let hls = listed || start.starts_with(HLS_START);
+            if !hls && not_video(&start) {
+                let reason = "respondió algo que no es un video";
+                return Err((EnvError::Other(reason.into()), false));
+            }
             Ok(SourceProbe {
                 size: size.filter(|_| !hls),
                 hls,
@@ -731,6 +751,8 @@ mod tests {
             {"url": "https://127.0.0.1:1/b.mp4", "description": "otra", "behaviorHints": {"videoSize": "mal declarado", "bingeGroup": "x|1080p"}},
             {"url": "file:///C:/secreto.mkv"},
             {"url": "edl://x"},
+            {"url": "http://127.0.0.1:1/c", "behaviorHints": {"filename": "disco.ISO"}},
+            {"infoHash": "0123456789012345678901234567890123456789", "behaviorHints": {"filename": "partes.rar"}},
             {"ytId": "xyz"},
             {"url": 5},
             "no es un objeto"

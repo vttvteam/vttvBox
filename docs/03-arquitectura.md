@@ -263,3 +263,7 @@ Según ISO/IEC/IEEE 42010. La lista la propuso el asistente a partir de `00-cont
 - [AD-200](features/elegir-fuente/decisiones.md#ad-200-se-quita-el-aviso-del-motor-de-la-cabecera) Se quita el aviso del motor de la cabecera
 - [AD-201](features/elegir-fuente/decisiones.md#ad-201-el-filtro-de-resolución-no-se-guarda-y-sus-botones-pueden-pasar-de-línea) El filtro de resolución no se guarda y sus botones pueden pasar de línea
 - [AD-202](features/elegir-fuente/decisiones.md#ad-202-con-la-ventana-baja-el-botón-de-la-tarjeta-va-al-lado) Con la ventana baja, el botón de la tarjeta va al lado
+- [AD-203](features/fuentes-fiables/decisiones.md#ad-203-los-enlaces-directos-se-comprueban-siempre) Los enlaces directos se comprueban siempre
+- [AD-204](features/fuentes-fiables/decisiones.md#ad-204-qué-no-cuenta-como-video) Qué no cuenta como video
+- [AD-205](features/fuentes-fiables/decisiones.md#ad-205--es-audio-salvo-que-el-audio-tenga-su-propia-marca) `💬` es audio salvo que el audio tenga su propia marca
+- [AD-206](features/fuentes-fiables/decisiones.md#ad-206-repetidos-comprimidos-y-sd) Repetidos, comprimidos y «SD»

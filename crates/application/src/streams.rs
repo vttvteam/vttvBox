@@ -6,7 +6,8 @@ use crate::{
 };
 use domain::{Addon, Episode, Language, Stream, StreamSource, Subtitle, Title, TitleKind, is_sdh};
 use std::cmp::Reverse;
-use std::collections::HashSet;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -327,6 +328,22 @@ impl ReadSource {
         }
     }
 
+    /// Completa lo que no dice con lo que dice `other`, la misma fuente en otro addon.
+    fn add(&mut self, other: Self) {
+        if self.audio.is_empty() {
+            self.audio = other.audio;
+        }
+        if self.subtitles.is_empty() {
+            self.subtitles = other.subtitles;
+        }
+        self.many_dubs |= other.many_dubs;
+        self.seeders = self.seeders.or(other.seeders);
+        self.size = self.size.or(other.size);
+        if self.resolution == 0 {
+            self.resolution = other.resolution;
+        }
+    }
+
     /// Los idiomas de audio, para ordenar, filtrar y etiquetar: lo comprobado en el video si dice
     /// alguno y, si no, lo que declara su texto (CA-65.5).
     pub fn languages(&self, checked: Option<Vec<Language>>) -> Vec<Language> {
@@ -472,11 +489,24 @@ impl StreamsReport {
     /// Lee el texto de todas las fuentes. Es lo caro de una lista larga: conviene hacerlo una vez
     /// por informe.
     pub fn read(&self) -> ReadSources {
-        ReadSources(
-            self.ranked()
-                .map(|(id, stream)| ReadSource::new(id, stream))
-                .collect(),
-        )
+        let mut sources: Vec<ReadSource> = Vec::new();
+        let mut seen = HashMap::new();
+        for (id, stream) in self.ranked() {
+            let source = ReadSource::new(id, stream);
+            let StreamSource::Torrent(file) = &stream.source else {
+                sources.push(source);
+                continue;
+            };
+            match seen.entry((file.info_hash.as_str(), file.file_index)) {
+                Entry::Vacant(entry) => {
+                    entry.insert(sources.len());
+                    sources.push(source);
+                }
+                // Dos addons dan lo mismo: una fila con lo que sepa cualquiera (CA-154.1).
+                Entry::Occupied(entry) => sources[*entry.get()].add(source),
+            }
+        }
+        ReadSources(sources)
     }
 
     /// Addons que fallaron y por qué.
@@ -919,9 +949,20 @@ impl ListStreams {
     /// # Errors
     ///
     /// Los de [`StreamProvider::answers`].
-    pub fn answers(&self, url: &str) -> Result<(Duration, SourceProbe), StreamError> {
+    pub fn answers(
+        &self,
+        url: &str,
+        declared: Option<u64>,
+    ) -> Result<(Duration, SourceProbe), StreamError> {
         let start = Instant::now();
         let probe = self.provider.answers(url, ANSWER_WAIT)?;
+        // Un archivo mucho menor que lo anunciado es un aviso y no el video (CA-152.4).
+        if let (Some(size), Some(declared)) = (probe.size, declared)
+            && size < declared / 10
+        {
+            let why = "pesa mucho menos de lo anunciado";
+            return Err(StreamError::InvalidResponse(why.into()));
+        }
         Ok((start.elapsed(), probe))
     }
 
@@ -1045,7 +1086,6 @@ mod tests {
     use super::*;
     use crate::{LinkProbe, SAMPLE_BYTES, SpeedSample};
     use domain::{AudioPreference, AudioPriority, Preferences, TitleDetails};
-    use std::collections::HashMap;
     use std::sync::Mutex;
 
     struct FakeMetadata(Option<String>);
@@ -1176,6 +1216,7 @@ mod tests {
             name: "HLS".into(),
             description: String::new(),
             size_bytes: None,
+            file_name: None,
             binge_group: None,
             source: domain::StreamSource::Url(url.into()),
             subtitles: vec![],
@@ -1595,11 +1636,16 @@ mod tests {
         assert_eq!(report.failures().count(), 0);
     }
 
+    fn hash(sum: u128, byte: u8) -> u128 {
+        sum.wrapping_mul(131).wrapping_add(u128::from(byte))
+    }
+
     fn torrent(name: &str) -> Stream {
         Stream {
             name: name.into(),
             source: StreamSource::Torrent(domain::TorrentFile {
-                info_hash: "a".repeat(40),
+                // Cada nombre es un torrent distinto: los iguales se unen.
+                info_hash: format!("{:040x}", name.bytes().fold(0_u128, hash)),
                 file_index: None,
                 trackers: vec![],
             }),
@@ -1728,6 +1774,68 @@ mod tests {
             tab(&report, SourceTab::language(Language::SpanishLatam), &known),
             (vec!["👤 9".into()], vec!["👤 6 Multi Audio".into()])
         );
+    }
+
+    /// CA-154.1: el mismo archivo de dos addons es una fila con lo que sepa cualquiera.
+    #[test]
+    fn the_same_file_from_two_addons_is_one_source() {
+        let first = Stream {
+            description: "👤 9".into(),
+            ..torrent("x")
+        };
+        let second = Stream {
+            addon: "B".into(),
+            description: "1080p Latino".into(),
+            size_bytes: Some(5),
+            ..torrent("x")
+        };
+        let report = one_addon(vec![first, second, torrent("otra")]);
+        let read = report.read();
+        assert_eq!(read.len(), 2);
+        let shown = read.in_tab(&SourceTab::All, &|_| None).shown;
+        let merged = shown[0];
+        assert_eq!(merged.seeders, Some(9));
+        assert_eq!(merged.audio, [Language::SpanishLatam]);
+        assert_eq!((merged.resolution, merged.size), (1080, Some(5)));
+    }
+
+    /// CA-152.4: un archivo mucho menor que lo anunciado no es el video.
+    #[test]
+    fn a_file_far_smaller_than_announced_does_not_answer() {
+        struct Sized;
+        impl StreamProvider for Sized {
+            fn streams(
+                &self,
+                _: &Addon,
+                _: &StreamTarget,
+                _: Duration,
+            ) -> Result<Vec<Stream>, StreamError> {
+                Ok(vec![])
+            }
+            fn subtitle(&self, _: &Subtitle, _: Duration) -> Result<String, StreamError> {
+                Ok(String::new())
+            }
+            fn subtitles(
+                &self,
+                _: &Addon,
+                _: &StreamTarget,
+                _: Duration,
+            ) -> Result<Vec<FoundSubtitle>, StreamError> {
+                Ok(vec![])
+            }
+            fn answers(&self, _: &str, _: Duration) -> Result<SourceProbe, StreamError> {
+                Ok(SourceProbe {
+                    size: Some(99),
+                    hls: false,
+                })
+            }
+        }
+        let (mut service, _) = service(Some("tt1"), &[], FakeProvider::default());
+        service.provider = Arc::new(Sized);
+        for (declared, answers) in [(Some(1000), false), (Some(990), true), (None, true)] {
+            let found = service.answers("http://h/v", declared);
+            assert_eq!(found.is_ok(), answers, "{declared:?}");
+        }
     }
 
     #[test]

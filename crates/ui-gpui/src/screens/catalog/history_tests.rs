@@ -67,6 +67,10 @@ impl IntroFinder for Intros {
 }
 
 impl StreamProvider for Sources {
+    fn answers(&self, _: &str, _: Duration) -> Result<application::SourceProbe, StreamError> {
+        Ok(application::SourceProbe::default())
+    }
+
     fn streams(
         &self,
         _: &Addon,
@@ -79,6 +83,7 @@ impl StreamProvider for Sources {
             description: String::new(),
             source: StreamSource::Url("https://example.invalid/fixture.mp4".into()),
             size_bytes: None,
+            file_name: None,
             binge_group: None,
             subtitles: Vec::new(),
         };
@@ -186,6 +191,7 @@ fn open(
     ProfileId,
     &mut VisualTestContext,
 ) {
+    cx.executor().allow_parking();
     let (services, player, progress, profile, other) = services();
     cx.update(|cx| {
         cx.bind_keys(input::actions::bindings());
@@ -201,6 +207,14 @@ fn click(key: &str, cx: &mut VisualTestContext) {
     let at = cx.update(|_, cx| input::center_for_test(key, cx));
     cx.simulate_click(at, Modifiers::default());
     cx.run_until_parked();
+}
+
+/// Espera a las comprobaciones de enlaces, que van en hilos de verdad.
+fn checked(cx: &mut VisualTestContext) {
+    for _ in 0..50 {
+        std::thread::sleep(Duration::from_millis(1));
+        cx.run_until_parked();
+    }
 }
 
 fn visible(key: &str, cx: &mut VisualTestContext) -> bool {
@@ -254,6 +268,7 @@ fn the_intro_is_asked_once_and_neither_a_failure_nor_the_switch_stops_the_video(
         cx.update(|window, cx| catalog.update(cx, |view, cx| view.open(title, window, cx)));
         cx.run_until_parked();
         click("movie/play", cx);
+        checked(cx);
         click("sources/row/0-0", cx);
         let Some(Opened::Movie(opened)) = catalog.read_with(cx, |view, _| view.opened.clone())
         else {
@@ -307,6 +322,7 @@ fn fallback_subtitles_are_added_only_when_the_media_has_none(cx: &mut TestAppCon
         cx.run_until_parked();
     };
     click("movie/play", cx);
+    checked(cx);
     click("sources/row/0-0", cx);
     wait(cx);
     assert_eq!(count(&player), 0, "el medio aún no ha cargado");
@@ -353,6 +369,7 @@ fn exit_saves_latest_position_and_resume_waits_for_a_fresh_source(cx: &mut TestA
     cx.update(|window, cx| catalog.update(cx, |view, cx| view.open(title, window, cx)));
     cx.run_until_parked();
     click("movie/play", cx);
+    checked(cx);
     click("sources/row/0-0", cx);
     sample(&player, PlaybackState::Playing, 297., 600.);
     cx.executor().advance_clock(Duration::from_secs(5));
@@ -403,6 +420,7 @@ fn exit_saves_latest_position_and_resume_waits_for_a_fresh_source(cx: &mut TestA
     });
     assert_eq!(resume, Some(303.));
     click("movie/play", cx);
+    checked(cx);
     player.calls.lock().unwrap().clear();
     click("sources/row/0-0", cx);
     sample(&player, PlaybackState::Paused, 0., 600.);
@@ -435,6 +453,7 @@ fn a_position_still_waiting_for_data_is_not_saved(cx: &mut TestAppContext) {
     cx.update(|window, cx| catalog.update(cx, |view, cx| view.open(title, window, cx)));
     cx.run_until_parked();
     click("movie/play", cx);
+    checked(cx);
     click("sources/row/0-0", cx);
     sample(&player, PlaybackState::Playing, 100., 600.);
     cx.executor().advance_clock(Duration::from_secs(5));
@@ -471,6 +490,7 @@ fn switching_profile_releases_playback_and_saves_for_the_original_profile(cx: &m
     });
     cx.run_until_parked();
     click("movie/play", cx);
+    checked(cx);
     click("sources/row/0-0", cx);
     sample(&player, PlaybackState::Playing, 123., 600.);
     cx.executor().advance_clock(Duration::from_millis(200));
@@ -511,6 +531,7 @@ fn history_retains_watched_on_rewatch_and_both_tabs_confirm_removal(cx: &mut Tes
     cx.update(|window, cx| catalog.update(cx, |view, cx| view.open(title, window, cx)));
     cx.run_until_parked();
     click("movie/play", cx);
+    checked(cx);
     click("sources/row/0-0", cx);
     sample(&player, PlaybackState::Playing, 90., 100.);
     cx.executor().advance_clock(Duration::from_millis(200));
@@ -635,6 +656,7 @@ fn home_shows_continue_watching_only_with_progress_and_play_opens_the_sources(
     click("home/dot/0", cx);
 
     click("home/play", cx);
+    checked(cx);
     assert!(visible("sources/row/0-0", cx), "CA-15.2: abre las fuentes");
     click("sources/row/0-0", cx);
     sample(&player, PlaybackState::Playing, 120., 600.);
@@ -754,6 +776,7 @@ fn the_fallback_is_asked_when_no_subtitle_is_in_the_wanted_language(cx: &mut Tes
     cx.update(|window, cx| catalog.update(cx, |view, cx| view.open(title, window, cx)));
     cx.run_until_parked();
     click("movie/play", cx);
+    checked(cx);
     // Se sale antes de que cargue: esa búsqueda ya no añade nada.
     click("sources/row/0-0", cx);
     cx.simulate_keystrokes("escape");
@@ -785,6 +808,7 @@ fn the_fallback_is_asked_when_no_subtitle_is_in_the_wanted_language(cx: &mut Tes
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     click("movie/play", cx);
+    checked(cx);
     click("sources/row/0-0", cx);
     sample(&player, PlaybackState::Playing, 1., 600.);
     wait(cx);
