@@ -309,7 +309,7 @@ impl MovieView {
         if self.download.is_some() {
             return self.test_downloads(cx);
         }
-        if !self.sources_open || self.choosing || !self.unanswered.is_empty() {
+        if !self.sources_open || self.filtering.is_some() || !self.unanswered.is_empty() {
             return;
         }
         let key = self.table_key(cx);

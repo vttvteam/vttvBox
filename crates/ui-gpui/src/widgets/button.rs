@@ -252,7 +252,8 @@ const HINT_LAYER: usize = usize::MAX - 1;
 
 /// El mismo nombre mientras `key` tiene el foco, que el aviso de GPUI no cubre. Se pinta aparte:
 /// no mueve nada, no lo recorta una lista, no captura clics y no se sale de la ventana. Va
-/// debajo del control (o encima si no cabe); con `beside`, a ese lado.
+/// debajo del control (o encima si no cabe); con `beside`, a ese lado, y con `Dir::Up`, encima
+/// y alineado con él.
 pub(crate) fn focus_hint(
     key: &str,
     name: SharedString,
@@ -291,6 +292,8 @@ pub(crate) fn hint_while<F: Fn(&mut Window, &mut App) -> bool + 'static>(
                 point(bounds.right() + gap, middle)
             } else if beside == Some(Dir::Left) {
                 point(bounds.left() - gap - size.width, middle)
+            } else if beside == Some(Dir::Up) {
+                point(bounds.left(), bounds.top() - gap - size.height)
             } else {
                 let below = bounds.bottom() + gap;
                 let y = if below + size.height <= view.height {

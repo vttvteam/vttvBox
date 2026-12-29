@@ -1,6 +1,7 @@
 //! Diálogo de fuentes de una película o un episodio (HU-17). Las fuentes llegan addon a addon
 //! sin que la lista salte bajo la persona (HU-45, AD-80).
 
+mod filters;
 mod look;
 
 use crate::input::{self, Spot, nav::Dir};
@@ -12,11 +13,12 @@ use crate::screens::mascot::{self, Mascot, Scene, mascot};
 use crate::theme;
 use crate::torrent_panel::Engine;
 use crate::widgets::button::{button, named};
-use crate::widgets::icon::{self, glyph};
+use crate::widgets::icon;
 use crate::widgets::language_flag;
 use crate::widgets::side_panel::{SidePanel, fading_list};
 use application::{Connection, ReadSource, ReadSources, SourceTab, StreamsReport, TabSources};
 use domain::{Language, Stream, StreamSource};
+pub(crate) use filters::{ALL_LANGUAGES, Chip, Draft, Order, order_key, quality_key};
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, Element, ElementId, FontWeight,
     GlobalElementId, InspectorElementId, LayoutId, Pixels, Point, ScrollHandle, SharedString,
@@ -33,8 +35,9 @@ pub(crate) const DIALOG: &str = "sources";
 pub(crate) const TRIGGER: &str = "movie/play";
 /// Idiomas de la lista (CA-66.1) y el botón que los abre.
 const TABS: &str = "sources/tab/";
-/// Botón que abre el menú de idiomas.
-pub(crate) const OPEN_TABS: &str = "sources/tab/open";
+/// Botón que abre «Filtros y orden» (HU-156). Va con la clave de los idiomas: al llegar más
+/// fuentes, la lista no le quita el foco.
+pub(crate) const FILTERS: &str = "sources/tab/open";
 /// Alto de una fila, en rem; van pegadas.
 const ROW: f32 = 2.75;
 const ROW_GAP: f32 = 0.;
@@ -63,14 +66,6 @@ pub(crate) fn tab_key(language: Option<Language>) -> String {
     match language {
         None => format!("{TABS}all"),
         Some(language) => format!("{TABS}{}", language.code()),
-    }
-}
-
-/// Botón de un filtro de resolución; sin ella, «Todas».
-pub(crate) fn resolution_key(lines: Option<u16>) -> String {
-    match lines {
-        None => "sources/resolution/all".to_owned(),
-        Some(lines) => format!("sources/resolution/{lines}"),
     }
 }
 
@@ -121,6 +116,8 @@ pub(crate) struct Listing {
     pointed: Option<RowId>,
     /// Última vez que cambiaron de sitio las filas que ya se veían.
     moved_at: Option<Instant>,
+    /// Tras «Aplicar», el foco vuelve a los filtros y no a la primera fila.
+    keep_focus: bool,
 }
 
 /// Fila que debe seguir a `y` píxeles del borde de arriba de la lista.
@@ -138,6 +135,11 @@ impl Listing {
             moved_at: Some(now),
             ..Self::default()
         };
+    }
+
+    /// El foco ya tiene destino: la lista que se rehace no lo mueve.
+    pub(crate) fn keep_focus(&mut self) {
+        self.keep_focus = true;
     }
 
     /// Se llama antes de pintar `rows`, con las medidas del fotograma anterior todavía en
@@ -169,6 +171,7 @@ impl Listing {
         // Con el consentimiento del motor encima, o en una pestaña, no se quita el foco.
         let on_top = !covered
             && input::last_dialog(cx) == Some(DIALOG)
+            && !std::mem::take(&mut self.keep_focus)
             && !input::focused(window, cx).is_some_and(|key| key.starts_with(TABS));
         // Al abrir, el foco va a la tarjeta o, sin ella, a la primera fila.
         let first = (card.as_ref().or(rows.first()))
@@ -349,8 +352,10 @@ pub(crate) struct TableKey {
     pub by_speed: bool,
     /// Se elige qué descargar (HU-140), con el motor de torrents encendido o no.
     pub download: Option<bool>,
-    /// Solo las de esas líneas (CA-148.1).
-    pub resolution: Option<u16>,
+    /// Solo las de esas calidades; ninguna son todas (CA-156.2).
+    pub qualities: Vec<u16>,
+    /// El orden elegido (CA-156.4).
+    pub order: Order,
     /// Falta algún addon por responder.
     pub searching: bool,
 }
@@ -394,8 +399,8 @@ impl Remembered {
 pub(crate) struct Table {
     /// La fuente destacada, que no se repite en las filas, y por qué lo es.
     pub card: Option<(&'static str, Source)>,
-    /// Las resoluciones que hay en la pestaña, de mayor a menor.
-    pub resolutions: Vec<u16>,
+    /// Las calidades que hay, de mayor a menor; 0 son las que no la dicen.
+    pub present: Vec<u16>,
     /// Primero las de la pestaña y, detrás, las que no dicen su idioma.
     pub rows: Vec<Source>,
     /// Cuántas son de la pestaña.
@@ -492,32 +497,28 @@ impl Found {
         let known = |stream: &Stream| checks::known(&checks.states, stream);
         let mut rows = report.in_tab(&key.tab, &known);
         let shown = rows.shown.len();
-        let mut resolutions: Vec<u16> = (rows.shown.iter().chain(&rows.unknown))
-            .map(|source| source.resolution)
-            .filter(|&lines| lines > 0)
+        // Las de todos los idiomas: las opciones no cambian al elegir uno.
+        let mut present: Vec<u16> = (report.in_tab(&SourceTab::All, &known).shown.iter())
+            .map(|source| bucket(source.resolution))
             .collect();
-        for lines in &mut resolutions {
-            *lines = bucket(*lines);
+        present.sort_unstable_by(|a, b| b.cmp(a));
+        present.dedup();
+        for group in [&mut rows.shown, &mut rows.unknown] {
+            group.retain(|source| chosen_quality(&key.qualities, source));
         }
-        resolutions.sort_unstable_by(|a, b| b.cmp(a));
-        resolutions.dedup();
-        // Una que ya no está no deja la lista vacía.
-        if let Some(only) = key.resolution.filter(|only| resolutions.contains(only)) {
-            for group in [&mut rows.shown, &mut rows.unknown] {
-                group.retain(|source| bucket(source.resolution) == only);
-            }
-        }
-        // En cada grupo, de la más rápida a la más lenta; las demás conservan su orden (CA-122.5).
+        // En cada grupo, el orden elegido o, sin él, de la más rápida a la más lenta; las demás
+        // conservan su orden (CA-122.5 y CA-156.4).
         for group in [&mut rows.shown, &mut rows.unknown] {
             group.sort_by_key(|source| {
                 let link = checks.link(&source.stream);
-                match key.by_speed {
+                let speed = match key.by_speed {
                     true => place(link, key.discard),
                     false => (
                         u8::from(!key.discard && link.is_some_and(Link::failed)),
                         Duration::ZERO,
                     ),
-                }
+                };
+                (speed, key.order.rank(source))
             });
         }
         let failed = |source: &ReadSource| checks.link(&source.stream).is_some_and(Link::failed);
@@ -577,7 +578,7 @@ impl Found {
         };
         let table = Rc::new(Table {
             card,
-            resolutions,
+            present,
             shown,
             top,
             quiet: quiet_from,
@@ -590,6 +591,16 @@ impl Found {
         });
         self.table = Some((key, table.clone()));
         table
+    }
+
+    /// Cuántas fuentes dejaría ver esa elección (CA-156.5).
+    pub(crate) fn matching(&mut self, draft: &Draft, checks: &Checks) -> usize {
+        let report = &*self.read.get_or_insert_with(|| self.report.read());
+        let known = |stream: &Stream| checks::known(&checks.states, stream);
+        let rows = report.in_tab(&draft.tab, &known);
+        (rows.shown.iter().chain(&rows.unknown))
+            .filter(|source| chosen_quality(&draft.qualities, source))
+            .count()
     }
 
     /// Las que respondieron y son un archivo: primero las del idioma preferente y, dentro de cada
@@ -906,34 +917,78 @@ impl Source {
         })
     }
 
-    /// El resumen de la tarjeta, dato a dato: qué es, para reconocerlo, y cómo se lee.
-    fn summary(&self) -> Vec<(&'static str, String)> {
-        let audio = match (&self.heard, self.note) {
-            (Some((_, name)), _) => ("audio", format!("audio {}", name.to_lowercase())),
-            (None, Some(note)) => ("check", note.to_lowercase()),
-            (None, None) => ("unknown", "audio desconocido".to_owned()),
+    /// Qué es, en una frase: la calidad y el audio (CA-157.1).
+    fn what(&self) -> Div {
+        let (addon, n) = self.id;
+        let piece = |kind: &'static str, text: String| {
+            div()
+                .debug_selector(move || format!("source-{kind}-{addon}-{n}"))
+                .flex_none()
+                .child(text)
         };
-        let subtitles = self
-            .codes
-            .as_ref()
-            .map(|codes| format!("subtítulos {codes}"));
-        let response = self.response().map(|time| format!("respuesta {time}"));
+        let quality = self.resolution.as_ref();
+        let (kind, audio) = match (&self.heard, self.note) {
+            (Some((_, name)), _) if name.starts_with("Otro") => ("audio", "otro audio".to_owned()),
+            (Some((_, name)), _) => {
+                let name = name.to_lowercase();
+                let audio = match quality {
+                    Some(_) => format!("en {name}"),
+                    None => format!("Audio {name}"),
+                };
+                ("audio", audio)
+            }
+            (None, Some(note)) => ("check", note.to_lowercase()),
+            (None, None) => ("unknown", "audio sin indicar".to_owned()),
+        };
+        // Con «en» sigue la frase; lo demás va tras una coma.
+        let comma = if audio.starts_with("en ") { "" } else { "," };
+        let audio = match (quality, self.heard.is_some()) {
+            (None, false) => capitalized(&audio),
+            _ => audio,
+        };
         // Una «multi audio» dice su idioma y aun así se comprueba (CA-65.3).
-        let checking = (self.heard.is_some())
-            .then(|| self.note.map(str::to_lowercase))
-            .flatten();
-        [
-            self.resolution.clone().map(|text| ("quality", text)),
-            Some(audio),
-            checking.map(|text| ("check", text)),
-            subtitles.map(|text| ("subtitles", text)),
-            self.size.clone().map(|text| ("size", text)),
-            response.map(|text| ("link", text)),
-        ]
-        .into_iter()
-        .flatten()
-        .collect()
+        let checking = (self.heard.as_ref())
+            .and(self.note)
+            .map(|note| piece("check", format!("· {}", note.to_lowercase())));
+        div()
+            .flex()
+            .gap_1()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .children(quality.map(|text| piece("quality", format!("{text}{comma}"))))
+            .child(piece(kind, audio))
+            .children(checking)
     }
+
+    /// Los datos de la tarjeta, cada uno con la marca para las pruebas. Se entienden sin
+    /// nombre aparte.
+    fn facts(&self) -> Vec<(&'static str, String)> {
+        let subtitles = self.codes.as_deref().map(|codes| {
+            let text = match codes {
+                "Sí" => "Con subtítulos".to_owned(),
+                codes => format!("Subtítulos {codes}"),
+            };
+            ("subtitles", text)
+        });
+        let size = (self.size.clone()).map(|size| ("size", size));
+        let response = (self.response()).map(|time| ("link", format!("Responde en {time}")));
+        let seeds = (self.seeders).map(|count| ("seeds", seeds_text(count)));
+        // La que va por rápida dice cuánto tardó.
+        let third = if self.fastest {
+            response.or(seeds)
+        } else {
+            seeds.or(response)
+        };
+        [subtitles, size, third].into_iter().flatten().collect()
+    }
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
 }
 
 /// Los textos cortos y enteros del audio y los subtítulos de una fuente.
@@ -1028,15 +1083,17 @@ pub(crate) struct Panel<'a> {
     pub table: Rc<Table>,
     /// Los idiomas que se ofrecen; sin ellos no hay botón (CA-66.12).
     pub tabs: Vec<(Option<Language>, Option<usize>)>,
-    /// Se ven los idiomas en lugar de la lista.
-    pub choosing: bool,
+    /// Se ve «Filtros y orden», o la lista de idiomas, en lugar de las fuentes.
+    pub filtering: Option<Draft>,
+    /// Cuántas quedarían al aplicarlo.
+    pub matches: usize,
     /// Tamaño de letra y alto de la ventana, en píxeles, para saber qué filas caben.
     pub rem: f32,
     /// Alto de la ventana, en píxeles.
     pub window_height: f32,
     /// Idiomas elegidos.
     pub tab: SourceTab,
-    /// Desplazamiento de las pestañas.
+    /// Desplazamiento de las opciones de los filtros.
     pub tabs_scroll: &'a ScrollHandle,
     /// Desplazamiento de la lista.
     pub scroll: &'a ScrollHandle,
@@ -1060,8 +1117,10 @@ pub(crate) struct Panel<'a> {
     pub download: Option<Download>,
     /// Cuántos addons han respondido y cuántos hay.
     pub answered: Option<(usize, usize)>,
-    /// La resolución elegida.
-    pub resolution: Option<u16>,
+    /// Las calidades elegidas.
+    pub qualities: Vec<u16>,
+    /// El orden elegido.
+    pub order: Order,
     /// La mascota del panel sin fuentes.
     pub mascot: &'a Rc<RefCell<Option<Mascot>>>,
 }
@@ -1069,18 +1128,23 @@ pub(crate) struct Panel<'a> {
 impl Panel<'_> {
     /// Dibuja el diálogo, o el menú de idiomas si está abierto.
     pub fn render(self, cx: &mut Context<MovieView>) -> gpui::AnyElement {
-        if self.choosing {
-            let menu = self.language_menu(cx);
+        if let Some(draft) = &self.filtering {
+            let (title, body) = if draft.all_languages {
+                ("Idiomas de las fuentes", self.language_menu(draft, cx))
+            } else {
+                ("Filtros y orden", self.filter_panel(draft, cx))
+            };
             let note = self.progress();
             return SidePanel {
                 dialog: DIALOG,
                 subject: self.title,
-                title: "Idiomas de las fuentes",
+                title,
                 close_key: "sources/close",
                 note,
                 inset: true,
+                back: true,
             }
-            .render(vec![menu], |view, cx| view.dismiss_sources(cx), cx);
+            .render(vec![body], |view, cx| view.dismiss_sources(cx), cx);
         }
         let rows = self.table.total > 0;
         // Con fuentes o a la espera de ellas el panel no cambia de partes: movería las filas.
@@ -1098,7 +1162,6 @@ impl Panel<'_> {
             }
             _ => self.progress(),
         };
-        let short = self.short();
         let mut content = Vec::new();
         content.extend(self.error.map(|error| error_box(error).into_any_element()));
         match self.state {
@@ -1106,19 +1169,14 @@ impl Panel<'_> {
                 content.push(self.failure(message, *retryable, cx));
             }
             StreamsState::Loading => {
-                content.push(self.filter_placeholder(cx));
+                content.push(self.filter_bar(cx).into_any_element());
                 content.push(self.waiting_card(None, cx));
                 content.push(self.placeholder_list());
             }
             StreamsState::Ready(found) if !fixed => content.push(self.nothing(&found.report, cx)),
             StreamsState::Ready(found) => {
                 if self.download.is_none() {
-                    // Sin ninguna fuente todavía no hay resoluciones que ofrecer.
-                    content.push(if self.searching && self.table.total == 0 {
-                        self.filter_placeholder(cx)
-                    } else {
-                        self.filters(cx).into_any_element()
-                    });
+                    content.push(self.filter_bar(cx).into_any_element());
                 }
                 content.extend(
                     (self.download).map(|download| self.sizes(download, cx).into_any_element()),
@@ -1137,7 +1195,11 @@ impl Panel<'_> {
                     }
                     _ => {}
                 }
-                content.push(self.list(cx));
+                content.push(if self.filtered_out() {
+                    self.nothing_matches(cx)
+                } else {
+                    self.list(cx)
+                });
             }
         }
         if fixed {
@@ -1154,6 +1216,7 @@ impl Panel<'_> {
             close_key: "sources/close",
             note,
             inset: true,
+            back: false,
         }
         .render(
             vec![
@@ -1162,7 +1225,7 @@ impl Panel<'_> {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .map(|body| if short { body.gap_2() } else { body.gap_3() })
+                    .gap_2()
                     .children(content)
                     .into_any_element(),
             ],
@@ -1174,6 +1237,26 @@ impl Panel<'_> {
     /// Si la ventana es baja para la tarjeta y el pie enteros.
     fn short(&self) -> bool {
         self.window_height < look::SHORT * self.rem
+    }
+
+    /// Si hay fuentes y los filtros no dejan ver ninguna (CA-156.7).
+    fn filtered_out(&self) -> bool {
+        let chosen = !self.qualities.is_empty() || !self.tab.languages().is_empty();
+        self.download.is_none()
+            && chosen
+            && !self.searching
+            && self.table.total > 0
+            && self.table.all().next().is_none()
+    }
+
+    /// La columna antes de la respuesta: las semillas al ordenar por ellas y, con el motor
+    /// apagado o al descargar, el tipo.
+    fn kind_title(&self) -> Option<&'static str> {
+        if self.order.by_seeds() {
+            Some("Semillas")
+        } else {
+            (self.download.is_some() || self.engine != Engine::On).then_some("Tipo")
+        }
     }
 
     /// Lo que dice la cabecera mientras faltan addons (CA-149.2).
@@ -1195,7 +1278,7 @@ impl Panel<'_> {
 
     /// Los títulos y las filas por venir, antes de que llegue ninguna.
     fn placeholder_list(&self) -> AnyElement {
-        let kind = self.engine != Engine::On;
+        let kind = self.kind_title();
         div()
             .flex_1()
             .min_h_0()
@@ -1203,101 +1286,8 @@ impl Panel<'_> {
             .flex_col()
             .overflow_hidden()
             .child(look::heading(kind))
-            .child(look::ghosts(6, kind))
+            .child(look::ghosts(6, kind.is_some()))
             .into_any_element()
-    }
-
-    /// Los filtros por venir, con el botón de los idiomas si ya se puede ofrecer.
-    fn filter_placeholder(&self, cx: &mut Context<MovieView>) -> AnyElement {
-        let languages = (!self.tabs.is_empty()).then(|| self.languages_button(cx));
-        look::filter_blocks(languages)
-            .debug_selector(|| "sources-filters".into())
-            .into_any_element()
-    }
-
-    /// Las resoluciones y, a la derecha, el botón de los idiomas (CA-148.1 y CA-148.2).
-    fn filters(&self, cx: &mut Context<MovieView>) -> Div {
-        let chosen = self
-            .resolution
-            .filter(|lines| self.table.resolutions.contains(lines));
-        let several = self.table.resolutions.len() > 1;
-        let options = several.then(|| {
-            [None]
-                .into_iter()
-                .chain(self.table.resolutions.iter().map(|&lines| Some(lines)))
-        });
-        let chips: Vec<_> = (options.into_iter().flatten())
-            .map(|lines| {
-                let key = resolution_key(lines);
-                let label = lines
-                    .and_then(|lines| match lines {
-                        SD => Some("SD".to_owned()),
-                        lines => resolution_label(lines),
-                    })
-                    .unwrap_or_else(|| "Todas".to_owned());
-                let selector = key.clone();
-                let on = chosen == lines;
-                input::clickable(
-                    look::filter(key.clone().into(), on)
-                        .debug_selector(move || selector.clone())
-                        .role(gpui::accesskit::Role::Button)
-                        .aria_label(label.clone())
-                        .aria_toggled(if on {
-                            gpui::accesskit::Toggled::True
-                        } else {
-                            gpui::accesskit::Toggled::False
-                        })
-                        .child(label),
-                    Spot::new(key).in_dialog(DIALOG),
-                    cx,
-                    move |view, _, _, cx| view.choose_resolution(lines, cx),
-                )
-            })
-            .collect();
-        div()
-            .debug_selector(|| "sources-filters".into())
-            .flex()
-            .flex_wrap()
-            .flex_shrink_0()
-            .items_center()
-            .gap_2()
-            .children(chips)
-            .child(div().flex_1())
-            .children((!self.tabs.is_empty()).then(|| self.languages_button(cx)))
-    }
-
-    /// El botón que abre los idiomas: la bandera y el nombre del primero, y cuántos más.
-    fn languages_button(&self, cx: &mut Context<MovieView>) -> gpui::Stateful<Div> {
-        let chosen = self.tab.languages();
-        let label = match chosen {
-            [] => "Idiomas".to_owned(),
-            [one] => labels::short(*one).to_owned(),
-            [first, rest @ ..] => format!("{} +{}", labels::short(*first), rest.len()),
-        };
-        let names: Vec<_> = chosen.iter().map(|&of| language_name(of)).collect();
-        let name = if names.is_empty() {
-            "Idiomas de las fuentes: Todos".to_owned()
-        } else {
-            format!("Idiomas de las fuentes: {}", names.join(", "))
-        };
-        let mut spot = Spot::new(OPEN_TABS).in_dialog(DIALOG);
-        if let Some(first) = self.table.all().next() {
-            spot = spot.toward(Dir::Down, row_key(first.id));
-        }
-        input::clickable(
-            look::filter(OPEN_TABS.into(), false)
-                .debug_selector(|| "sources-tabs".into())
-                .role(gpui::accesskit::Role::Button)
-                .aria_label(name)
-                .map(|button| match chosen.first() {
-                    Some(&first) => button.child(language_flag(first)),
-                    None => button.child(glyph(icon::SLIDERS, theme::text())),
-                })
-                .child(label),
-            spot,
-            cx,
-            |view, _, _, cx| view.choose_languages(cx),
-        )
     }
 
     /// La fuente destacada (CA-147.1): es su fila, con forma de tarjeta.
@@ -1319,28 +1309,14 @@ impl Panel<'_> {
         } else {
             "Reproducir"
         };
-        let spot = |key: String| {
-            let spot = Spot::new(key).in_dialog(DIALOG);
-            if self.tabs.is_empty() {
-                spot
-            } else {
-                spot.toward(Dir::Up, OPEN_TABS)
-            }
-        };
+        let spot = |key: String| Spot::new(key).in_dialog(DIALOG).toward(Dir::Up, FILTERS);
         let extra = self.has_extra(source).then(|| {
             let (data, name) = if source.retryable(engine_on) {
                 (icon::ROTATE_CW, "Probar de nuevo")
             } else {
                 (icon::UNKNOWN, "Comprobar idioma del audio")
             };
-            div().absolute().top_0().right_1().child(self.action_button(
-                source,
-                data,
-                name,
-                false,
-                spot(check_key(id)),
-                cx,
-            ))
+            self.action_button(source, data, name, false, spot(check_key(id)), cx)
         });
         let chosen = source.stream.clone();
         let button = look::play(SharedString::from(row_key(id)))
@@ -1353,6 +1329,8 @@ impl Panel<'_> {
             }))
             .child(
                 div()
+                    // Sin esto el rótulo largo no parte en dos líneas.
+                    .min_w_0()
                     .when(starting, |text| {
                         text.debug_selector(|| "sources-waiting".into())
                     })
@@ -1370,26 +1348,28 @@ impl Panel<'_> {
                 view.choose_source(&chosen, window, cx);
             }
         });
-        let summary = source.summary();
         let last = source.last.is_some();
-        let parts = summary.len();
-        let meta = summary.into_iter().enumerate().map(|(i, (kind, text))| {
-            let comma = if i + 1 < parts { "," } else { "" };
+        let short = self.short();
+        // La fuente recordada o la más rápida se titulan por el motivo; las demás, por lo que son.
+        let reason = (title != "Primera de la lista").then_some(title);
+        let heading = div()
+            .when(last, |heading| {
+                heading.debug_selector(move || format!("source-last-{addon}-{n}"))
+            })
+            .truncate()
+            .child(match reason {
+                Some(reason) => div().child(reason),
+                None => source.what(),
+            });
+        let what = reason.map(|_| source.what().text_sm().text_color(theme::text_secondary()));
+        let facts = source.facts().into_iter().map(|(kind, text)| {
             div()
                 .debug_selector(move || format!("source-{kind}-{addon}-{n}"))
                 .flex_none()
-                .whitespace_nowrap()
-                .child(format!("{text}{comma}"))
+                .child(text)
         });
-        let title = div()
-            .when(last, |title| {
-                title.debug_selector(move || format!("source-last-{addon}-{n}"))
-            })
-            .truncate()
-            .child(title);
-        look::card(title, meta, button, self.short())
+        look::card(heading, what, facts, button, extra, short)
             .debug_selector(|| "sources-card".into())
-            .children(extra)
             .into_any_element()
     }
 
@@ -1398,14 +1378,14 @@ impl Panel<'_> {
         source.has_button(self.engine == Engine::On)
     }
 
-    /// La lista de idiomas, en lugar de la de fuentes: se marcan uno o varios (CA-148.3).
-    fn language_menu(&self, cx: &mut Context<MovieView>) -> AnyElement {
+    /// La lista entera de idiomas, dentro de los filtros: se marcan uno o varios (CA-156.3).
+    fn language_menu(&self, draft: &Draft, cx: &mut Context<MovieView>) -> AnyElement {
         let options = self.tabs.iter().enumerate().map(|(i, &(language, count))| {
             let key = tab_key(language);
             let name = language.map_or("Todos los idiomas", language_name);
             let on = match language {
-                Some(language) => self.tab.languages().contains(&language),
-                None => self.tab.languages().is_empty(),
+                Some(language) => draft.tab.languages().contains(&language),
+                None => draft.tab.languages().is_empty(),
             };
             let selector = key.clone();
             let spoken = count.map_or_else(|| name.to_owned(), |count| format!("{name}, {count}"));
@@ -1470,7 +1450,7 @@ impl Panel<'_> {
             .child(
                 secondary()
                     .px_3()
-                    .child("Varios a la vez. Se guarda en tu perfil."),
+                    .child("Varios a la vez. Se guardan al aplicar."),
             )
             .child(
                 div()
@@ -1502,7 +1482,7 @@ impl Panel<'_> {
         } else {
             self.pointed.or(self.focused)
         };
-        // Sin ninguna, como al volver de los idiomas, la de la tarjeta.
+        // Sin ninguna, como al volver de los filtros, la de la tarjeta.
         row.and_then(|row| self.table.all().find(|source| source.id == row))
             .or_else(|| self.table.card.as_ref().map(|(_, source)| source))
     }
@@ -1600,18 +1580,24 @@ impl Panel<'_> {
         let lines = self.current(cx).map(|source| {
             let (audio, subtitles) = &source.in_full;
             let audio = audio.as_deref().unwrap_or("idioma desconocido");
-            let languages = match subtitles {
-                Some(subtitles) => format!("Audio: {audio}. Subtítulos: {subtitles}"),
-                None => format!("Audio: {audio}"),
+            // Cada dato en su renglón, con su nombre: seguidos no se distinguían (CA-157.2).
+            let data = |label: &'static str, value: String| {
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .child(div().flex_none().w(rems(5.)).child(label))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(theme::text())
+                            .child(value),
+                    )
             };
-            let torrent = matches!(source.stream.source, StreamSource::Torrent(_));
-            let from = [
-                Some(source.stream.addon.clone()),
-                source.seeders.map(seeds_text),
-                torrent.then(|| "torrent".to_owned()),
-                source.last.map(str::to_lowercase),
-            ];
-            let from: Vec<_> = from.into_iter().flatten().collect();
+            let seeds = source
+                .seeders
+                .map(|count| data("Semillas", count.to_string()));
             div()
                 .child(
                     div()
@@ -1619,8 +1605,20 @@ impl Panel<'_> {
                         .text_color(theme::text())
                         .child(source.version.clone()),
                 )
-                .child(div().truncate().child(languages))
-                .child(div().truncate().child(from.join(", ")))
+                .child(div().flex().child(data("Audio", audio.to_owned())))
+                .children(
+                    subtitles
+                        .clone()
+                        .map(|found| div().flex().child(data("Subtítulos", found))),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap_4()
+                        .child(data("Addon", source.stream.addon.clone()))
+                        .children(seeds),
+                )
+                .children(source.last.map(|last| div().truncate().child(last)))
                 .child(div().pt_2().child(full_text(&source.stream)))
         });
         div()
@@ -1642,7 +1640,7 @@ impl Panel<'_> {
                 gpui::rgba(0)
             })
             .px_3()
-            .pt_3()
+            .pt_2()
             .text_size(rems(0.8125))
             .line_height(rems(1.21875))
             .text_color(theme::text_secondary())
@@ -1716,7 +1714,7 @@ impl Panel<'_> {
                 .children(quiet)
                 .children(
                     (self.searching && self.download.is_none())
-                        .then(|| look::ghosts(3, self.engine != Engine::On)),
+                        .then(|| look::ghosts(3, self.kind_title().is_some())),
                 )
                 .when(self.download.is_some() && self.table.total > 0, |list| {
                     list.child(self.untested(cx))
@@ -1736,15 +1734,13 @@ impl Panel<'_> {
             None => list.into_any_element(),
         };
         let columns = !self.table.rows.is_empty() || self.searching;
+        let kind = self.kind_title();
         div()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
-            .children(
-                columns
-                    .then(|| look::heading(self.download.is_some() || self.engine != Engine::On)),
-            )
+            .children(columns.then(|| look::heading(kind)))
             .child(list)
             .into_any_element()
     }
@@ -1795,12 +1791,12 @@ impl Panel<'_> {
         cx: &mut Context<MovieView>,
     ) -> AnyElement {
         let id = source.id;
-        // Arriba desde la primera fila se vuelve al botón de los idiomas.
-        let up = first && !self.tabs.is_empty();
+        // Arriba desde la primera fila se vuelve al botón de los filtros.
+        let up = first && self.download.is_none();
         let spot = |key: String| {
             let spot = Spot::new(key).in_dialog(DIALOG).in_list(self.scroll, slot);
             if up {
-                spot.toward(Dir::Up, OPEN_TABS)
+                spot.toward(Dir::Up, FILTERS)
             } else {
                 spot
             }
@@ -1974,12 +1970,19 @@ impl Panel<'_> {
             }
         };
         let torrent = matches!(source.stream.source, StreamSource::Torrent(_));
-        let kind = (source.download || !engine_on).then(|| {
-            div().children((torrent && !engine_on).then(|| {
-                small(format!("source-torrent-{addon}-{n}"))
-                    .text_color(theme::warning())
-                    .child("Torrent")
-            }))
+        let kind = self.kind_title().map(|_| {
+            if !self.order.by_seeds() {
+                return div().children((torrent && !engine_on).then(|| {
+                    small(format!("source-torrent-{addon}-{n}"))
+                        .text_color(theme::warning())
+                        .child("Torrent")
+                }));
+            }
+            let selector = format!("source-column-seeds-{addon}-{n}");
+            if !torrent {
+                return small(selector).child("Directo");
+            }
+            text(&source.seeders.map(|count| count.to_string()), selector)
         });
         look::Cells {
             quality: div()
@@ -2274,8 +2277,13 @@ fn row(source: &Source, engine_on: bool) -> gpui::Stateful<Div> {
         .rounded(px(10.))
 }
 
-/// El botón que comparten las resoluciones menores de 720 (CA-155.1).
+/// La opción que comparten las resoluciones menores de 720 (CA-155.1).
 const SD: u16 = 480;
+
+/// Si la fuente es de una calidad elegida; sin ninguna elegida, todas lo son.
+fn chosen_quality(chosen: &[u16], source: &ReadSource) -> bool {
+    chosen.is_empty() || chosen.contains(&bucket(source.resolution))
+}
 
 fn bucket(lines: u16) -> u16 {
     match lines {
@@ -2452,7 +2460,8 @@ mod tests {
             discard: true,
             by_speed: false,
             download: None,
-            resolution: None,
+            qualities: Vec::new(),
+            order: Order::Default,
             searching: false,
         };
         let name = |stream: &Stream, state: Option<&Check>, engine_on| {

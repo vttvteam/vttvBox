@@ -463,6 +463,17 @@ fn the_card_and_five_rows_fit_at_1280_by_720(cx: &mut TestAppContext) {
     cx.simulate_resize(gpui::size(px(1280.), px(720.)));
     cx.simulate_keystrokes("enter");
     update_sources(&page, ready(copies(torrent_stream(), 9)), cx);
+    // La página de prueba tiene encima su botón: la ventana crece lo que él ocupa.
+    let panel = cx.debug_bounds("sources-panel").unwrap();
+    cx.simulate_resize(gpui::size(px(1280.), px(1440.) - panel.size.height));
+    cx.run_until_parked();
+    assert_eq!(
+        cx.debug_bounds("sources-panel").unwrap().size.height,
+        px(720.)
+    );
+    for n in 1..6 {
+        assert!(cx.debug_bounds(format!("source-0-{n}").leak()).is_some());
+    }
     let fifth = cx.debug_bounds("source-0-5").unwrap();
     let detail = cx.debug_bounds("sources-detail").unwrap();
     let panel = cx.debug_bounds("sources-panel").unwrap();
@@ -990,17 +1001,18 @@ fn chosen(page: &Entity<MoviePage>, wanted: &[Language], cx: &mut VisualTestCont
     });
 }
 
-/// Abre los idiomas, pulsa `keys` y vuelve a la lista.
+/// Abre los filtros, pulsa `keys` y aplica.
 fn pick(keys: &[&str], cx: &mut VisualTestContext) {
-    click(sources::OPEN_TABS, cx);
+    click(sources::FILTERS, cx);
     for key in keys {
         click(key, cx);
         focus_is(key, cx);
     }
-    cx.simulate_keystrokes("escape");
-    focus_is(sources::OPEN_TABS, cx);
+    click(APPLY, cx);
+    focus_is(sources::FILTERS, cx);
 }
 
+const APPLY: &str = "sources/filters/apply";
 const LATINO_TAB: &str = "sources/tab/es-419";
 const ALL_TAB: &str = "sources/tab/all";
 const ENGLISH_TAB: &str = "sources/tab/en";
@@ -1011,12 +1023,14 @@ fn choosing_languages_keeps_the_focus_and_the_list_returns_to_the_top(cx: &mut T
     speaks(Some(Language::SpanishLatam), cx);
     click(sources::TRIGGER, cx);
     update_sources(&page, StreamsState::Loading, cx);
-    let strip = cx.debug_bounds("sources-tabs").expect("desde la carga");
+    let strip = cx
+        .debug_bounds("sources-filters-open")
+        .expect("desde la carga");
 
     let mut streams = two_languages();
     streams.extend(copies(seeded("👤 1"), 20));
     update_sources(&page, addons(streams.clone(), vec![]), cx);
-    assert_eq!(cx.debug_bounds("sources-tabs").unwrap(), strip);
+    assert_eq!(cx.debug_bounds("sources-filters-open").unwrap(), strip);
     chosen(&page, &[Language::SpanishLatam], cx);
     // La de latino y, debajo, las que no lo dicen; la de inglés no.
     above("source-0-1", "sources-unknown", cx);
@@ -1024,30 +1038,39 @@ fn choosing_languages_keeps_the_focus_and_the_list_returns_to_the_top(cx: &mut T
     assert!(cx.debug_bounds("source-0-0").is_none());
     focus_is("sources/row/0-1", cx);
 
-    // Arriba lleva a los idiomas y abajo, a la primera fila.
+    // Arriba lleva a los filtros y abajo, a la primera fila.
     cx.simulate_keystrokes("up");
-    focus_is(sources::OPEN_TABS, cx);
+    focus_is(sources::FILTERS, cx);
     cx.simulate_keystrokes("down");
     focus_is("sources/row/0-1", cx);
 
-    // Con el teclado: se marca otro sin quitar el primero, y Esc solo cierra los idiomas.
+    // Con el teclado: se marca otro sin quitar el primero; nada cambia hasta «Aplicar».
     let scroll = page.read_with(cx, |page, cx| page.movie.read(cx).streams_scroll.clone());
     scroll.set_offset(point(px(0.), px(-200.)));
-    cx.update(|window, cx| input::focus_for_test(sources::OPEN_TABS, window, cx));
+    cx.update(|window, cx| input::focus_for_test(sources::FILTERS, window, cx));
     cx.simulate_keystrokes("enter");
     focus_is(LATINO_TAB, cx);
-    above(ALL_TAB, LATINO_TAB, cx);
-    above(LATINO_TAB, ENGLISH_TAB, cx);
-    cx.simulate_keystrokes("down enter");
+    above(ALL_TAB, ENGLISH_TAB, cx);
+    cx.simulate_keystrokes("left down enter");
     focus_is(ENGLISH_TAB, cx);
-    cx.simulate_keystrokes("escape");
-    focus_is(sources::OPEN_TABS, cx);
+    chosen(&page, &[Language::SpanishLatam], cx);
+    assert_eq!(scroll.offset(), point(px(0.), px(-200.)));
+    cx.update(|window, cx| input::focus_for_test(APPLY, window, cx));
+    cx.simulate_keystrokes("enter");
+    focus_is(sources::FILTERS, cx);
     chosen(&page, &[Language::SpanishLatam, Language::English], cx);
     assert_eq!(scroll.offset(), point(px(0.), px(0.)));
     above("source-0-0", "source-0-1", cx);
     above("source-0-1", "sources-unknown", cx);
 
-    // Quitar los dos deja todas, y «Todas» quita los que haya.
+    // Esc descarta lo marcado sin aplicar (CA-156.5).
+    click(sources::FILTERS, cx);
+    click(ENGLISH_TAB, cx);
+    cx.simulate_keystrokes("escape");
+    focus_is(sources::FILTERS, cx);
+    chosen(&page, &[Language::SpanishLatam, Language::English], cx);
+
+    // Quitar los dos deja todas, y «Todos» quita los que haya.
     pick(&[LATINO_TAB, ENGLISH_TAB], cx);
     chosen(&page, &[], cx);
     pick(&[ENGLISH_TAB, ALL_TAB], cx);
@@ -1057,18 +1080,30 @@ fn choosing_languages_keeps_the_focus_and_the_list_returns_to_the_top(cx: &mut T
 
     // Otro addon trae un idioma nuevo con los idiomas a la vista: va al final sin mover los
     // demás ni el foco.
-    click(sources::OPEN_TABS, cx);
+    click(sources::FILTERS, cx);
     let places = [LATINO_TAB, ALL_TAB, ENGLISH_TAB].map(|key| cx.debug_bounds(key).unwrap().top());
     let french = vec![seeded("👤 500 French"), seeded("👤 400 French")];
-    update_sources(&page, addons(streams, french), cx);
+    update_sources(&page, addons(streams.clone(), french.clone()), cx);
     focus_is(ALL_TAB, cx);
     assert_eq!(
         [LATINO_TAB, ALL_TAB, ENGLISH_TAB].map(|key| cx.debug_bounds(key).unwrap().top()),
         places
     );
+    above(LATINO_TAB, "sources/tab/fr", cx);
+    // Con más de tres, los demás están en la lista entera (CA-156.3).
+    assert!(cx.debug_bounds("sources-all-languages").is_none());
+    let mut more = french;
+    more.push(seeded("👤 3 German"));
+    update_sources(&page, addons(streams, more), cx);
+    assert!(cx.debug_bounds("sources/tab/de").is_none());
+    click("sources/filters/languages", cx);
+    focus_is(ALL_TAB, cx);
     above(ENGLISH_TAB, "sources/tab/fr", cx);
+    above("sources/tab/fr", "sources/tab/de", cx);
     click("sources/languages-done", cx);
-    focus_is(sources::OPEN_TABS, cx);
+    focus_is("sources/filters/languages", cx);
+    cx.simulate_keystrokes("escape");
+    focus_is(sources::FILTERS, cx);
     above("source-1-0", "source-0-0", cx);
 
     // Mirar los idiomas sin cambiarlos no mueve la lista.
@@ -1085,7 +1120,7 @@ fn languages_chosen_while_loading_keep_the_focus_when_sources_arrive(cx: &mut Te
     update_sources(&page, StreamsState::Loading, cx);
     pick(&[ALL_TAB], cx);
     update_sources(&page, ready(two_languages()), cx);
-    focus_is(sources::OPEN_TABS, cx);
+    focus_is(sources::FILTERS, cx);
     above("source-0-0", "source-0-1", cx);
 }
 
@@ -1136,7 +1171,7 @@ fn without_a_language_all_is_chosen_and_the_order_is_the_classic(cx: &mut TestAp
     focus_is("sources/row/0-0", cx);
     // La fila sí dice lo que declara la fuente (CA-64.4).
     assert!(cx.debug_bounds("source-audio-0-1").is_some());
-    click(sources::OPEN_TABS, cx);
+    click(sources::FILTERS, cx);
     above(ALL_TAB, ENGLISH_TAB, cx);
 }
 
@@ -1149,7 +1184,7 @@ fn plain_spanish_is_offered_as_its_two_variants(cx: &mut TestAppContext) {
     click(sources::TRIGGER, cx);
     update_sources(&page, ready(vec![seeded("👤 9 🇪🇸"), seeded("English")]), cx);
     chosen(&page, &Language::SPANISH_VARIANTS, cx);
-    click(sources::OPEN_TABS, cx);
+    click(sources::FILTERS, cx);
     assert!(cx.debug_bounds(LATINO_TAB).is_some());
     assert!(cx.debug_bounds("sources/tab/es-ES").is_some());
     assert!(cx.debug_bounds("sources/tab/es").is_none());
@@ -1163,10 +1198,14 @@ fn the_other_spanish_goes_before_languages_with_more_sources(cx: &mut TestAppCon
     click(sources::TRIGGER, cx);
     let streams = ["English", "English", "Castellano", "Latino"].map(seeded);
     update_sources(&page, addons(streams.to_vec(), vec![]), cx);
-    click(sources::OPEN_TABS, cx);
-    above(ALL_TAB, LATINO_TAB, cx);
-    above(LATINO_TAB, "sources/tab/es-ES", cx);
-    above("sources/tab/es-ES", ENGLISH_TAB, cx);
+    click(sources::FILTERS, cx);
+    // De izquierda a derecha y de arriba abajo.
+    let place = |key: &'static str, cx: &mut VisualTestContext| {
+        let tile = cx.debug_bounds(key).unwrap();
+        (tile.top(), tile.left())
+    };
+    let places = [ALL_TAB, LATINO_TAB, "sources/tab/es-ES", ENGLISH_TAB].map(|key| place(key, cx));
+    assert!(places.is_sorted(), "{places:?}");
 }
 
 /// CA-66.4: la del perfil sale aunque no haya ninguna, y lo dice cuando ya respondieron todos
@@ -1661,20 +1700,142 @@ fn the_next_episode_offers_the_same_pack(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("source-last-0-1").is_none());
 }
 
-/// CA-155.1: lo menor de 720 comparte un botón, y lo que no dice su resolución no entra en él.
+/// CA-156.2 y CA-155.1: se marcan varias calidades; lo menor de 720 comparte una y lo que no
+/// dice la suya tiene la propia.
 #[gpui::test]
-fn resolutions_below_720_share_one_button(cx: &mut TestAppContext) {
+fn several_qualities_can_be_chosen(cx: &mut TestAppContext) {
     let (page, cx, _) = movie_page(cx);
     click(sources::TRIGGER, cx);
     let found = ["👤 9 1080p", "👤 8 480p", "👤 7 360p", "👤 6"].map(seeded);
     update_sources(&page, ready(found.into()), cx);
+    click(sources::FILTERS, cx);
     let painted = |lines, cx: &mut VisualTestContext| {
-        let key = sources::resolution_key(Some(lines));
-        cx.debug_bounds(key.leak()).is_some()
+        cx.debug_bounds(sources::quality_key(lines).leak())
+            .is_some()
     };
-    assert!(painted(1080, cx) && painted(480, cx));
+    assert!(painted(1080, cx) && painted(480, cx) && painted(0, cx));
     assert!(!painted(360, cx));
-    assert!(cx.debug_bounds("source-0-3").is_some());
-    click(sources::resolution_key(Some(480)).leak(), cx);
+    focus_is(&sources::quality_key(1080), cx);
+    let quality = |lines| -> &'static str { sources::quality_key(lines).leak() };
+    click(quality(480), cx);
+    // Hasta aplicar, la lista sigue entera.
+    cx.simulate_keystrokes("escape");
+    assert!(cx.debug_bounds("source-0-0").is_some());
+    pick(&[quality(480)], cx);
+    assert!(cx.debug_bounds("source-0-0").is_none());
+    assert!(cx.debug_bounds("source-0-1").is_some());
+    assert!(cx.debug_bounds("source-0-2").is_some());
     assert!(cx.debug_bounds("source-0-3").is_none());
+    pick(&[quality(0)], cx);
+    assert!(cx.debug_bounds("source-0-3").is_some());
+    assert!(cx.debug_bounds("source-0-0").is_none());
+}
+
+/// CA-156.4: por semillas o por tamaño en los dos sentidos, con lo que no lo dice al final.
+#[gpui::test]
+fn sources_can_be_ordered_by_seeds_or_size(cx: &mut TestAppContext) {
+    let (page, cx, _) = movie_page(cx);
+    click(sources::TRIGGER, cx);
+    let found = [
+        "👤 5 💾 9 GB",
+        "👤 90 💾 1 GB",
+        "👤 40 💾 4 GB",
+        "Sin datos",
+    ];
+    update_sources(&page, ready(found.map(seeded).into()), cx);
+    // De arriba abajo; la primera es la de la tarjeta.
+    let order = |cx: &mut VisualTestContext| {
+        let mut rows: Vec<_> = (0..4)
+            .map(|n| {
+                let row = cx.debug_bounds(format!("source-0-{n}").leak()).unwrap();
+                (row.top(), n)
+            })
+            .collect();
+        rows.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        rows.into_iter().map(|(_, n)| n).collect::<Vec<_>>()
+    };
+    let classic = order(cx);
+    assert!(cx.debug_bounds("source-column-seeds-0-0").is_none());
+    pick(&["sources/filters/order/seeds"], cx);
+    assert_eq!(order(cx), [1, 2, 0, 3]);
+    assert!(cx.debug_bounds("source-column-seeds-0-0").is_some());
+    click(sources::FILTERS, cx);
+    click(sources::order_key(sources::Order::FewestSeeds), cx);
+    click(APPLY, cx);
+    assert_eq!(order(cx), [0, 2, 1, 3]);
+    pick(&["sources/filters/order/size"], cx);
+    assert_eq!(order(cx), [0, 2, 1, 3]);
+    assert!(cx.debug_bounds("source-column-seeds-0-0").is_none());
+    click(sources::FILTERS, cx);
+    click(sources::order_key(sources::Order::Smallest), cx);
+    click(APPLY, cx);
+    assert_eq!(order(cx), [1, 2, 0, 3]);
+    pick(&[sources::order_key(sources::Order::Default)], cx);
+    assert_eq!(order(cx), classic);
+}
+
+/// CA-156.1 y AD-210: hay una etiqueta por cada cosa puesta y su ✕ la quita al momento.
+#[gpui::test]
+fn a_chip_removes_its_filter(cx: &mut TestAppContext) {
+    let (page, cx, _) = movie_page(cx);
+    speaks(Some(Language::SpanishLatam), cx);
+    click(sources::TRIGGER, cx);
+    let streams = vec![seeded("👤 9 1080p Latino"), seeded("👤 8 720p English")];
+    update_sources(&page, ready(streams), cx);
+    let shown =
+        |cx: &mut VisualTestContext, selector: &'static str| cx.debug_bounds(selector).is_some();
+    // Solo el idioma del perfil está puesto.
+    assert!(shown(cx, "sources-tabs"));
+    assert!(!shown(cx, "sources-chip-quality"));
+    assert!(!shown(cx, "sources-chip-order"));
+
+    let saved = |cx: &mut VisualTestContext| cx.update(|_, cx| ActiveLibrary::source_prefs(cx).tab);
+    let before = saved(cx);
+    click("sources/filters/chip/languages", cx);
+    focus_is(sources::FILTERS, cx);
+    chosen(&page, &[], cx);
+    assert!(!shown(cx, "sources-tabs"));
+    assert!(shown(cx, "source-0-1"));
+    assert_eq!(saved(cx), before);
+
+    pick(
+        &[
+            sources::quality_key(1080).leak(),
+            "sources/filters/order/size",
+        ],
+        cx,
+    );
+    assert!(!shown(cx, "source-0-1"));
+    click("sources/filters/chip/quality", cx);
+    assert!(shown(cx, "source-0-1"));
+    click("sources/filters/chip/order", cx);
+    assert!(!shown(cx, "sources-chip-order"));
+}
+
+/// CA-156.6, CA-156.7 y AD-208: quitar los filtros o ver todas no borra los idiomas guardados.
+#[gpui::test]
+fn removing_the_filters_keeps_the_saved_languages(cx: &mut TestAppContext) {
+    let (page, cx, _) = movie_page(cx);
+    speaks(Some(Language::SpanishLatam), cx);
+    click(sources::TRIGGER, cx);
+    update_sources(&page, ready(two_languages()), cx);
+    pick(&[ENGLISH_TAB], cx);
+    let both = [Language::SpanishLatam, Language::English];
+    let saved = |cx: &mut VisualTestContext| cx.update(|_, cx| ActiveLibrary::source_prefs(cx).tab);
+    let before = saved(cx);
+    chosen(&page, &both, cx);
+    pick(&["sources/filters/clear"], cx);
+    chosen(&page, &[], cx);
+    assert_eq!(saved(cx), before);
+
+    // Solo hay de inglés y se pide latino: se dice y se ofrece ver todas.
+    update_sources(&page, ready(vec![seeded("👤 9 English")]), cx);
+    pick(&[LATINO_TAB], cx);
+    assert!(cx.debug_bounds("sources-nothing-matches").is_some());
+    assert!(cx.debug_bounds("source-0-0").is_none());
+    let before = saved(cx);
+    click("sources/filters/show-all", cx);
+    assert!(cx.debug_bounds("source-0-0").is_some());
+    chosen(&page, &[], cx);
+    assert_eq!(saved(cx), before);
 }

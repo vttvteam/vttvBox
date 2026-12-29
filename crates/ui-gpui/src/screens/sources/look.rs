@@ -1,5 +1,5 @@
-//! El aspecto de «Elegir fuente» (HU-147 a HU-150): la rejilla de la tabla, la tarjeta, los
-//! botones de filtro, la espera y el panel sin fuentes. No decide qué se muestra.
+//! El aspecto de «Elegir fuente» (HU-147 a HU-150, HU-156 y HU-157): la rejilla de la tabla, la
+//! tarjeta, los filtros, la espera y el panel sin fuentes. No decide qué se muestra.
 
 use crate::theme;
 use crate::widgets::icon::{self, glyph};
@@ -10,13 +10,13 @@ use gpui::{Div, FontWeight, SharedString, Stateful, div, prelude::*, px, rems};
 pub(super) const QUALITY: f32 = 3.5;
 const SUBTITLES: f32 = 4.25;
 const SIZE: f32 = 3.625;
-const KIND: f32 = 3.;
+const KIND: f32 = 3.5;
 const RESPONSE: f32 = 4.125;
 const COLUMN_GAP: f32 = 0.5;
 /// Alto de la tarjeta y de su hueco mientras se espera: no mueve la tabla al llegar.
-pub(super) const CARD: f32 = 8.75;
+pub(super) const CARD: f32 = 5.5;
 /// Alto de la zona del pie.
-pub(super) const DETAIL: f32 = 4.875;
+pub(super) const DETAIL: f32 = 5.25;
 /// Los mismos en una pantalla baja, como la de Televisión: si no, no se vería ninguna fila.
 pub(super) const SHORT_CARD: f32 = 5.;
 pub(super) const SHORT_DETAIL: f32 = 3.25;
@@ -75,7 +75,7 @@ pub(super) fn cells(row: Stateful<Div>, cells: Cells) -> Stateful<Div> {
 }
 
 /// Los títulos de las columnas, con la línea que los separa de las filas.
-pub(super) fn heading(kind: bool) -> Div {
+pub(super) fn heading(kind: Option<&'static str>) -> Div {
     let title = |text: &'static str| div().child(text);
     let row = div()
         .flex()
@@ -83,8 +83,7 @@ pub(super) fn heading(kind: bool) -> Div {
         .gap(rems(COLUMN_GAP))
         .flex_shrink_0()
         .px_3()
-        .pb_1p5()
-        .mb_1()
+        .pb_1()
         .border_b_1()
         .border_color(theme::hover())
         .text_size(rems(0.8125))
@@ -96,7 +95,7 @@ pub(super) fn heading(kind: bool) -> Div {
             audio: title("Audio"),
             subtitles: title("Subtítulos"),
             size: title("Tamaño"),
-            kind: kind.then(|| title("Tipo")),
+            kind: kind.map(title),
             response: title("Respuesta"),
         },
     )
@@ -163,15 +162,19 @@ pub(super) fn filter(id: SharedString, on: bool) -> Stateful<Div> {
         })
 }
 
-/// La tarjeta de la fuente destacada con su botón. En una pantalla baja el botón va al lado.
+/// La tarjeta de la fuente destacada: lo que es a la izquierda y su botón al lado.
 pub(super) fn card(
     title: impl IntoElement,
-    meta: impl Iterator<Item = Div>,
-    button: impl IntoElement,
+    what: Option<Div>,
+    facts: impl Iterator<Item = Div>,
+    button: Stateful<Div>,
+    extra: Option<Stateful<Div>>,
     short: bool,
 ) -> Div {
     let text = div()
+        .flex_1()
         .min_w_0()
+        .overflow_hidden()
         .child(
             div()
                 .map(|title| {
@@ -181,41 +184,74 @@ pub(super) fn card(
                         title.text_xl()
                     }
                 })
+                .line_height(rems(1.5))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(title),
         )
+        .children(what)
         .child(
             div()
                 .flex()
-                .flex_wrap()
-                .gap_x_1()
-                .max_h(rems(2.5))
+                .gap_4()
                 .overflow_hidden()
+                .whitespace_nowrap()
                 .text_sm()
                 .text_color(theme::text_secondary())
-                .children(meta),
+                .children(facts),
         );
-    let card = div()
-        .relative()
+    // El rótulo largo del botón va en dos líneas.
+    let button = button
+        .max_w(rems(11.5))
+        .whitespace_normal()
+        .text_center()
+        .line_height(rems(1.125));
+    div()
         .flex()
         .flex_shrink_0()
+        .items_center()
+        .gap_3()
+        .h(rems(if short { SHORT_CARD } else { CARD }))
         .px_3()
         .rounded_xl()
-        .bg(theme::surface_2());
-    if short {
-        card.h(rems(SHORT_CARD))
-            .items_center()
-            .gap_3()
-            .child(text.flex_1())
-            .child(button)
-    } else {
-        card.flex_col()
-            .h(rems(CARD))
-            .pt_4()
-            .pb_3()
-            .child(text)
-            .child(div().mt_auto().flex().flex_col().child(button))
-    }
+        .bg(theme::surface_2())
+        .child(text)
+        .child(button)
+        .children(extra)
+}
+
+/// Una opción del panel de filtros; la elegida de una calidad va en marfil.
+pub(super) fn tile(id: SharedString, on: bool) -> Stateful<Div> {
+    filter(id, on).h(rems(2.75)).rounded(px(12.)).px_3()
+}
+
+/// El carril de las opciones de las que solo vale una.
+pub(super) fn segmented() -> Div {
+    div()
+        .flex()
+        .gap_1()
+        .p_1()
+        .rounded_full()
+        .bg(theme::surface_2())
+}
+
+/// Una de ellas; la elegida va en marfil.
+pub(super) fn segment(id: SharedString, on: bool) -> Stateful<Div> {
+    filter(id, on)
+        .flex_1()
+        .justify_center()
+        .when(!on, |segment| segment.bg(gpui::rgba(0)))
+}
+
+/// Botón redondo del pie de los filtros.
+pub(super) fn circle(id: SharedString) -> Stateful<Div> {
+    theme::pointer(div().id(id))
+        .size(rems(2.75))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(theme::surface_2())
 }
 
 /// El botón principal de la tarjeta.
@@ -235,23 +271,6 @@ pub(super) fn play(id: SharedString) -> Stateful<Div> {
         .whitespace_nowrap()
         .cursor_pointer()
         .hover(|button| button.bg(theme::ivory_hover()))
-}
-
-/// Los botones de filtro por venir.
-pub(super) fn filter_blocks(languages: Option<Stateful<Div>>) -> Div {
-    let pill = |width: f32| skeleton::pill().w(rems(width)).h(rems(2.125));
-    div()
-        .flex()
-        .flex_shrink_0()
-        .gap_2()
-        .h(rems(2.125))
-        .children([4.375, 2.875, 4.5625, 4.].map(pill))
-        .child(div().flex_1())
-        .map(|row| match languages {
-            // El botón de los idiomas ya sirve mientras se busca (CA-66.12).
-            Some(button) => row.child(button),
-            None => row.child(pill(7.)),
-        })
 }
 
 /// El hueco de la tarjeta mientras se busca; `answered` son los addons que han respondido y

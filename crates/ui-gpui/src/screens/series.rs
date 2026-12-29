@@ -611,6 +611,7 @@ impl SeriesView {
                 close_key: "series/seasons/close",
                 note: None,
                 inset: false,
+                back: false,
             }
             .render(
                 vec![fading_list(&self.seasons_scroll, list, cx).into_any_element()],

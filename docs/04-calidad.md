@@ -1086,3 +1086,19 @@ Observado en Windows con la compilación de desarrollo en una copia portable ais
 | HU-155 | CA-155.1: Botón «SD». | pass | 2026-12-28 | Con «SD» elegido la tabla mostró filas de 480p y 576p. `resolutions_below_720_share_one_button` comprueba además que una fuente sin resolución no entra. |
 | HU-155 | CA-155.2: Filtros en una línea. | pass | 2026-12-28 | Con «Todas», 4K, 1080p, 720p, SD e «Idiomas» en una línea, a 1280×720. |
 | HU-122 | CA-122.9: Prueba apagada. | blocked | 2026-12-28 | Cambiado por AD-203: los enlaces directos se comprueban igual. Falta observar, con el motor encendido y la prueba apagada, que no se prueba ningún torrent. |
+
+## Filtros de fuentes (HU-156 y HU-157, AD-207 a AD-209)
+
+| Historia | Criterio | Resultado | Fecha | Evidencia |
+| --- | --- | --- | --- | --- |
+| HU-156 | CA-156.1: Barra con lo que está puesto. | blocked | 2026-12-28 | Observado en la copia aislada, a 1280×720: el botón, «212 de 1587» y las etiquetas «1080p», «Latino» y «Mayor tamaño»; el ✕ quitó la de calidad con clic y la de idiomas con flecha y Enter. Falta quitar una con el mando. |
+| HU-156 | CA-156.2: Varias calidades y «Sin indicar». | pass | 2026-12-28 | Observado: 4K, 1080p, 720p, SD y «Sin indicar»; con dos elegidas quedaron rellenas. `several_qualities_can_be_chosen` comprueba además que «Sin indicar» y lo menor de 720 filtran lo suyo. |
+| HU-156 | CA-156.3: «Todos», tres idiomas y la lista entera. | pass | 2026-12-28 | Observado: «Todos», latino, España e inglés con casilla y «Ver todos los idiomas» con la lista y sus cuentas. `choosing_languages_keeps_the_focus_and_the_list_returns_to_the_top` comprueba que un cuarto idioma queda en la lista entera. |
+| HU-156 | CA-156.4: Orden por semillas o tamaño. | pass | 2026-12-28 | Observado con «Más semillas»: 122, 26, 22, 4, 4, 4, 3 y la columna «Semillas». `sources_can_be_ordered_by_seeds_or_size` recorre los dos sentidos de semillas y tamaño, con la fuente sin datos al final. |
+| HU-156 | CA-156.6: «Quitar filtros». | pass | 2026-12-28 | Observado en la copia aislada: el nombre sale con el foco del teclado y con el puntero encima (movimiento enviado a la ventana); `removing_the_filters_keeps_the_saved_languages` comprueba que los idiomas guardados se quedan. |
+| HU-156 | CA-156.7: Sin coincidencias. | pass | 2026-12-28 | `removing_the_filters_keeps_the_saved_languages`: lo dice, «Ver las M fuentes» las muestra y los idiomas guardados no cambian. Con las respuestas guardadas no se dio el caso en la aplicación. |
+| HU-157 | CA-157.1: Tarjeta en una fila. | pass | 2026-12-28 | Observado: «1080p en latino +8» y «Última usada» con «1080p en latino» debajo, «Subtítulos ES», «4,2 GB» y «96 semillas», con el botón al lado. |
+| HU-157 | CA-157.2: Pie con datos nombrados. | pass | 2026-12-28 | Observado sobre una fila: archivo, «Audio ruso», «Subtítulos ruso», «Addon» y «Semillas 229». |
+| HU-156 | CA-156.5: Nada cambia hasta «Aplicar». | pass | 2026-12-28 | Observado por el usuario en la aplicación: con un mando, volver sin aplicar no cambió nada. La flecha y Esc ya estaban comprobados. |
+
+Al cambiar la barra, la tarjeta y el pie, CA-148.1 a CA-148.3 y CA-155.2 quedan sustituidos por HU-156. CA-147.6 se volvió a comprobar: en la copia aislada, a 1280×720 y con ratón, se ven la tarjeta y siete filas o más; `the_card_and_five_rows_fit_at_1280_by_720`, ahora con el panel a 720 de alto y la ayuda del teclado, ve cinco.

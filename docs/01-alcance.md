@@ -59,6 +59,8 @@ Rediseño de «Elegir fuente», pedido y aprobado sobre maquetas el 2026-12-28: 
 
 Fuentes fiables, pedido y aprobado el 2026-12-28: comprobar los enlaces directos, leer bien audio, calidad y archivo, quitar repetidos y comprimidos y un filtro «SD» (RF-04.8 a RF-04.10, HU-152 a HU-155, `docs/features/fuentes-fiables/`). Medir la velocidad de descarga de un torrent queda para aprobarlo aparte.
 
+Filtros de fuentes, aprobado sobre maquetas el 2026-12-28: panel «Filtros y orden» con calidades, idiomas y orden por semillas o tamaño, y tarjeta y pie con cada dato por separado (RF-04.11, RF-04.12, HU-156 y HU-157, `docs/features/filtros-de-fuentes/`).
+
 ## Fuera del alcance
 
 - **Elementos de los mockups que nadie ha pedido** (2026-12-20): idioma de la interfaz, filtros avanzados y órdenes del catálogo distintos de "Más populares", avatares con imagen propia o incluida, el engranaje de ajustes del reproductor y la sección “Acerca de” en Configuración.

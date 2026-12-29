@@ -8,6 +8,8 @@ Los criterios describen las maquetas aprobadas. Lo que un criterio anterior dec�
 
 ## HU-147: Comparar fuentes sin saturación
 
+CA-147.1 y CA-147.5 cambian de forma con HU-157 (`filtros-de-fuentes`, 2026-12-28).
+
 Cubre: RF-04.5. Sustituye CA-52.2, CA-52.5, CA-70.5 y la parte de CA-66.10 sobre códigos e iconos en la fila. Cambia CA-52.3 (ahora la tarjeta y cinco filas), CA-45.2 (sin tocar nada, el foco está en la tarjeta) y CA-75.4 (la recordada con 0 semillas solo se señala en el pie).
 
 **Historia.** Como espectador, quiero comparar las fuentes de un vistazo y reproducir la más probable sin buscarla.
@@ -28,6 +30,8 @@ Cubre: RF-04.5. Sustituye CA-52.2, CA-52.5, CA-70.5 y la parte de CA-66.10 sobre
 ## HU-148: Filtrar por resolución e idioma
 
 Cubre: RF-04.6. Sustituye el botón de CA-66.1 y el orden de su lista.
+
+Sus tres criterios quedan sustituidos por HU-156 (`filtros-de-fuentes`, 2026-12-28).
 
 **Historia.** Como espectador, quiero quedarme con la resolución y el idioma que me sirven.
 

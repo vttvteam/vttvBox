@@ -398,9 +398,11 @@ pub struct MovieView {
     tabs: Vec<Language>,
     tabs_scroll: ScrollHandle,
     /// Se ven los idiomas en lugar de las fuentes (AD-110).
-    choosing: bool,
-    /// La resolución que se ve sola; no se guarda (AD-201).
-    resolution: Option<u16>,
+    filtering: Option<sources::Draft>,
+    /// Calidades elegidas; ninguna son todas.
+    qualities: Vec<u16>,
+    /// El orden elegido.
+    order: sources::Order,
     /// La mascota del panel sin fuentes.
     mascot: Rc<RefCell<Option<Mascot>>>,
     add_to: AddToPanel,
@@ -484,8 +486,9 @@ impl MovieView {
             tab: None,
             tabs: Vec::new(),
             tabs_scroll: ScrollHandle::new(),
-            choosing: false,
-            resolution: None,
+            filtering: None,
+            qualities: Vec::new(),
+            order: sources::Order::Default,
             mascot: Rc::default(),
             add_to: AddToPanel::default(),
             detail: Detail::new(),
@@ -633,8 +636,9 @@ impl MovieView {
             .or_else(|| self.before.clone().map(sources::Remembered::Before));
         self.tabs.clear();
         self.tabs_scroll = ScrollHandle::new();
-        self.choosing = false;
-        self.resolution = None;
+        self.filtering = None;
+        self.qualities.clear();
+        self.order = sources::Order::Default;
         self.mascot = Rc::default();
         self.streams_scroll = ScrollHandle::new();
         self.lookup.clear();
@@ -759,9 +763,18 @@ impl MovieView {
             languages,
             last: self.last_source.clone(),
             discard: DiscardSilent::on(cx),
-            by_speed: TestSources::on(cx),
+            by_speed: TestSources::on(cx) && self.order == sources::Order::Default,
             download: self.download.map(|_| self.torrents_on(cx).is_some()),
-            resolution: self.resolution.filter(|_| self.download.is_none()),
+            qualities: if self.download.is_none() {
+                self.qualities.clone()
+            } else {
+                Vec::new()
+            },
+            order: if self.download.is_none() {
+                self.order
+            } else {
+                sources::Order::Default
+            },
             searching: !self.unanswered.is_empty(),
         }
     }
@@ -777,38 +790,137 @@ impl MovieView {
         .shown(self.language)
     }
 
-    /// Deja solo las de una resolución, o todas. La lista vuelve arriba.
-    pub(crate) fn choose_resolution(&mut self, lines: Option<u16>, cx: &mut Context<Self>) {
-        if self.resolution != lines {
-            self.resolution = lines;
-            self.listing.reorder(cx.background_executor().now());
-            self.streams_scroll.set_offset(Default::default());
+    /// Abre «Filtros y orden» en lugar de la lista, con lo que está aplicado.
+    pub(crate) fn open_filters(&mut self, cx: &mut Context<Self>) {
+        let draft = sources::Draft {
+            qualities: self.qualities.clone(),
+            tab: self.shown_tab(cx),
+            order: self.order,
+            languages_changed: false,
+            all_languages: false,
+        };
+        // El foco empieza en la primera opción que se ve.
+        let key = self.table_key(cx);
+        let present = match &mut self.streams {
+            StreamsState::Ready(found) => found.table(key, &self.checks).present.clone(),
+            _ => Vec::new(),
+        };
+        let first = if present.len() > 1 {
+            let chosen = present.iter().find(|&of| draft.qualities.contains(of));
+            sources::quality_key(*chosen.unwrap_or(&present[0]))
+        } else if Languages::on(cx) && self.download.is_none() {
+            sources::tab_key(draft.tab.languages().first().copied())
+        } else {
+            sources::order_key(draft.order).to_owned()
+        };
+        self.filtering = Some(draft);
+        self.tabs_scroll = ScrollHandle::new();
+        input::refocus(first, cx);
+        cx.notify();
+    }
+
+    /// Marca o desmarca una calidad en los filtros.
+    pub(crate) fn toggle_quality(&mut self, lines: u16, cx: &mut Context<Self>) {
+        if let Some(draft) = &mut self.filtering {
+            if draft.qualities.contains(&lines) {
+                draft.qualities.retain(|&of| of != lines);
+            } else {
+                draft.qualities.push(lines);
+                draft.qualities.sort_unstable_by(|a, b| b.cmp(a));
+            }
             cx.notify();
         }
     }
 
-    /// Abre la lista de idiomas en lugar de la de fuentes.
-    pub(crate) fn choose_languages(&mut self, cx: &mut Context<Self>) {
-        self.choosing = true;
-        self.tabs_scroll = ScrollHandle::new();
-        let first = self.shown_tab(cx).languages().first().copied();
-        input::refocus(sources::tab_key(first), cx);
+    /// Marca o desmarca un idioma en los filtros, o elige todos.
+    pub(crate) fn choose_tab(&mut self, language: Option<Language>, cx: &mut Context<Self>) {
+        if let Some(draft) = &mut self.filtering {
+            let tab = language.map_or(SourceTab::All, |language| draft.tab.toggled(language));
+            draft.languages_changed |= tab != draft.tab;
+            draft.tab = tab;
+            cx.notify();
+        }
+    }
+
+    /// Elige el orden en los filtros.
+    pub(crate) fn choose_order(&mut self, order: sources::Order, cx: &mut Context<Self>) {
+        if let Some(draft) = &mut self.filtering {
+            draft.order = order;
+            cx.notify();
+        }
+    }
+
+    /// Abre la lista entera de idiomas dentro de los filtros.
+    pub(crate) fn show_all_languages(&mut self, cx: &mut Context<Self>) {
+        if let Some(draft) = &mut self.filtering {
+            draft.all_languages = true;
+            self.tabs_scroll = ScrollHandle::new();
+            let first = draft.tab.languages().first().copied();
+            input::refocus(sources::tab_key(first), cx);
+            cx.notify();
+        }
+    }
+
+    /// Quita las calidades y los idiomas de los filtros. Los guardados en el perfil se quedan
+    /// (AD-208).
+    pub(crate) fn clear_filters(&mut self, cx: &mut Context<Self>) {
+        if let Some(draft) = &mut self.filtering {
+            draft.qualities.clear();
+            draft.tab = SourceTab::All;
+            draft.languages_changed = false;
+            cx.notify();
+        }
+    }
+
+    /// Aplica lo elegido y guarda los idiomas si se marcaron. La lista vuelve arriba.
+    pub(crate) fn apply_filters(&mut self, cx: &mut Context<Self>) {
+        let shown = self.shown_tab(cx);
+        let Some(draft) = self.filtering.take() else {
+            return;
+        };
+        let changed =
+            self.qualities != draft.qualities || self.order != draft.order || shown != draft.tab;
+        self.qualities = draft.qualities;
+        self.order = draft.order;
+        if shown != draft.tab || draft.languages_changed {
+            self.tab = Some(draft.tab);
+        }
+        if draft.languages_changed {
+            let tab = self.tab.clone();
+            ActiveLibrary::set_source_prefs(SourcePrefs { tab }, cx);
+        }
+        if changed {
+            self.listing.reorder(cx.background_executor().now());
+            self.listing.keep_focus();
+            self.streams_scroll.set_offset(Default::default());
+        }
+        input::refocus(sources::FILTERS, cx);
+        self.auto_test(cx);
         cx.notify();
     }
 
-    /// Marca o desmarca un idioma, o elige todas, y lo guarda para el perfil. La lista vuelve
-    /// arriba.
-    pub(crate) fn choose_tab(&mut self, language: Option<Language>, cx: &mut Context<Self>) {
-        let before = self.shown_tab(cx);
-        let tab = language.map_or(SourceTab::All, |language| before.toggled(language));
-        let changed = before != tab;
-        self.tab = Some(tab);
-        let tab = self.tab.clone();
-        ActiveLibrary::set_source_prefs(SourcePrefs { tab }, cx);
-        if changed {
-            self.listing.reorder(cx.background_executor().now());
-            self.streams_scroll.set_offset(Default::default());
+    /// Quita uno de los filtros puestos, desde su etiqueta. Los idiomas guardados en el perfil se
+    /// quedan (AD-208).
+    pub(crate) fn drop_filter(&mut self, chip: sources::Chip, cx: &mut Context<Self>) {
+        match chip {
+            sources::Chip::Quality => self.qualities.clear(),
+            sources::Chip::Languages => self.tab = Some(SourceTab::All),
+            sources::Chip::Order => self.order = sources::Order::Default,
         }
+        self.listing.reorder(cx.background_executor().now());
+        self.listing.keep_focus();
+        self.streams_scroll.set_offset(Default::default());
+        input::refocus(sources::FILTERS, cx);
+        self.auto_test(cx);
+        cx.notify();
+    }
+
+    /// Sin coincidencias: quita los filtros sin tocar los idiomas del perfil (CA-156.7).
+    pub(crate) fn show_every_source(&mut self, cx: &mut Context<Self>) {
+        self.qualities.clear();
+        self.tab = Some(SourceTab::All);
+        self.listing.reorder(cx.background_executor().now());
+        self.streams_scroll.set_offset(Default::default());
         cx.notify();
     }
 
@@ -902,7 +1014,7 @@ impl MovieView {
     fn close_sources(&mut self, cx: &mut Context<Self>) {
         input::close_dialog(sources::DIALOG, cx);
         self.sources_open = false;
-        self.choosing = false;
+        self.filtering = None;
         // Se dejó sin reproducir el otro episodio: la ventana vuelve a como estaba.
         if let Some(switch) = self.switch.take() {
             cx.defer(move |cx| {
@@ -936,13 +1048,19 @@ impl MovieView {
         cx.emit(OpenKey);
     }
 
-    /// Cierra lo último que se abrió del diálogo de fuentes: el menú de idiomas o el diálogo
-    /// entero.
+    /// Cierra lo último que se abrió del diálogo de fuentes: la lista de idiomas, los filtros,
+    /// sin aplicarlos (CA-156.5), o el diálogo entero.
     pub(crate) fn dismiss_sources(&mut self, cx: &mut Context<Self>) {
-        if self.choosing {
-            self.choosing = false;
-            input::refocus(sources::OPEN_TABS, cx);
-            self.auto_test(cx);
+        if let Some(draft) = &mut self.filtering {
+            if draft.all_languages {
+                draft.all_languages = false;
+                self.tabs_scroll = ScrollHandle::new();
+                input::refocus(sources::ALL_LANGUAGES, cx);
+            } else {
+                self.filtering = None;
+                input::refocus(sources::FILTERS, cx);
+                self.auto_test(cx);
+            }
             cx.notify();
             return;
         }
@@ -1840,7 +1958,7 @@ impl Render for MovieView {
         };
         let key = self.table_key(cx);
         let (languages, tab, profile) = (key.languages, key.tab.clone(), key.profile);
-        let resolution = key.resolution;
+        let (qualities, order) = (key.qualities.clone(), key.order);
         let searching = !self.unanswered.is_empty();
         let (table, answered) = match &mut self.streams {
             StreamsState::Ready(found) if self.sources_open => {
@@ -1864,6 +1982,10 @@ impl Render for MovieView {
             Vec::new()
         };
         let notice = self.download.is_none() && table.none_in(&tab, searching);
+        let matches = match (&mut self.streams, &self.filtering) {
+            (StreamsState::Ready(found), Some(draft)) => found.matching(draft, &self.checks),
+            _ => 0,
+        };
         let anchor = match &self.streams {
             StreamsState::Ready(_) if self.sources_open => self.listing.sync(
                 (
@@ -1872,7 +1994,7 @@ impl Render for MovieView {
                 ),
                 (table.slots(notice), notice, table.failed()),
                 &self.streams_scroll,
-                self.choosing,
+                self.filtering.is_some(),
                 window,
                 cx,
             ),
@@ -1901,7 +2023,8 @@ impl Render for MovieView {
                 tabs,
                 tab,
                 tabs_scroll: &self.tabs_scroll,
-                choosing: self.choosing,
+                filtering: self.filtering.clone(),
+                matches,
                 rem: f32::from(window.rem_size()),
                 window_height: f32::from(window.viewport_size().height),
                 scroll: &self.streams_scroll,
@@ -1915,7 +2038,8 @@ impl Render for MovieView {
                 error: self.message.as_deref(),
                 download: self.download,
                 answered,
-                resolution,
+                qualities,
+                order,
                 mascot: &self.mascot,
             }
             .render(cx)

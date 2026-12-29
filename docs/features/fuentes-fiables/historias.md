@@ -56,6 +56,6 @@ Cubre: RF-04.10. Cambia CA-148.1 para las resoluciones menores de 720.
 **Criterios de aceptación.**
 
 1. CA-155.1: Las resoluciones menores de 720 comparten un botón «SD»; cada fila sigue diciendo la suya.
-2. CA-155.2: Con 4K, 1080p, 720p y SD, los botones y el de idiomas caben en una línea.
+2. CA-155.2: Con 4K, 1080p, 720p y SD, los botones y el de idiomas caben en una línea. Sustituido por HU-156 (2026-12-28).
 
 **Estado.** verificada.

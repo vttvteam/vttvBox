@@ -780,7 +780,7 @@ fn turning_the_engine_off_or_closing_cancels_the_tests(cx: &mut TestAppContext) 
     cancelled(&mut t, 10);
 }
 
-/// CA-122.2: otro idioma trae otras primeras, que se prueban al cerrar el menú.
+/// CA-122.2: otro idioma trae otras primeras, que se prueban al aplicar los filtros.
 #[gpui::test]
 fn another_language_tests_its_own_first_sources(cx: &mut TestAppContext) {
     let mut t = testing(cx);
@@ -792,11 +792,11 @@ fn another_language_tests_its_own_first_sources(cx: &mut TestAppContext) {
     }
     assert_eq!(t.tested(10), hashes("abcdefghij"));
     t.movie.update(t.cx, |movie, cx| {
-        movie.choose_languages(cx);
+        movie.open_filters(cx);
         movie.choose_tab(Some(Language::English), cx);
     });
     assert_eq!(t.tested(10).len(), 10);
-    t.movie.update(t.cx, |movie, cx| movie.dismiss_sources(cx));
+    t.movie.update(t.cx, |movie, cx| movie.apply_filters(cx));
     assert_eq!(t.tested(11), hashes("abcdefghijm"));
 }
 

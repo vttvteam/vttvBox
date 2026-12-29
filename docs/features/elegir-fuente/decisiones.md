@@ -30,6 +30,8 @@ Status: active
 
 ## AD-201: El filtro de resolución no se guarda y sus botones pueden pasar de línea
 
+Status: superseded by AD-207 (2026-12-28).
+
 Date: 2026-12-28
 Context: las maquetas muestran cuatro botones; un título puede traer más resoluciones.
 Alternatives considered:

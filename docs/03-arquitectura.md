@@ -261,9 +261,13 @@ Según ISO/IEC/IEEE 42010. La lista la propuso el asistente a partir de `00-cont
 - [AD-198](features/proveedor-de-metadatos/decisiones.md#ad-198-la-interfaz-sigue-el-ajuste-de-animaciones-de-windows) La interfaz sigue el ajuste de animaciones de Windows
 - [AD-199](features/elegir-fuente/decisiones.md#ad-199-la-fuente-destacada-es-una-fila-más-con-forma-de-tarjeta) La fuente destacada es una fila más con forma de tarjeta
 - [AD-200](features/elegir-fuente/decisiones.md#ad-200-se-quita-el-aviso-del-motor-de-la-cabecera) Se quita el aviso del motor de la cabecera
-- [AD-201](features/elegir-fuente/decisiones.md#ad-201-el-filtro-de-resolución-no-se-guarda-y-sus-botones-pueden-pasar-de-línea) El filtro de resolución no se guarda y sus botones pueden pasar de línea
+- [AD-201](features/elegir-fuente/decisiones.md#ad-201-el-filtro-de-resolución-no-se-guarda-y-sus-botones-pueden-pasar-de-línea) El filtro de resolución no se guarda y sus botones pueden pasar de línea (sustituida por AD-207)
 - [AD-202](features/elegir-fuente/decisiones.md#ad-202-con-la-ventana-baja-el-botón-de-la-tarjeta-va-al-lado) Con la ventana baja, el botón de la tarjeta va al lado
 - [AD-203](features/fuentes-fiables/decisiones.md#ad-203-los-enlaces-directos-se-comprueban-siempre) Los enlaces directos se comprueban siempre
 - [AD-204](features/fuentes-fiables/decisiones.md#ad-204-qué-no-cuenta-como-video) Qué no cuenta como video
 - [AD-205](features/fuentes-fiables/decisiones.md#ad-205--es-audio-salvo-que-el-audio-tenga-su-propia-marca) `💬` es audio salvo que el audio tenga su propia marca
 - [AD-206](features/fuentes-fiables/decisiones.md#ad-206-repetidos-comprimidos-y-sd) Repetidos, comprimidos y «SD»
+- [AD-207](features/filtros-de-fuentes/decisiones.md#ad-207-un-panel-con-borrador-en-lugar-de-botones-de-calidad-y-menú-de-idiomas) Un panel con borrador en lugar de botones de calidad y menú de idiomas
+- [AD-208](features/filtros-de-fuentes/decisiones.md#ad-208-quitar-filtros-no-borra-los-idiomas-del-perfil) Quitar filtros no borra los idiomas del perfil
+- [AD-209](features/filtros-de-fuentes/decisiones.md#ad-209-calidad-y-orden-no-se-guardan-el-orden-manda-sobre-la-rapidez) Calidad y orden no se guardan; el orden manda sobre la rapidez
+- [AD-210](features/filtros-de-fuentes/decisiones.md#ad-210-solo-se-nombra-lo-que-está-puesto-y-la-tarjeta-va-en-una-fila) Solo se nombra lo que está puesto y la tarjeta va en una fila.

@@ -353,6 +353,7 @@ impl Panel {
             close_key: "add-to/close",
             note: None,
             inset: false,
+            back: false,
         }
         .render(content, move |view, cx| state(view).close(cx), cx);
         div()
