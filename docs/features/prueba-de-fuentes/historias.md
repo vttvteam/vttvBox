@@ -48,7 +48,7 @@ Cubre: RF-35.4. Sustituye CA-122.2 y cambia CA-122.10 (qué cuenta el número) y
 
 **Criterios de aceptación.**
 
-1. CA-158.1: Con la prueba encendida y todos los addons respondidos, se prueban fuentes de la lista hasta que respondan tantas como diga el ajuste (10 al empezar), hasta 40 intentos con torrents (o el número elegido, si es mayor) o hasta que no queden. Nunca hay más de 5 pruebas a la vez.
+1. CA-158.1: Con la prueba encendida, desde el primer addon que responde (AD-226) se prueban fuentes de la lista hasta que respondan tantas como diga el ajuste (10 al empezar), hasta 40 intentos con torrents (o el número elegido, si es mayor) o hasta que no queden. Nunca hay más de 5 pruebas a la vez.
 2. CA-158.2: Los enlaces directos se comprueban como dice CA-152.1. No gastan intentos, y los que responden cuentan entre las que se buscan.
 3. CA-158.3: Con el orden predeterminado se prueban primero las de los idiomas elegidos con más semillas. Un «español» sin precisar cuenta igual que la variante elegida. Las que declaran 0 semillas van al final. Ese orden solo decide qué se prueba: entre las que se prueban, las filas conservan el de la lista.
 4. CA-158.4: Con orden por semillas o tamaño, se prueban en el orden en que se ven.

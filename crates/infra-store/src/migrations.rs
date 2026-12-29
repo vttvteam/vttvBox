@@ -482,7 +482,10 @@ mod tests {
             let korean = SourceTab::language(Language::Other(*b"kor"));
             assert_eq!(
                 store.source_prefs(profiles[0].id),
-                Ok(Some(SourcePrefs { tab: Some(korean) }))
+                Ok(Some(SourcePrefs {
+                    tab: Some(korean),
+                    ..SourcePrefs::default()
+                }))
             );
         });
     }

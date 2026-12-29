@@ -2,11 +2,12 @@
 //! que trabaja sobre un borrador hasta «Aplicar» (AD-207).
 
 use super::{
-    DIALOG, FILTERS, Panel, SD, language_name, look, resolution_label, row_key, secondary, tab_key,
+    DIALOG, FILTERS, Panel, SD, language_name, look, resolution_label, secondary, tab_key,
 };
 use crate::input::{self, Spot, nav::Dir};
 use crate::movie_view::MovieView;
 use crate::movie_view::labels;
+use crate::settings::switch_at;
 use crate::theme;
 use crate::widgets::button::{focus_hint, named};
 use crate::widgets::icon::{self, glyph};
@@ -17,6 +18,8 @@ use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Stateful, div, pr
 
 /// Volver a ver todo lo que hay, desde el panel sin coincidencias.
 pub(crate) const SHOW_ALL: &str = "sources/filters/show-all";
+/// El interruptor «Usar idiomas del perfil».
+pub(crate) const PROFILE: &str = "sources/filters/profile";
 /// La fila que abre la lista entera de idiomas.
 pub(crate) const ALL_LANGUAGES: &str = "sources/filters/languages";
 /// «Quitar filtros».
@@ -99,6 +102,8 @@ pub(crate) struct Draft {
     pub tab: SourceTab,
     /// Orden elegido.
     pub order: Order,
+    /// Sigue los idiomas del perfil (CA-167.3).
+    pub follows: bool,
     /// La persona marcó idiomas: solo entonces se guardan en el perfil (AD-208).
     pub languages_changed: bool,
     /// Se ve la lista entera de idiomas en lugar del panel.
@@ -149,6 +154,17 @@ fn languages_text(chosen: &[Language]) -> String {
             format!("{} {and} {second}", labels::short(*first))
         }
         more => format!("{} idiomas", more.len()),
+    }
+}
+
+/// Los idiomas de una etiqueta dentro de una frase: en minúscula, salvo el nombre de un país.
+fn spoken_text(chosen: &[Language], text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) if chosen.first() != Some(&Language::SpanishSpain) => {
+            first.to_lowercase().chain(chars).collect()
+        }
+        _ => text.to_owned(),
     }
 }
 
@@ -211,16 +227,29 @@ impl Panel<'_> {
             Chip::Order => ("sources/filters/chip/order", "sources-chip-order"),
         };
         let mut spot = Spot::new(key).in_dialog(DIALOG);
-        if let Some(first) = self.table.rows.first() {
-            spot = spot.toward(Dir::Down, row_key(first.id));
+        if let Some(first) = self.table.entry() {
+            spot = spot.toward(Dir::Down, first);
         }
+        // La etiqueta de los idiomas del perfil lo dice con su icono (CA-167.5).
+        let profile = matches!(chip, Chip::Languages) && self.follows;
+        let name = if profile {
+            let spoken = spoken_text(self.tab.languages(), &text);
+            format!("Quitar filtro: idiomas del perfil, {spoken}")
+        } else {
+            format!("Quitar filtro: {text}")
+        };
         input::clickable(
             look::filter(key.into(), false)
                 .h(rems(2.))
                 .debug_selector(move || selector.into())
                 .role(gpui::accesskit::Role::Button)
-                .aria_label(format!("Quitar filtro: {text}"))
+                .aria_label(name)
                 .font_weight(FontWeight::SEMIBOLD)
+                .children(profile.then(|| {
+                    div()
+                        .debug_selector(|| "sources-chip-profile".into())
+                        .child(glyph(icon::USERS, theme::text_secondary()).size_3p5())
+                }))
                 .child(text)
                 .child(glyph(icon::CLOSE, theme::text_secondary()).size_3p5()),
             spot,
@@ -231,8 +260,8 @@ impl Panel<'_> {
 
     pub(super) fn filters_button(&self, cx: &mut Context<MovieView>) -> Stateful<Div> {
         let mut spot = Spot::new(FILTERS).in_dialog(DIALOG);
-        if let Some(first) = self.table.rows.first() {
-            spot = spot.toward(Dir::Down, row_key(first.id));
+        if let Some(first) = self.table.entry() {
+            spot = spot.toward(Dir::Down, first);
         }
         input::clickable(
             look::filter(FILTERS.into(), false)
@@ -405,6 +434,18 @@ impl Panel<'_> {
         cx: &mut Context<MovieView>,
     ) -> AnyElement {
         let offered: Vec<Language> = self.tabs.iter().filter_map(|&(of, _)| of).collect();
+        let profile = self.profile.then(|| {
+            let name = "Usar idiomas del perfil";
+            switch_at(
+                self.spot(PROFILE, block),
+                PROFILE,
+                name,
+                div().child(name),
+                draft.follows,
+                cx,
+                |view, on, cx| view.follow_profile(on, cx),
+            )
+        });
         // Tres sitios: antes los elegidos y después los demás. Con más de tres elegidos, todos.
         let chosen = draft.tab.languages();
         let spare = NEAR.saturating_sub(offered.iter().filter(|of| chosen.contains(of)).count());
@@ -447,12 +488,13 @@ impl Panel<'_> {
         });
         div()
             .flex_shrink_0()
-            .child(title("Idiomas del perfil"))
+            .child(title("Idiomas"))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap_2()
+                    .children(profile)
                     .children(rows)
                     .children(more),
             )
@@ -573,8 +615,16 @@ impl Panel<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::languages_text;
+    use super::{languages_text, spoken_text};
     use domain::Language::{English, SpanishLatam, SpanishSpain};
+
+    /// CA-167.5: dentro de la frase va en minúscula, salvo un país.
+    #[test]
+    fn the_spoken_chip_keeps_the_capital_of_a_country() {
+        let spoken = |chosen: &[_]| spoken_text(chosen, &languages_text(chosen));
+        assert_eq!(spoken(&[SpanishLatam, English]), "latino e inglés");
+        assert_eq!(spoken(&[SpanishSpain]), "España");
+    }
 
     /// CA-156.8: decía «Latino y españa».
     #[test]

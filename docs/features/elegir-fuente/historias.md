@@ -95,12 +95,12 @@ Cubre: RF-04.5. Precisa CA-147.3.
 
 **Criterios de aceptación.**
 
-1. CA-159.1: Todo audio conocido lleva un icono del mismo ancho antes de su nombre: su bandera o, en un «Español» sin precisar, una partida en diagonal con las de México y España. El globo queda para «Otro», que no se sabe cuál es. Vale en la tabla, en los filtros y en las prioridades de idioma.
+1. CA-159.1: Todo audio conocido lleva un icono del mismo ancho antes de su nombre: su bandera o, en un «Español» sin precisar, una insignia «ES» del color del texto. El globo queda para «Otro», que no se sabe cuál es. Vale en la tabla, en los filtros y en las prioridades de idioma.
 2. CA-159.2: Las banderas se dibujan al tamaño al que se ven: la de Estados Unidos, que es la del inglés, conserva sus franjas y un cantón con estrellas.
 3. CA-159.3: Si se comprobó el archivo y no trae subtítulos, la celda dice «No»; un lector de pantalla oye «sin subtítulos en el archivo». Si no se sabe, la celda queda en «—», o vacía sin probar la fuente (CA-158.8), y no se dice nada (CA-62.5).
 4. CA-159.4: Al señalar una fila cuyo audio es un «Español» sin precisar, el pie dice «Puede ser latino o castellano», en el sitio de «Respuesta más rápida». Si la fila ya dice «Última usada» o «Misma que el episodio anterior», queda ese motivo. Si el texto de la fuente o el nombre del archivo dicen «latino» o «castellano», la fila es de esa variante (CA-65.9) y no sale. Un lector de pantalla oye la nota en la fila, también si es la última usada.
 
-**Estado.** aprobada por el usuario (2026-12-28); implementada (2026-12-28), en verificación. Antes regían AD-212 y [AD-214](decisiones.md#ad-214-bandera-partida-para-el-español-sin-precisar). CA-159.1 cambió a petición del usuario, que aprobó la bandera partida (2026-12-29) pasó a una insignia «ES», junto con CA-159.4 ([AD-218](decisiones.md#ad-218-insignia-es-para-el-español-sin-precisar)), y volvió a la bandera partida al unir los dos cambios ([AD-222](decisiones.md#ad-222-vuelve-la-bandera-partida-con-la-nota-en-el-pie)).
+**Estado.** aprobada por el usuario (2026-12-28); implementada (2026-12-28), en verificación. Antes regían AD-212 y [AD-214](decisiones.md#ad-214-bandera-partida-para-el-español-sin-precisar). CA-159.1 cambió a petición del usuario, que aprobó la bandera partida (2026-12-29) pasó a una insignia «ES», junto con CA-159.4 ([AD-218](decisiones.md#ad-218-insignia-es-para-el-español-sin-precisar)), y volvió a la bandera partida al unir los dos cambios ([AD-222](decisiones.md#ad-222-vuelve-la-bandera-partida-con-la-nota-en-el-pie)). El usuario volvió a aprobar la insignia sobre maqueta el mismo día ([AD-225](decisiones.md#ad-225-vuelve-la-insignia-es)).
 
 ## HU-161: Reproducir desde la propia fila
 
@@ -112,7 +112,7 @@ Cubre: RF-04.5 y RF-04.7. Sustituye CA-147.1, CA-147.6, CA-149.1, CA-149.3, CA-1
 
 **Criterios de aceptación.**
 
-1. CA-161.1: La fuente propuesta es la primera fila de la tabla: la última usada, la del episodio anterior, la que antes respondió o, sin nada de eso, la primera. Tiene el foco al abrir.
+1. CA-161.1: La fuente propuesta es la primera fila de la tabla, o de su grupo si no es de los idiomas elegidos (CA-168.3): la última usada, la del episodio anterior, la que antes respondió o, sin nada de eso, la primera. Tiene el foco al abrir.
 2. CA-161.2: La fila señalada va en marfil y con el icono de reproducir o, en «Descargar», el de descargar. Con teclado o mando es la que tiene el foco. Con ratón es la enfocada o la propuesta, y la que está bajo el puntero solo aclara su fondo.
 3. CA-161.3: Pulsar una fila, o Enter en la señalada, la reproduce. En «Descargar» abre lo que abría el botón.
 4. CA-161.4: Si hay motivo («Última usada», «Misma que el episodio anterior», «Respuesta más rápida»), se lee en el pie, antes del addon. En un «Español» sin precisar, la nota de CA-159.4 sustituye a «Respuesta más rápida».

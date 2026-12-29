@@ -84,20 +84,32 @@ impl SourceTab {
     }
 }
 
+/// Los grupos de «Elegir fuente» que el perfil ocultó (CA-168.5).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HiddenGroups {
+    /// «Español sin precisar».
+    pub spanish: bool,
+    /// «No dicen su idioma».
+    pub unknown: bool,
+}
+
 /// Lo que guarda un perfil de «Elegir fuente». Su audio y sus subtítulos van en `Preferences`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SourcePrefs {
-    /// La pestaña elegida; `None` sigue el audio del perfil.
+    /// La pestaña elegida; `None` sigue los audios del perfil.
     pub tab: Option<SourceTab>,
+    /// Los grupos ocultos.
+    pub hidden: HiddenGroups,
 }
 
 impl SourcePrefs {
-    /// La pestaña que toca, con `audio` el idioma del perfil (ya resuelto si es el original).
+    /// La pestaña que toca, con `audios` los del perfil en su orden (ya resuelto el original).
     /// «Español» a secas, de antes o del título, son sus dos variantes (AD-111).
-    pub fn shown(self, audio: Option<Language>) -> SourceTab {
-        let tab = self
-            .tab
-            .unwrap_or_else(|| audio.map_or(SourceTab::All, SourceTab::language));
+    pub fn shown(self, audios: &[Language]) -> SourceTab {
+        let tab = self.tab.unwrap_or_else(|| match audios {
+            [] => SourceTab::All,
+            _ => SourceTab::Languages(audios.to_vec()),
+        });
         if !tab.languages().contains(&Language::Spanish) {
             return tab;
         }
@@ -991,28 +1003,38 @@ pub(crate) mod tests {
     fn without_a_chosen_tab_the_audio_of_the_profile_rules() {
         let french = Language::Other(*b"fra");
         let follows = SourcePrefs::default();
-        assert_eq!(follows.clone().shown(None), SourceTab::All);
+        assert_eq!(follows.clone().shown(&[]), SourceTab::All);
         assert_eq!(
-            follows.clone().shown(Some(french)),
+            follows.clone().shown(&[french]),
             SourceTab::language(french)
+        );
+        // CA-167.1: todos los audios del perfil, en su orden y sin repetir.
+        assert_eq!(
+            follows
+                .clone()
+                .shown(&[Language::Spanish, french, Language::SpanishSpain])
+                .languages(),
+            [Language::SpanishLatam, Language::SpanishSpain, french]
         );
         let all = SourcePrefs {
             tab: Some(SourceTab::All),
+            ..SourcePrefs::default()
         };
-        assert_eq!(all.shown(Some(french)), SourceTab::All);
+        assert_eq!(all.shown(&[french]), SourceTab::All);
         let spanish = SourcePrefs {
             tab: Some(SourceTab::Languages(vec![
                 Language::SpanishSpain,
                 Language::Spanish,
                 french,
             ])),
+            ..SourcePrefs::default()
         };
         assert_eq!(
-            spanish.shown(None).languages(),
+            spanish.shown(&[]).languages(),
             [Language::SpanishSpain, Language::SpanishLatam, french]
         );
         assert_eq!(
-            follows.shown(Some(Language::Spanish)).languages(),
+            follows.shown(&[Language::Spanish]).languages(),
             Language::SPANISH_VARIANTS
         );
         let both = SourceTab::language(french).toggled(Language::English);

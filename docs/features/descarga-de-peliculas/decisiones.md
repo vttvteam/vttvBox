@@ -92,5 +92,17 @@ Alternatives considered:
 - B) El mismo panel con los filtros guardados del perfil. Oculta alternativas, y filtrar una descarga cambiaría la próxima reproducción.
 - C) Dejar el panel de descarga aparte. Es lo que el usuario pidió cambiar.
 Decision: A, aprobada por el usuario (2026-12-28).
-Consequences: cambia CA-140.2, que no tenía filtro de idioma. La lista sigue mostrando solo las que responden.
+Consequences: cambia CA-140.2, que no tenía filtro de idioma. La lista sigue mostrando solo las que responden (cambiado por AD-226).
+Status: active
+
+## AD-226: «Descargar» muestra la lista entera y reutiliza lo que ya se sabe
+
+Date: 2026-12-29
+Context: el usuario encontró «Descargar» demasiado lento frente a «Elegir fuente». Observado en la aplicación con sus addons: a los 40 segundos el panel seguía vacío, porque escondía cada fuente hasta que respondía, esperaba a todos los addons antes de probar y repetía la búsqueda y las pruebas en cada apertura.
+Alternatives considered:
+- A) Mostrar todas, probar desde el primer addon y conservar en memoria la lista y las pruebas buenas mientras se siga en la ficha.
+- B) Seguir escondiendo las que no han respondido y solo conservar lo ya probado. La primera apertura seguiría vacía.
+- C) Guardar además los resultados en disco. Las direcciones directas caducan y las semillas cambian.
+Decision: A, aprobada por el usuario (2026-12-29).
+Consequences: «Probar más» desaparece (el usuario, 2026-12-29): quedaba tras cientos de filas y ya no hace falta para elegir. Cambia CA-140.3, CA-140.4, CA-160.4, CA-160.5 y CA-160.7, y de CA-158.1 que se espere a todos los addons, también en «Elegir fuente». Se puede elegir una fuente que después no responda: un enlace directo se comprueba al guardarlo y un torrent falla en la cola. De un torrent sin probar, el tamaño real se conoce al empezar; antes se usa el que anuncia el addon para saber si cabe. Lo conservado vale 10 minutos, el mismo plazo que una dirección ya encontrada (CA-81.1), y se pierde al salir de la ficha.
 Status: active

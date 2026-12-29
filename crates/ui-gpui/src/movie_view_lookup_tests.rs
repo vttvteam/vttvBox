@@ -29,6 +29,8 @@ struct Fakes {
     other_torrent: Mutex<bool>,
     /// Las fuentes directas entregan su principio.
     alive: Mutex<bool>,
+    /// Y son listas HLS.
+    hls: Mutex<bool>,
     /// Idioma de la pista de audio de las fuentes directas; sin él no se pueden leer.
     track: Mutex<Option<&'static str>>,
 }
@@ -156,7 +158,10 @@ impl StreamProvider for Fakes {
     }
     fn answers(&self, _: &str, _: Duration) -> Result<application::SourceProbe, StreamError> {
         match *self.alive.lock().unwrap() {
-            true => Ok(application::SourceProbe::default()),
+            true => Ok(application::SourceProbe {
+                size: Some(7),
+                hls: *self.hls.lock().unwrap(),
+            }),
             false => Err(StreamError::TimedOut),
         }
     }
@@ -291,6 +296,7 @@ fn open_on<'a>(
         other_torrent: Mutex::default(),
         // Los enlaces responden, salvo en las pruebas de la conexión, que dicen cuándo.
         alive: Mutex::new(!testing),
+        hls: Mutex::default(),
         track: Mutex::default(),
     });
     let service = ListStreams::new(
@@ -1843,4 +1849,85 @@ fn the_tracks_of_a_direct_link_tell_its_language(cx: &mut TestAppContext) {
         assert!(matches!(states[..], [checks::Check::Known(found)]
                 if found.audio == [Language::SpanishLatam]));
     });
+}
+
+/// AD-226: al pasar de reproducir a descargar no se repite lo ya pedido ni lo ya probado, salvo el
+/// addon que falló; pasado el plazo de las direcciones, se pide todo otra vez.
+#[gpui::test]
+fn the_download_panel_reuses_what_the_list_already_knows(cx: &mut TestAppContext) {
+    let mut it = open(cx, &[(0, Some(1)), (0, None)]);
+    let movie = it.page.read_with(it.cx, |page, _| page.movie.clone());
+    // Van en paralelo: cuenta cuántas veces se preguntó a cada uno.
+    let asked = |it: &Lookup<'_>| {
+        let times = |of| it.asked().iter().filter(|name| *name == of).count();
+        (times("0"), times("1"))
+    };
+    assert_eq!(asked(&it), (1, 1));
+    let close = |it: &mut Lookup<'_>| {
+        movie.update(it.cx, |movie, cx| movie.dismiss_sources(cx));
+        it.cx.run_until_parked();
+        // Lo que se repita ya no responde.
+        *it.fakes.alive.lock().unwrap() = false;
+    };
+    close(&mut it);
+    click(download::TRIGGER, it.cx);
+    it.checked();
+    assert!(it.painted("source-0-0") && it.painted("sources-sizes"));
+    assert!(!it.painted("sources-quiet"));
+    assert_eq!(asked(&it), (1, 2));
+
+    close(&mut it);
+    it.advance(601);
+    click(download::TRIGGER, it.cx);
+    it.checked();
+    assert_eq!(asked(&it), (2, 3));
+}
+
+/// CA-140.6: un enlace sin probar se comprueba al elegirlo, y una lista HLS no se guarda.
+#[gpui::test]
+fn an_untested_link_is_checked_before_downloading_it(cx: &mut TestAppContext) {
+    let it = open(cx, &[(0, Some(1))]);
+    let movie = it.page.read_with(it.cx, |page, _| page.movie.clone());
+    let service = movie.read_with(it.cx, |movie, _| movie.service.clone());
+    let size = || download::file_size(service.as_ref(), &http());
+    assert_eq!(size(), Ok(Some(7)));
+    *it.fakes.hls.lock().unwrap() = true;
+    assert!(size().unwrap_err().contains("HLS"));
+    *it.fakes.alive.lock().unwrap() = false;
+    assert_eq!(size(), Err("La fuente no responde.".into()));
+}
+
+/// CA-140.6: si el primer episodio elegido no se puede descargar, la serie no ofrece «Descargar».
+#[gpui::test]
+fn a_series_without_its_first_source_cannot_be_downloaded(cx: &mut TestAppContext) {
+    let it = open(cx, &[(0, Some(1))]);
+    let movie = it.page.read_with(it.cx, |page, _| page.movie.clone());
+    let plan = |alive: bool, focus: &str, cx: &mut VisualTestContext| {
+        *it.fakes.alive.lock().unwrap() = alive;
+        movie.update(cx, |movie, cx| {
+            movie.batch = Some(vec![episode(1, 1)]);
+            movie.checks.probes.clear();
+            movie.plan_batch(&http(), cx);
+        });
+        for _ in 0..1000 {
+            cx.run_until_parked();
+            if cx.update(|window, cx| input::is_focused(focus, window, cx)) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        focus_is(focus, cx);
+    };
+    plan(false, "batch/close", it.cx);
+    it.cx.simulate_keystrokes("enter");
+    plan(true, "batch/submit", it.cx);
+}
+
+/// CA-141.1: de un torrent sin probar, el tamaño anunciado basta para saber si cabe.
+#[test]
+fn an_untested_torrent_counts_its_announced_size() {
+    let mut stream = torrent_stream();
+    stream.size_bytes = Some(9);
+    let none = "sin servicio".to_owned();
+    assert_eq!(download::file_size(Err(&none), &stream), Ok(Some(9)));
 }

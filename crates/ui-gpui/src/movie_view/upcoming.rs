@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// Cuánto vale una dirección directa ya encontrada (CA-81.1).
-const URL_LIFE: Duration = Duration::from_secs(600);
+pub(super) const URL_LIFE: Duration = Duration::from_secs(600);
 
 /// Lo preparado para el episodio que sigue al que se ve. Soltarlo cancela la búsqueda y suelta
 /// lo abierto.

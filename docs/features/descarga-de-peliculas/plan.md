@@ -33,7 +33,7 @@ Después, el corte `descarga-de-series`, ya aprobado en líneas generales por el
 - Probar 20 torrents conecta con 20 redes aunque se descargue uno. El aviso del motor debe seguir siendo cierto.
 - Ver mientras se descarga cambia el orden de las piezas y puede alargar la descarga. Algunos MP4 llevan el índice al final y, en una fuente directa, no se abren hasta terminar.
 - Los enlaces directos pueden caducar mientras la descarga está en pausa.
-- Si no responde ninguna fuente, probar 20 tarda unos 80 segundos (5 a la vez, 20 segundos cada una), y más si son lentas.
+- Si no responde ninguna fuente, probar 20 tarda unos 80 segundos (5 a la vez, 20 segundos cada una), y más si son lentas. Desde AD-226 la lista no espera a esas pruebas.
 
 ## Autorización
 

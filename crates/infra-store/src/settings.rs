@@ -3,7 +3,8 @@
 
 use crate::SqliteStore;
 use application::{
-    DisplayMode, NavPlace, SettingsError, SettingsStore, SourcePrefs, SourceTab, VideoPath,
+    DisplayMode, HiddenGroups, NavPlace, SettingsError, SettingsStore, SourcePrefs, SourceTab,
+    VideoPath,
 };
 use domain::{Language, ProfileId};
 use rusqlite::OptionalExtension;
@@ -254,7 +255,10 @@ impl SettingsStore for SqliteStore {
         Ok(saved
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
             .filter(Value::is_object)
-            .map(|saved| SourcePrefs { tab: tab(&saved) }))
+            .map(|saved| SourcePrefs {
+                tab: tab(&saved),
+                hidden: hidden(&saved),
+            }))
     }
 
     fn set_source_prefs(
@@ -262,7 +266,7 @@ impl SettingsStore for SqliteStore {
         profile: ProfileId,
         prefs: SourcePrefs,
     ) -> Result<(), SettingsError> {
-        let value = match prefs.tab {
+        let mut value = match prefs.tab {
             None => json!({}),
             Some(SourceTab::All) => json!({ "tab": ALL }),
             // Uno solo, como lo guardaban las versiones anteriores.
@@ -274,6 +278,16 @@ impl SettingsStore for SqliteStore {
                 }
             },
         };
+        let groups = [
+            (prefs.hidden.spanish, HIDDEN_SPANISH),
+            (prefs.hidden.unknown, HIDDEN_UNKNOWN),
+        ];
+        let hidden: Vec<_> = (groups.iter())
+            .filter_map(|&(on, group)| on.then_some(group))
+            .collect();
+        if !hidden.is_empty() {
+            value["hidden"] = json!(hidden);
+        }
         let saved = self
             .conn()
             .map_err(error)?
@@ -286,6 +300,21 @@ impl SettingsStore for SqliteStore {
             return Err(error("el perfil no existe"));
         }
         Ok(())
+    }
+}
+
+/// Los nombres de los grupos ocultos dentro de `hidden`.
+const HIDDEN_SPANISH: &str = "es";
+const HIDDEN_UNKNOWN: &str = "unknown";
+
+fn hidden(saved: &Value) -> HiddenGroups {
+    let has = |group| {
+        (saved["hidden"].as_array())
+            .is_some_and(|groups| groups.iter().any(|of| of.as_str() == Some(group)))
+    };
+    HiddenGroups {
+        spanish: has(HIDDEN_SPANISH),
+        unknown: has(HIDDEN_UNKNOWN),
     }
 }
 
@@ -454,10 +483,27 @@ mod tests {
             let french = SourceTab::language(Language::Other(*b"fra"));
             let two = french.toggled(Language::Japanese);
             for tab in [None, Some(SourceTab::All), Some(two), Some(french.clone())] {
-                let prefs = SourcePrefs { tab };
+                let prefs = SourcePrefs {
+                    tab,
+                    ..SourcePrefs::default()
+                };
                 store.set_source_prefs(ana, prefs.clone()).unwrap();
                 assert_eq!(store.source_prefs(ana), Ok(Some(prefs)));
             }
+            // CA-168.5: los grupos ocultos, también sin idiomas guardados.
+            for (spanish, unknown) in [(true, false), (false, true), (true, true)] {
+                let prefs = SourcePrefs {
+                    tab: None,
+                    hidden: HiddenGroups { spanish, unknown },
+                };
+                store.set_source_prefs(ana, prefs.clone()).unwrap();
+                assert_eq!(store.source_prefs(ana), Ok(Some(prefs)));
+            }
+            let prefs = SourcePrefs {
+                tab: Some(french.clone()),
+                ..SourcePrefs::default()
+            };
+            store.set_source_prefs(ana, prefs).unwrap();
             assert_eq!(store.source_prefs(luis), Ok(None), "cada perfil, el suyo");
             drop(profiles);
             drop(store);
@@ -465,7 +511,10 @@ mod tests {
             let store = SqliteStore::open(path).unwrap();
             assert_eq!(
                 store.source_prefs(ana),
-                Ok(Some(SourcePrefs { tab: Some(french) }))
+                Ok(Some(SourcePrefs {
+                    tab: Some(french),
+                    ..SourcePrefs::default()
+                }))
             );
             let gone = ProfileId(99);
             assert!(store.source_prefs(gone).is_err());
@@ -492,6 +541,7 @@ mod tests {
         let tab = |language| {
             Some(SourcePrefs {
                 tab: Some(SourceTab::language(language)),
+                ..SourcePrefs::default()
             })
         };
         let none = Some(SourcePrefs::default());
@@ -511,6 +561,7 @@ mod tests {
                 r#"{"tab":"all"}"#,
                 Some(SourcePrefs {
                     tab: Some(SourceTab::All),
+                    ..SourcePrefs::default()
                 }),
             ),
             ("{", None),

@@ -2,7 +2,7 @@
 //! se buscan las de los demás, se dice cuánto suman y se añaden juntos.
 
 use super::checks::LinkKey;
-use super::download::{DownloadCard, Downloads, why_not};
+use super::download::{DownloadCard, Downloads, file_size, why_not};
 use super::{MovieView, StreamsState};
 use crate::input::{self, Spot, actions::GoBack};
 use crate::screens::sources::video_size;
@@ -64,7 +64,8 @@ impl MovieView {
             return;
         };
         let probe = self.checks.probes.get(&LinkKey::from(&stream.source));
-        let chosen = PlannedEpisode {
+        let probed = probe.is_some();
+        let mut chosen = PlannedEpisode {
             episode: first.clone(),
             stream: stream.clone(),
             size: probe.and_then(|probe| probe.size),
@@ -73,7 +74,7 @@ impl MovieView {
         let stop = Arc::new(AtomicBool::new(false));
         self.planning = Some(Planning {
             total: rest.len() + 1,
-            done: 1,
+            done: usize::from(probed),
             size: chosen.size.unwrap_or(0),
             step: Step::Searching,
             busy: false,
@@ -88,12 +89,24 @@ impl MovieView {
         let spawned = std::thread::Builder::new()
             .name("series-plan".into())
             .spawn(move || {
+                if !probed {
+                    match file_size(Ok(&service), &chosen.stream) {
+                        Ok(size) => {
+                            chosen.size = size;
+                            let _ = each.unbounded_send(size);
+                        }
+                        Err(why) => {
+                            send.send((SeriesPlan::default(), Some(why))).ok();
+                            return;
+                        }
+                    }
+                }
                 let torrents = torrents.as_ref();
                 let plan = plan_series(&service, torrents, &series, chosen, &rest, &flag, |size| {
                     // Falla solo si ya se cerró el diálogo.
                     let _ = each.unbounded_send(size);
                 });
-                send.send(plan).ok();
+                send.send((plan, None)).ok();
             });
         if let Err(error) = spawned {
             tracing::warn!(%error, "no se pudo preparar la descarga de una serie");
@@ -112,7 +125,7 @@ impl MovieView {
                 }
             }
             let (plan, error) = match plan.await {
-                Ok(plan) => (plan, None),
+                Ok(plan) => plan,
                 // El hilo no llegó a empezar o se cayó.
                 Err(_) => {
                     let why = "No se pudieron buscar las fuentes. Inténtalo de nuevo.";
@@ -123,8 +136,12 @@ impl MovieView {
                 let Some(planning) = view.planning_of(&stop) else {
                     return;
                 };
+                let next = match plan.found.is_empty() {
+                    true => "batch/close",
+                    false => "batch/submit",
+                };
                 planning.step = Step::Ready(plan, error);
-                input::refocus("batch/submit", cx);
+                input::refocus(next, cx);
                 cx.notify();
             })
             .ok();
@@ -316,8 +333,12 @@ impl MovieView {
                 if !other.is_empty() {
                     warnings.push(format!("En otro idioma: {}.", names(other.into_iter())));
                 }
-                (failure, ready) = (error.clone(), true);
-                "¿Descargar la serie?"
+                // Sin ningún episodio no hay nada que añadir.
+                (failure, ready) = (error.clone(), !plan.found.is_empty());
+                match ready {
+                    true => "¿Descargar la serie?",
+                    false => "No se puede descargar",
+                }
             }
             Step::Added(added) => {
                 lines.push(format!(

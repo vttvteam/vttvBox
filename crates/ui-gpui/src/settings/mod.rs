@@ -252,6 +252,19 @@ pub(crate) fn switch<V: 'static>(
     cx: &mut Context<V>,
     choose: impl Fn(&mut V, bool, &mut Context<V>) + 'static,
 ) -> Stateful<Div> {
+    switch_at(Spot::new(key), key, name, label, on, cx, choose)
+}
+
+/// Como `switch`, con el foco que le toca a `spot`: para el que va dentro de un diálogo.
+pub(crate) fn switch_at<V: 'static>(
+    spot: Spot,
+    key: &'static str,
+    name: &'static str,
+    label: Div,
+    on: bool,
+    cx: &mut Context<V>,
+    choose: impl Fn(&mut V, bool, &mut Context<V>) + 'static,
+) -> Stateful<Div> {
     let knob = div().size(rems(1.125)).rounded_full().bg(if on {
         theme::on_ivory()
     } else {
@@ -271,6 +284,7 @@ pub(crate) fn switch<V: 'static>(
     input::clickable(
         div()
             .id(key)
+            .debug_selector(move || key.into())
             .role(Role::Switch)
             .aria_label(name)
             .aria_toggled(if on { Toggled::True } else { Toggled::False })
@@ -287,7 +301,7 @@ pub(crate) fn switch<V: 'static>(
             .cursor_pointer()
             .child(label)
             .child(track),
-        Spot::new(key),
+        spot,
         cx,
         move |view, _: &ClickEvent, _, cx| choose(view, !on, cx),
     )

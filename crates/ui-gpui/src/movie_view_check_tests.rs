@@ -661,8 +661,8 @@ fn direct_links_do_not_use_up_the_attempts(cx: &mut TestAppContext) {
     assert_eq!(t.tested(10), hashes("abcdefghij"));
 }
 
-/// CA-158.3: con «Latino» elegido, un «español» con muchas semillas va antes que un «Latino» con
-/// pocas, y las que declaran 0, al final. Entre ellas, las filas conservan su orden.
+/// CA-158.3 y CA-168.3: con «Latino» elegido, un «español» sin precisar con muchas semillas no se
+/// prueba antes que un «Latino» con pocas, y las que declaran 0 van al final.
 #[gpui::test]
 fn the_best_seeded_of_the_chosen_language_are_tested_first(cx: &mut TestAppContext) {
     let mut t = testing(cx);
@@ -671,7 +671,7 @@ fn the_best_seeded_of_the_chosen_language_are_tested_first(cx: &mut TestAppConte
     streams.push(source('m', "👤 258 Spanish"));
     streams.push(source('n', "👤 900 English"));
     t.open(LATINO, streams);
-    assert_eq!(t.tested(5), hashes("abcdm"));
+    assert_eq!(t.tested(5), hashes("abcde"));
     above("source-0-1", "source-0-6", t.cx);
 }
 
@@ -956,25 +956,25 @@ fn open_download(t: &mut Checks<'_>, streams: Vec<Stream>) {
     t.arrive(streams);
 }
 
-/// CA-140.2 y CA-140.3: solo salen las que responden, de cualquier idioma, y sin el ajuste de
-/// probar encendido. Elegir una no reproduce.
+/// CA-140.3: salen todas desde el principio, también sin el ajuste de probar encendido; la que no
+/// responde va al final. Elegir una sin esperar su prueba no reproduce: pregunta dónde se guarda.
 #[gpui::test]
-fn only_the_sources_that_answer_can_be_downloaded(cx: &mut TestAppContext) {
+fn every_source_can_be_downloaded_without_waiting_for_its_test(cx: &mut TestAppContext) {
     let mut t = setup(cx, true);
     open_download(
         &mut t,
         vec![source('a', "👤 9 English"), source('b', "👤 5 Latino")],
     );
     assert_eq!(t.tested(2), hashes("ab"));
-    assert!(!t.painted("source-0-0") && !t.painted("source-0-1"));
-    assert!(!t.painted("sources-tabs"));
-    t.answer('b', Err(TorrentError::NotFound));
-    t.answer('a', Ok(&["eng"]));
-    assert!(t.painted("source-0-0") && t.painted("source-size-0-0"));
-    assert!(!t.painted("source-0-1"));
-    assert!(t.engine.asked.lock().unwrap().is_empty());
+    assert!(t.painted("source-0-0") && t.painted("source-0-1"));
     click("sources/row/0-0", t.cx);
     assert!(!t.played());
+    assert!(t.movie.read_with(t.cx, |movie, _| movie.saving.is_some()));
+    t.answer('b', Err(TorrentError::NotFound));
+    t.answer('a', Ok(&["eng"]));
+    above("source-0-0", "sources-quiet", t.cx);
+    above("sources-quiet", "source-0-1", t.cx);
+    assert!(t.engine.asked.lock().unwrap().is_empty());
 }
 
 /// CA-140.2: la del idioma preferente va primero aunque sea más lenta, y no falta ninguna.
@@ -1003,20 +1003,16 @@ fn silent(t: &mut Checks<'_>, count: u32) -> Vec<Stream> {
         .collect()
 }
 
-/// CA-160.5: como al reproducir, hasta 40 intentos, y «Probar más» sigue con las demás.
+/// CA-160.5: como al reproducir, hasta 40 intentos.
 #[gpui::test]
-fn downloads_stop_after_forty_attempts_and_go_on_when_asked(cx: &mut TestAppContext) {
+fn downloads_stop_after_forty_attempts(cx: &mut TestAppContext) {
     let mut t = setup(cx, true);
     let streams = silent(&mut t, 45);
     open_download(&mut t, streams);
     assert_eq!(t.tested(40).len(), 40);
-    t.until("Probar más", |t| t.painted("sources-more"));
-    click(download::MORE, t.cx);
-    assert_eq!(t.tested(45).len(), 45);
-    t.until("Reintentar", |t| !t.painted("sources-more"));
 }
 
-/// CA-160.5: con las elegidas ya no se prueba ninguna más; «Probar más» pide otras tantas.
+/// CA-160.5: con las elegidas ya no se prueba ninguna más.
 #[gpui::test]
 fn downloads_test_until_the_chosen_number_answers(cx: &mut TestAppContext) {
     let mut t = setup(cx, true);
@@ -1026,71 +1022,6 @@ fn downloads_test_until_the_chosen_number_answers(cx: &mut TestAppContext) {
     t.answer('a', Ok(&["eng"]));
     t.answer('b', Ok(&["eng"]));
     assert_eq!(t.tested(2), hashes("ab"));
-    t.until("Probar más", |t| t.painted("sources-more"));
-    click(download::MORE, t.cx);
-    assert_eq!(t.tested(4), hashes("abcd"));
-}
-
-/// CA-160.5: «Probar más» se ve entero al llegar con el teclado, también con los títulos de grupo.
-#[gpui::test]
-fn the_button_for_more_is_scrolled_into_view(cx: &mut TestAppContext) {
-    let mut t = setup(cx, true);
-    t.cx.update(|_, cx| cx.set_global(crate::screens::library::TestCount(12)));
-    let mut streams = twelve();
-    streams[0] = source('a', "👤 120 Latino");
-    streams.extend("mnop".chars().map(|of| source(of, "👤 1")));
-    open_download(&mut t, streams);
-    t.movie.update(t.cx, |movie, cx| {
-        movie.tab = Some(SourceTab::Languages(vec![Language::SpanishLatam]));
-        movie.auto_test(cx);
-        cx.notify();
-    });
-    for of in "abcdefghijkl".chars() {
-        t.answer(of, Ok(&[]));
-    }
-    t.until("Probar más", |t| t.painted("sources-more"));
-    assert!(t.painted("sources-unknown"));
-    t.cx.simulate_resize(gpui::size(px(1280.), px(480.)));
-    t.cx.run_until_parked();
-    for _ in 0..12 {
-        t.cx.simulate_keystrokes("down");
-        t.cx.run_until_parked();
-    }
-    focus_is(download::MORE, t.cx);
-    let list = t.cx.debug_bounds("sources-list").unwrap();
-    let more = t.cx.debug_bounds("sources-untested").unwrap();
-    assert!(more.bottom() <= list.bottom() + px(1.), "{more:?} {list:?}");
-}
-
-/// CA-160.5: cada tanda tiene 40 intentos, aunque ya hayan respondido muchas.
-#[gpui::test]
-fn each_batch_has_its_own_forty_attempts(cx: &mut TestAppContext) {
-    let mut t = setup(cx, true);
-    t.cx.update(|_, cx| cx.set_global(crate::screens::library::TestCount(12)));
-    let mut streams = twelve();
-    streams.extend(silent(&mut t, 60));
-    open_download(&mut t, streams);
-    for of in "abcdefghijkl".chars() {
-        t.answer(of, Ok(&["eng"]));
-    }
-    t.until("Probar más", |t| t.painted("sources-more"));
-    click(download::MORE, t.cx);
-    assert_eq!(t.tested(12 + 40).len(), 12 + 40);
-}
-
-/// CA-160.5: con los primeros enlaces directos ya probados, «Probar más» llega a los siguientes.
-#[test]
-fn another_batch_reaches_the_next_direct_links() {
-    let sources: Vec<_> = (0..60)
-        .map(|n| StreamSource::Url(format!("https://example.invalid/{n}")))
-        .collect();
-    let mut checks = checks::Checks::for_test(sources.clone());
-    for source in &sources[..40] {
-        checks.links.insert(source.into(), checks::Link::Silent);
-    }
-    assert_eq!(checks.pending(), 0);
-    checks.another_batch(10);
-    assert_eq!(checks.pending(), 20);
 }
 
 /// CA-158.1: los torrents no esperan turno tras los enlaces directos.
@@ -1186,12 +1117,12 @@ fn the_download_lead_takes_the_first_one_at_the_end(cx: &mut TestAppContext) {
 }
 
 /// CA-160.1, CA-160.3 y CA-160.7: los filtros son los de «Elegir fuente», no se guardan en el
-/// perfil, y si ocultan todas se sigue pudiendo probar más.
+/// perfil, y si ocultan todas se dice.
 #[gpui::test]
 fn download_filters_last_until_the_panel_closes(cx: &mut TestAppContext) {
     let mut t = setup(cx, true);
     t.cx.update(|_, cx| cx.set_global(crate::screens::library::TestCount(2)));
-    let streams = ["👤 9 1080p English", "👤 8 720p English", "👤 7"];
+    let streams = ["👤 9 1080p English", "👤 8 720p English", "👤 7 English"];
     let streams = "abc".chars().zip(streams);
     open_download(&mut t, streams.map(|(of, text)| source(of, text)).collect());
     assert!(t.painted("sources-filters-open"));
@@ -1212,7 +1143,7 @@ fn download_filters_last_until_the_panel_closes(cx: &mut TestAppContext) {
         cx.notify();
     });
     t.cx.run_until_parked();
-    assert!(t.painted("sources-nothing-matches") && t.painted("sources-status"));
+    assert!(t.painted("sources-nothing-matches"));
     click("sources/filters/show-all", t.cx);
     assert!(t.painted("source-0-0") && t.painted("source-0-1"));
 }
@@ -1288,7 +1219,7 @@ fn hls_sources_are_left_out_and_counted(cx: &mut TestAppContext) {
     assert!(!t.painted("source-0-0") && t.painted("sources-hls"));
 }
 
-/// CA-158.8: las que se prueban van antes que las que no, aunque estén más abajo en la lista.
+/// CA-168.3: las del primer grupo se prueban y van antes, aunque otras tengan más semillas.
 #[gpui::test]
 fn sources_being_tested_go_before_the_rest(cx: &mut TestAppContext) {
     let mut t = testing(cx);
@@ -1296,7 +1227,260 @@ fn sources_being_tested_go_before_the_rest(cx: &mut TestAppContext) {
     let mut streams: Vec<_> = "abc".chars().map(|of| source(of, "👤 3 Latino")).collect();
     streams.extend("mn".chars().map(|of| source(of, "👤 258 Spanish")));
     t.open(LATINO, streams);
-    assert_eq!(t.tested(2), hashes("mn"));
-    assert!(t.painted("source-loading-response-0-4"));
-    above("source-0-4", "source-0-0", t.cx);
+    assert_eq!(t.tested(2), hashes("ab"));
+    assert!(t.painted("source-loading-response-0-0"));
+    above("source-0-0", "source-0-4", t.cx);
+}
+
+/// Entra con latino y, detrás, inglés.
+fn latino_and_english(t: &mut Checks<'_>) {
+    let preferences = domain::Preferences {
+        audio: Some(domain::AudioPreference::Language(Language::SpanishLatam)),
+        additional: vec![domain::AudioPriority {
+            audio: domain::AudioPreference::Language(Language::English),
+            subtitles: None,
+            alternative: None,
+        }],
+        ..Default::default()
+    };
+    prefers(preferences, t.cx);
+}
+
+/// Si la fila señalada es `row`.
+fn lit_row(t: &mut Checks<'_>, row: &'static str) -> bool {
+    let mark = t.cx.debug_bounds("sources-lit").unwrap().center();
+    t.cx.debug_bounds(row).unwrap().contains(&mark)
+}
+
+/// CA-168.2 y CA-168.3: un «español» sin precisar que responde antes ni se mezcla ni se propone.
+#[gpui::test]
+fn a_fast_plain_spanish_is_neither_mixed_nor_proposed(cx: &mut TestAppContext) {
+    let mut t = testing(cx);
+    t.open(
+        LATINO,
+        vec![source('f', "👤 90 Spanish"), source('a', "👤 5 Latino")],
+    );
+    t.tested(2);
+    t.answer('f', Ok(&["spa"]));
+    t.answer('a', Ok(&["es-419"]));
+    above("source-0-1", "sources-vague", t.cx);
+    above("sources-vague", "source-0-0", t.cx);
+    assert!(lit_row(&mut t, "source-0-1"));
+}
+
+/// CA-168.6: su idioma se sigue comprobando y, si es uno elegido, pasa al primer grupo.
+#[gpui::test]
+fn a_checked_plain_spanish_moves_to_the_first_group(cx: &mut TestAppContext) {
+    let mut t = testing(cx);
+    t.open(
+        LATINO,
+        vec![source('f', "👤 90 Spanish"), source('a', "👤 5 Latino")],
+    );
+    assert!(t.painted("sources-vague"));
+    t.tested(2);
+    t.answer('f', Ok(&["es-419"]));
+    assert!(!t.painted("sources-vague"));
+    assert!(t.painted("source-0-0"));
+}
+
+/// CA-168.6: las ocultas no se prueban solas y, al ocultarlas, las que esperaban se cancelan.
+#[gpui::test]
+fn hidden_sources_are_not_tested(cx: &mut TestAppContext) {
+    let mut t = testing(cx);
+    speaks(LATINO, t.cx);
+    click(sources::TRIGGER, t.cx);
+    t.movie.update(t.cx, |movie, _| movie.hidden.spanish = true);
+    t.arrive(vec![
+        source('f', "👤 90 Spanish"),
+        source('a', "👤 5 Latino"),
+    ]);
+    assert_eq!(t.tested(1), hashes("a"));
+}
+
+/// CA-167.2: siguiendo el perfil, la rapidez no pasa por delante del idioma.
+#[gpui::test]
+fn a_faster_second_language_does_not_go_first(cx: &mut TestAppContext) {
+    let mut t = testing(cx);
+    latino_and_english(&mut t);
+    click(sources::TRIGGER, t.cx);
+    t.arrive(vec![
+        source('f', "👤 90 English"),
+        source('a', "👤 5 Latino"),
+    ]);
+    t.tested(2);
+    t.answer('f', Ok(&["eng"]));
+    t.answer('a', Ok(&["es-419"]));
+    above("source-0-1", "source-0-0", t.cx);
+    assert!(lit_row(&mut t, "source-0-1"));
+}
+
+/// CA-167.6: al descargar van primero los del perfil, en su orden, aunque otro responda antes, y
+/// el interruptor empieza apagado.
+#[gpui::test]
+fn downloads_follow_the_order_of_the_profile(cx: &mut TestAppContext) {
+    let mut t = setup(cx, true);
+    latino_and_english(&mut t);
+    click(download::TRIGGER, t.cx);
+    t.arrive(vec![
+        source('f', "👤 90 English"),
+        source('a', "👤 5 Latino"),
+        source('c', "👤 4 French"),
+    ]);
+    t.tested(3);
+    t.answer('c', Ok(&["fra"]));
+    // La propuesta se pone con la primera preferida que responde y ya no cambia (CA-160.6).
+    t.answer('a', Ok(&["es-419"]));
+    t.answer('f', Ok(&["eng"]));
+    above("source-0-1", "source-0-0", t.cx);
+    above("source-0-0", "source-0-2", t.cx);
+    click(sources::FILTERS, t.cx);
+    let follows = t.movie.read_with(t.cx, |movie, _| {
+        movie.filtering.as_ref().map(|draft| draft.follows)
+    });
+    assert_eq!(follows, Some(false));
+}
+
+/// CA-168.3: un enlace directo en «español» sin precisar que responde no evita que se pruebe el
+/// latino, ni se propone por delante.
+#[gpui::test]
+fn a_plain_spanish_link_does_not_stand_in_for_latino(cx: &mut TestAppContext) {
+    let mut t = testing(cx);
+    t.cx.update(|_, cx| cx.set_global(crate::screens::library::TestCount(1)));
+    let mut link = stream(StreamSource::Url("https://example.invalid/1".into()));
+    link.description = "Spanish".into();
+    let alive = checks::Link::Alive(Duration::from_millis(50));
+    let key = checks::LinkKey::from(&link.source);
+    speaks(LATINO, t.cx);
+    click(sources::TRIGGER, t.cx);
+    t.movie.update(t.cx, |movie, _| {
+        movie.checks.links.insert(key, alive);
+    });
+    t.arrive(vec![link, source('a', "👤 5 Latino")]);
+    assert_eq!(t.tested(1), hashes("a"));
+    assert!(lit_row(&mut t, "source-0-1"));
+    t.answer('a', Ok(&["es-419"]));
+    assert!(lit_row(&mut t, "source-0-1"));
+}
+
+/// CA-168.6: una oculta que resulta ser latina entra en la lista y se prueba.
+#[gpui::test]
+fn a_hidden_source_found_to_be_latino_is_tested(cx: &mut TestAppContext) {
+    let mut t = testing(cx);
+    speaks(LATINO, t.cx);
+    click(sources::TRIGGER, t.cx);
+    t.movie.update(t.cx, |movie, _| movie.hidden.spanish = true);
+    t.arrive(vec![
+        source('f', "👤 90 Spanish"),
+        source('a', "👤 5 Latino"),
+    ]);
+    assert_eq!(t.tested(1), hashes("a"));
+    // Al terminar la prueba, se comprueba el idioma de la oculta.
+    t.answer('a', Err(TorrentError::NotFound));
+    t.answer('f', Ok(&["es-419"]));
+    assert_eq!(t.tested(2), hashes("af"));
+    assert!(t.painted("source-0-0"));
+}
+
+/// CA-122.3 y CA-167.2: la más rápida lo dice aunque la propuesta sea de un idioma anterior.
+#[gpui::test]
+fn the_fastest_is_named_even_if_another_language_goes_first(cx: &mut TestAppContext) {
+    let mut t = testing(cx);
+    latino_and_english(&mut t);
+    click(sources::TRIGGER, t.cx);
+    t.arrive(vec![
+        source('f', "👤 90 English"),
+        source('a', "👤 5 Latino"),
+    ]);
+    t.tested(2);
+    t.answer('f', Ok(&["eng"]));
+    t.answer('a', Ok(&["es-419"]));
+    let table = t.movie.update(t.cx, |movie, cx| {
+        let key = movie.table_key(cx);
+        let StreamsState::Ready(found) = &mut movie.streams else {
+            panic!("sin fuentes");
+        };
+        found.table(key, &movie.checks)
+    });
+    let fastest: Vec<_> = (table.rows.iter().filter(|row| row.fastest))
+        .map(|row| row.id)
+        .collect();
+    assert_eq!(fastest, [(0, 0)]);
+    assert_eq!(table.lead, Some(("Primera de la lista", (0, 1))));
+}
+
+/// CA-161.1: si la propuesta cambia sin que se mueva ninguna fila, el foco va con ella.
+#[gpui::test]
+fn the_focus_follows_a_proposal_that_moves_no_rows(cx: &mut TestAppContext) {
+    let t = setup(cx, true);
+    speaks(LATINO, t.cx);
+    click(sources::TRIGGER, t.cx);
+    let streams = vec![source('a', "👤 0 Latino"), source('f', "👤 90 Spanish")];
+    t.movie.update(t.cx, |movie, cx| {
+        let addon = |name: &str| AddonStreams {
+            addon: name.into(),
+            result: Ok(vec![]),
+        };
+        movie.streams = report(vec![addon("Uno"), addon("Dos")]);
+        movie.unanswered = vec![0, 1];
+        movie.answered(0, Ok(streams), cx);
+    });
+    t.cx.run_until_parked();
+    focus_is("sources/row/0-0", t.cx);
+    t.movie
+        .update(t.cx, |movie, cx| movie.answered(1, Ok(vec![]), cx));
+    t.cx.run_until_parked();
+    focus_is("sources/row/0-1", t.cx);
+}
+
+/// CA-167.2: un enlace directo en el segundo idioma del perfil no evita que se pruebe el primero.
+#[gpui::test]
+fn a_link_in_the_second_language_does_not_stand_in_for_the_first(cx: &mut TestAppContext) {
+    let mut t = testing(cx);
+    t.cx.update(|_, cx| cx.set_global(crate::screens::library::TestCount(1)));
+    latino_and_english(&mut t);
+    click(sources::TRIGGER, t.cx);
+    let mut link = stream(StreamSource::Url("https://example.invalid/1".into()));
+    link.description = "English".into();
+    let alive = checks::Link::Alive(Duration::from_millis(50));
+    let key = checks::LinkKey::from(&link.source);
+    t.movie.update(t.cx, |movie, _| {
+        movie.checks.links.insert(key, alive);
+    });
+    t.arrive(vec![link, source('a', "👤 5 Latino")]);
+    assert_eq!(t.tested(1), hashes("a"));
+}
+
+/// CA-158.1: las pruebas empiezan con el primer addon que responde, sin esperar a los demás.
+#[gpui::test]
+fn a_slow_addon_does_not_hold_the_tests(cx: &mut TestAppContext) {
+    let mut t = testing(cx);
+    click(sources::TRIGGER, t.cx);
+    t.movie.update(t.cx, |movie, cx| {
+        let addon = |name: &str| AddonStreams {
+            addon: name.into(),
+            result: Ok(vec![]),
+        };
+        movie.streams = report(vec![addon("Uno"), addon("Dos")]);
+        movie.unanswered = vec![0, 1];
+        movie.answered(0, Ok(vec![source('a', "👤 9")]), cx);
+    });
+    assert_eq!(t.tested(1), hashes("a"));
+    t.movie.update(t.cx, |movie, cx| {
+        movie.answered(1, Ok(vec![source('b', "👤 5")]), cx);
+    });
+    assert_eq!(t.tested(2), hashes("ab"));
+}
+
+/// CA-140.7: elegir un torrent con el motor apagado pide encenderlo y sigue con la descarga.
+#[gpui::test]
+fn choosing_a_torrent_to_download_asks_for_the_engine(cx: &mut TestAppContext) {
+    let mut t = setup(cx, false);
+    open_download(&mut t, vec![source('a', "👤 9")]);
+    click("sources/row/0-0", t.cx);
+    let saving = |t: &mut Checks<'_>| t.movie.read_with(t.cx, |movie, _| movie.saving.is_some());
+    assert!(!saving(&mut t) && !t.engine.is_on());
+    let panel = t.movie.read_with(t.cx, |movie, _| movie.torrents.clone());
+    panel.update(t.cx, |panel, cx| panel.accept(cx));
+    t.cx.run_until_parked();
+    assert!(saving(&mut t) && !t.played());
 }

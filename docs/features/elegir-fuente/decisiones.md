@@ -112,4 +112,15 @@ Alternatives considered:
 - B) La insignia «ES» de AD-218. El usuario la descartó al unir los cambios.
 Decision: A, elegida por el usuario (2026-12-29).
 Consequences: sustituye a AD-218 en el dibujo. Lo que AD-218 dice del pie sigue igual: un solo aviso, que cede ante la fuente recordada. La nota dice «castellano», aunque la opción se llama «España» (AD-111).
+Status: superseded by AD-225
+
+## AD-225: Vuelve la insignia «ES»
+
+Date: 2026-12-29
+Context: con la bandera partida (AD-222), el usuario tomó por castellanas las fuentes que solo dicen «español», porque lleva los colores de España. AD-222 la recuperó al unir dos cambios, después de que él aprobara la insignia (AD-218).
+Alternatives considered:
+- A) La insignia «ES» de AD-218, con la nota «Puede ser latino o castellano».
+- B) Seguir con la bandera partida. Es la que causó la confusión.
+Decision: A, aprobada por el usuario sobre maqueta (2026-12-29).
+Consequences: sustituye a AD-222 en el dibujo; la nota no cambia. Quien pidió la bandera partida tiene que saberlo antes de volver a cambiarla.
 Status: active

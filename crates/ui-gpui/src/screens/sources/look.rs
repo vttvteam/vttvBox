@@ -272,6 +272,39 @@ pub(super) fn group(text: &'static str) -> Div {
         .child(text)
 }
 
+/// El título de un grupo que se puede ocultar (CA-168.4), con cuántas fuentes tiene.
+pub(super) fn fold(
+    id: SharedString,
+    text: &'static str,
+    count: usize,
+    open: bool,
+) -> Stateful<Div> {
+    let chevron = if open {
+        icon::CHEVRON_DOWN
+    } else {
+        icon::CHEVRON_RIGHT
+    };
+    theme::pointer(group(text).id(id))
+        // Alto como una fila, con el texto centrado en su fondo.
+        .h(rems(super::ROW))
+        .py_0()
+        .flex()
+        .items_center()
+        .gap_2()
+        .rounded(px(10.))
+        .child(
+            div()
+                .font_weight(FontWeight::NORMAL)
+                .text_color(theme::text_secondary())
+                .child(count.to_string()),
+        )
+        .child(
+            div()
+                .ml_auto()
+                .child(glyph(chevron, theme::text_secondary())),
+        )
+}
+
 /// El centro del panel cuando no hay ninguna fuente.
 pub(super) fn empty(
     mascot: impl IntoElement,

@@ -1,20 +1,20 @@
-//! Elegir qué fuente se descarga (HU-140), en el diálogo de fuentes con solo las que responden, y
+//! Elegir qué fuente se descarga (HU-140), en el diálogo de fuentes, y
 //! dónde se guarda (HU-141).
 
 use super::checks::LinkKey;
 use super::{MovieView, Step as Next, Switch, Watch};
 use crate::input::{self, Spot, actions::GoBack};
-use crate::screens::library::{ActiveLibrary, TestCount};
+use crate::screens::library::ActiveLibrary;
 use crate::screens::sources::{StreamsState, video_size};
 use crate::theme;
 use crate::widgets::button::{button, icon_button, plain_button};
 use crate::widgets::collection_name::{card, scrim};
 use crate::widgets::icon;
 use application::{
-    DownloadError, DownloadState, DownloadedEpisode, Extras, ManageDownloads, ManageStorage,
-    NewDownload, SavedTitle,
+    DownloadError, DownloadState, DownloadedEpisode, Extras, ListStreams, ManageDownloads,
+    ManageStorage, NewDownload, SavedTitle,
 };
-use domain::{Episode, Stream, Title};
+use domain::{Episode, Stream, StreamSource, Title};
 use gpui::{
     AnyElement, App, Context, Div, FontWeight, Global, Image, PathPromptOptions, Window, div,
     prelude::*,
@@ -101,6 +101,8 @@ const WHERE: &str = "download-where";
 pub(crate) struct Saving {
     stream: Stream,
     size: Option<u64>,
+    /// Ya se sabe que responde y no es HLS.
+    probed: bool,
     step: Step,
 }
 
@@ -136,16 +138,6 @@ impl MovieView {
         self.show_sources(cx);
     }
 
-    /// Prueba otra tanda (CA-160.5).
-    pub(crate) fn test_more(&mut self, cx: &mut Context<Self>) {
-        self.checks.another_batch(TestCount::get(cx) as usize);
-        self.streams.forget();
-        // El botón desaparece mientras se prueban.
-        input::refocus("sources/close", cx);
-        self.auto_test(cx);
-        cx.notify();
-    }
-
     /// Pide encender el motor sin elegir ninguna fuente, con el aviso de siempre (CA-140.7).
     pub(crate) fn ask_engine(&mut self, cx: &mut Context<Self>) {
         self.torrents.update(cx, |panel, cx| panel.ask(cx));
@@ -161,6 +153,12 @@ impl MovieView {
         if self.download.is_none() {
             return self.play(stream, window, cx);
         }
+        self.waiting = None;
+        // Encenderlo sigue con la elegida, como al reproducir (CA-08.3).
+        if matches!(stream.source, StreamSource::Torrent(_)) && self.torrents_on(cx).is_none() {
+            self.waiting = Some(stream.clone());
+            return self.ask_engine(cx);
+        }
         if self.batch.is_some() {
             return self.plan_batch(stream, cx);
         }
@@ -168,6 +166,7 @@ impl MovieView {
         self.saving = Some(Saving {
             stream: stream.clone(),
             size: probe.and_then(|probe| probe.size),
+            probed: probe.is_some(),
             step: Step::Asking(None),
         });
         input::open_dialog(WHERE, cx);
@@ -229,7 +228,7 @@ impl MovieView {
         let title = self.watch.title();
         // Desde la biblioteca el título llega sin año: lo dice su ficha.
         let sheet = self.detail.details().and_then(|details| details.title.year);
-        let new = NewDownload {
+        let mut new = NewDownload {
             imdb: imdb.to_owned(),
             title: SavedTitle::from(title),
             episode: None,
@@ -238,11 +237,21 @@ impl MovieView {
             source: saving.stream.source.clone(),
             folder,
         };
+        let (stream, probed) = (saving.stream.clone(), saving.probed);
+        let service = self.service.clone();
         self.saving_step(Step::Busy, cx);
         cx.spawn(async move |this, cx| {
             let added = cx
                 .background_executor()
-                .spawn(async move { downloads.add(&new) })
+                .spawn(async move {
+                    if !probed {
+                        new.size = file_size(service.as_ref(), &stream)?;
+                    }
+                    downloads.add(&new).map_err(|error| {
+                        tracing::warn!(%error, "no se pudo añadir una descarga");
+                        why_not(&error)
+                    })
+                })
                 .await;
             this.update(cx, |view, cx| {
                 let step = match added {
@@ -250,10 +259,7 @@ impl MovieView {
                         view.keep_extras(id, cx);
                         Step::Added
                     }
-                    Err(error) => {
-                        tracing::warn!(%error, "no se pudo añadir una descarga");
-                        Step::Asking(Some(why_not(&error)))
-                    }
+                    Err(why) => Step::Asking(Some(why)),
                 };
                 view.saving_step(step, cx);
             })
@@ -519,6 +525,25 @@ pub(crate) fn listed(of: &DownloadedEpisode) -> Episode {
     }
 }
 
+/// Comprueba un enlace directo sin probar antes de descargarlo y da su tamaño; una lista HLS se
+/// guardaría como si fuera el vídeo (CA-140.6). De un torrent da el tamaño anunciado, para saber si
+/// cabe; al empezar, el motor pone el real. Bloquea.
+pub(super) fn file_size(
+    service: Result<&ListStreams, &String>,
+    stream: &Stream,
+) -> Result<Option<u64>, String> {
+    let StreamSource::Url(url) = &stream.source else {
+        return Ok(stream.size());
+    };
+    match service.map(|service| service.answers(url, stream.size())) {
+        Ok(Ok((_, probe))) if probe.hls => {
+            Err("Es una lista HLS y no se puede descargar. Elige otra.".to_owned())
+        }
+        Ok(Ok((_, probe))) => Ok(probe.size),
+        _ => Err(why_not(&DownloadError::NoAnswer)),
+    }
+}
+
 /// Texto para una descarga que no empieza o se detiene.
 pub(crate) fn why_not(error: &DownloadError) -> String {
     match error {
@@ -543,5 +568,3 @@ pub(crate) fn why_not(error: &DownloadError) -> String {
 
 /// Botón que abre el panel, al que vuelve el foco.
 pub(crate) const TRIGGER: &str = "movie/download";
-/// «Probar más».
-pub(crate) const MORE: &str = "sources/more";

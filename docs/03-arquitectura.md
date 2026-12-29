@@ -282,5 +282,9 @@ Según ISO/IEC/IEEE 42010. La lista la propuso el asistente a partir de `00-cont
 - [AD-219](features/idioma-de-fuentes/decisiones.md#ad-219-el-texto-precisa-una-pista-que-solo-dice-español) El texto precisa una pista que solo dice «español»
 - [AD-220](features/acierto-de-idioma/decisiones.md#ad-220-el-lector-de-pistas-pasa-a-un-crate-común) El lector de pistas pasa a un crate común
 - [AD-221](features/acierto-de-idioma/decisiones.md#ad-221-hasta-20-torrents-en-tandas-de-5) Hasta 20 torrents, en tandas de 5 (sustituye el límite de AD-106)
-- [AD-222](features/elegir-fuente/decisiones.md#ad-222-vuelve-la-bandera-partida-con-la-nota-en-el-pie) Vuelve la bandera partida, con la nota en el pie (sustituye a AD-218)
+- [AD-222](features/elegir-fuente/decisiones.md#ad-222-vuelve-la-bandera-partida-con-la-nota-en-el-pie) Vuelve la bandera partida, con la nota en el pie (sustituye a AD-218; sustituida por AD-225)
+- [AD-223](features/filtros-de-fuentes/decisiones.md#ad-223-la-lista-sigue-todos-los-idiomas-del-perfil) La lista sigue todos los idiomas del perfil (cambia AD-181)
+- [AD-224](features/filtros-de-fuentes/decisiones.md#ad-224-el-español-sin-precisar-va-en-un-grupo-que-se-puede-ocultar) El español sin precisar va en un grupo que se puede ocultar (cambia AD-111)
+- [AD-225](features/elegir-fuente/decisiones.md#ad-225-vuelve-la-insignia-es) Vuelve la insignia «ES» (sustituye a AD-222)
+- [AD-226](features/descarga-de-peliculas/decisiones.md#ad-226-descargar-muestra-la-lista-entera-y-reutiliza-lo-que-ya-se-sabe) «Descargar» muestra la lista entera y reutiliza lo que ya se sabe (cambia AD-213)
 - [AD-213](features/descarga-de-peliculas/decisiones.md#ad-213-la-descarga-usa-el-panel-de-elegir-fuente-con-filtros-propios) La descarga usa el panel de «Elegir fuente» con filtros propios

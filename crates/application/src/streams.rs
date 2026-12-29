@@ -458,19 +458,48 @@ impl FromIterator<ReadSource> for ReadSources {
 pub struct TabSources<'a> {
     /// Las de la pestaña, ya ordenadas.
     pub shown: Vec<&'a ReadSource>,
+    /// Las que solo dicen «español» cuando se pide una de sus variantes (CA-168.1).
+    pub vague: Vec<&'a ReadSource>,
     /// Las que no dicen su idioma y las «multi audio», para la última fila.
     pub unknown: Vec<&'a ReadSource>,
 }
 
-/// Cuánto hay que bajar en la pestaña de `language` una fuente que trae `found`; `None` si no es
-/// de ella. Las que solo dicen «español» van detrás de las exactas, la otra variante no entra y
-/// «Español» acepta las dos.
-fn behind_in_tab(language: Language, found: &[Language]) -> Option<u8> {
+/// Si una fuente que trae `found` es de `language`: «Español» acepta las dos variantes, y un
+/// español sin precisar no es ninguna de ellas.
+fn in_language(language: Language, found: &[Language]) -> bool {
     match language.distance(found) {
-        exact_or_unspecified @ (0 | 1) => Some(exact_or_unspecified),
-        2 if language == Language::Spanish => Some(0),
-        _ => None,
+        0 => true,
+        2 => language == Language::Spanish,
+        _ => false,
     }
+}
+
+/// Si, pidiendo `chosen`, la fuente va con los españoles sin precisar: trae «español» a secas,
+/// se pide alguna de sus variantes y no trae ninguna de las pedidas (CA-168.1).
+pub fn vague_spanish(chosen: &[Language], found: &[Language]) -> bool {
+    let mut variants = chosen
+        .iter()
+        .filter(|language| Language::SPANISH_VARIANTS.contains(language))
+        .peekable();
+    found.contains(&Language::Spanish)
+        && variants.peek().is_some()
+        && !variants.any(|variant| found.contains(variant))
+}
+
+/// Puesto de una fuente entre los idiomas de `priority`, que van en orden de preferencia: primero
+/// las que los traen y después las que solo dicen «español»; las demás, al final. Sin ninguno,
+/// todas van igual.
+pub fn language_rank(priority: &[Language], found: &[Language]) -> usize {
+    if priority.is_empty() {
+        return 0;
+    }
+    let exact = (priority.iter()).position(|&language| in_language(language, found));
+    let vague = || {
+        (priority.iter())
+            .position(|&language| language.distance(found) == 1)
+            .map(|at| priority.len() + at)
+    };
+    exact.or_else(vague).unwrap_or(usize::MAX)
 }
 
 impl StreamsReport {
@@ -593,9 +622,9 @@ impl ReadSources {
     }
 
     /// Las fuentes de `tab`; `known` son los idiomas ya comprobados. «Todas»: todas en el orden
-    /// de CA-17.10, sin priorizar ningún idioma. Con idiomas: las que traen alguno y, aparte, las que
-    /// no se sabe; las de otros no salen. Cada grupo en el orden de CA-17.10, con las de 0
-    /// semillas al final del suyo.
+    /// de CA-17.10, sin priorizar ningún idioma. Con idiomas: las que traen alguno y, aparte, las de
+    /// español sin precisar y las que no se sabe; las de otros no salen. Cada grupo en el orden de
+    /// CA-17.10, con las de 0 semillas al final del suyo.
     pub fn in_tab<'a>(
         &'a self,
         tab: &SourceTab,
@@ -605,42 +634,45 @@ impl ReadSources {
         if languages.is_empty() {
             return TabSources {
                 shown: self.0.iter().collect(),
+                vague: Vec::new(),
                 unknown: Vec::new(),
             };
         }
-        // Con las dos variantes elegidas, un español sin precisar es una de ellas.
-        let any_spanish = Language::SPANISH_VARIANTS
-            .iter()
-            .all(|variant| languages.contains(variant));
         let mut shown = Vec::new();
+        let mut vague = Vec::new();
         let mut unknown = Vec::new();
         for source in &self.0 {
             let checked = known(&source.stream).filter(|found| !found.is_empty());
             // Lo comprobado dice qué trae: ya no importa que se anuncie como «multi audio».
             let many_dubs = checked.is_none() && source.many_dubs;
             let found = source.languages(checked);
-            let behind = languages
+            if vague_spanish(languages, &found) {
+                vague.push(source);
+            } else if languages
                 .iter()
-                .filter_map(|&language| behind_in_tab(language, &found))
-                .min();
-            if let Some(behind) = behind {
-                let behind = if any_spanish { 0 } else { behind };
-                let torrent = matches!(source.stream.source, StreamSource::Torrent(_));
-                let no_seeders = torrent && source.seeders == Some(0);
-                shown.push(((no_seeders, behind), source));
+                .any(|&language| in_language(language, &found))
+            {
+                shown.push(source);
             } else if many_dubs || found.iter().all(|found| found.name().is_none()) {
                 unknown.push(source);
             }
         }
-        shown.sort_by_key(|&(key, _)| key);
+        for group in [&mut shown, &mut vague] {
+            group.sort_by_key(|source: &&ReadSource| {
+                let torrent = matches!(source.stream.source, StreamSource::Torrent(_));
+                torrent && source.seeders == Some(0)
+            });
+        }
         TabSources {
-            shown: shown.into_iter().map(|(_, row)| row).collect(),
+            shown,
+            vague,
             unknown,
         }
     }
 
     /// Cuántas fuentes se ven en la pestaña de cada idioma que alguna declara, de más a menos.
-    /// Un español sin precisar cuenta en sus dos variantes y no es un idioma aparte (AD-111).
+    /// Un español sin precisar no es un idioma aparte (AD-111): ofrece sus dos variantes, sin
+    /// contar en ninguna (CA-168.7).
     pub fn language_counts(
         &self,
         known: &dyn Fn(&Stream) -> Option<Vec<Language>>,
@@ -667,7 +699,7 @@ impl ReadSources {
             .map(|language| {
                 let count = found
                     .iter()
-                    .filter(|found| behind_in_tab(language, found).is_some())
+                    .filter(|found| in_language(language, found))
                     .count();
                 (language, count)
             })
@@ -1780,19 +1812,23 @@ mod tests {
         let (shown, apart) = of(Language::SpanishLatam);
         assert_eq!(
             shown,
-            [
-                "👤 50 Latino",
-                "👤 40 Multi Audio Latino",
-                "👤 60 🇪🇸",
-                "👤 0 Latino",
-                "👤 0 🇪🇸",
-            ]
+            ["👤 50 Latino", "👤 40 Multi Audio Latino", "👤 0 Latino"]
         );
         assert_eq!(apart, unknown);
-        assert_eq!(
-            of(Language::SpanishSpain).0,
-            ["👤 70 Castellano", "👤 60 🇪🇸", "👤 0 🇪🇸"]
-        );
+        assert_eq!(of(Language::SpanishSpain).0, ["👤 70 Castellano"]);
+        // CA-168.1: las que solo dicen «español», aparte y con las de 0 semillas al final.
+        let vague = |language| {
+            let read = report.read();
+            let found = read.in_tab(&SourceTab::language(language), &none);
+            (found.vague.iter())
+                .map(|source| source.stream.name.clone())
+                .collect::<Vec<_>>()
+        };
+        for variant in Language::SPANISH_VARIANTS {
+            assert_eq!(vague(variant), ["👤 60 🇪🇸", "👤 0 🇪🇸"]);
+        }
+        assert!(vague(Language::Spanish).is_empty());
+        assert!(vague(Language::English).is_empty());
         // «Español» acepta las dos variantes, en el orden clásico.
         assert_eq!(
             of(Language::Spanish).0,
@@ -1806,9 +1842,17 @@ mod tests {
             ]
         );
         assert_eq!(of(Language::English).0, ["👤 90 English"]);
-        // Las dos variantes son lo mismo que «español».
+        // Con las dos variantes, el español sin precisar sigue aparte (CA-168.1).
         let variants = SourceTab::Languages(Language::SPANISH_VARIANTS.into());
-        assert_eq!(tab(&report, variants, &none), of(Language::Spanish));
+        assert_eq!(
+            tab(&report, variants, &none).0,
+            [
+                "👤 70 Castellano",
+                "👤 50 Latino",
+                "👤 40 Multi Audio Latino",
+                "👤 0 Latino",
+            ]
+        );
         // Varios: las de cualquiera, sin apartar otras que antes.
         let two = SourceTab::language(Language::SpanishLatam).toggled(Language::English);
         assert_eq!(
@@ -1818,9 +1862,7 @@ mod tests {
                     "👤 90 English",
                     "👤 50 Latino",
                     "👤 40 Multi Audio Latino",
-                    "👤 60 🇪🇸",
                     "👤 0 Latino",
-                    "👤 0 🇪🇸",
                 ]
                 .map(String::from)
                 .into(),
@@ -1999,6 +2041,7 @@ mod tests {
         };
         assert_eq!((shown(SpanishSpain), shown(SpanishLatam)), (1, 0));
         assert_eq!(report.language_counts(&known), [(SpanishSpain, 1)]);
+        assert_eq!(report.language_counts(&known), [(SpanishSpain, 1)]);
     }
 
     #[test]
@@ -2013,11 +2056,12 @@ mod tests {
         ]);
         let none = |_: &Stream| None;
         let report = report.read();
+        // CA-168.7: la de «español» a secas no cuenta en ninguna variante.
         assert_eq!(
             report.language_counts(&none),
             [
-                (Language::SpanishLatam, 2),
-                (Language::SpanishSpain, 2),
+                (Language::SpanishLatam, 1),
+                (Language::SpanishSpain, 1),
                 (Language::English, 1),
             ]
         );
@@ -2025,6 +2069,34 @@ mod tests {
             let shown = report.in_tab(&SourceTab::language(language), &none).shown;
             assert_eq!(shown.len(), count, "{language:?}");
         }
+    }
+
+    /// CA-168.1: con inglés también elegido sigue aparte; filtrando solo inglés, sale como inglesa.
+    #[test]
+    fn a_plain_spanish_source_with_english_is_apart_only_when_a_variant_is_chosen() {
+        use Language::{English, Spanish, SpanishLatam};
+        let report = one_addon(vec![torrent("Spanish English")]).read();
+        let count = |chosen: Vec<Language>| {
+            let found = report.in_tab(&SourceTab::Languages(chosen), &|_| None);
+            (found.shown.len(), found.vague.len())
+        };
+        assert_eq!(count(vec![SpanishLatam, English]), (0, 1));
+        assert_eq!(count(vec![English]), (1, 0));
+        assert!(vague_spanish(&[SpanishLatam], &[Spanish, English]));
+        assert!(!vague_spanish(&[SpanishLatam], &[Spanish, SpanishLatam]));
+    }
+
+    /// CA-167.2: primero el idioma de delante; las que solo dicen «español», tras las exactas.
+    #[test]
+    fn the_rank_follows_the_order_of_the_languages() {
+        use Language::{English, Spanish, SpanishLatam};
+        let priority = [SpanishLatam, English];
+        let rank = |found: &[Language]| language_rank(&priority, found);
+        assert!(rank(&[English, SpanishLatam]) < rank(&[English]));
+        assert!(rank(&[English]) < rank(&[Spanish]));
+        assert_eq!(rank(&[Language::OTHER]), usize::MAX);
+        assert_eq!(language_rank(&[], &[English]), 0);
+        assert_eq!(language_rank(&[Spanish], &[SpanishLatam]), 0);
     }
 
     #[test]

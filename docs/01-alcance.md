@@ -59,7 +59,7 @@ Rediseño de «Elegir fuente», pedido y aprobado sobre maquetas el 2026-12-28: 
 
 Fuentes fiables, pedido y aprobado el 2026-12-28: comprobar los enlaces directos, leer bien audio, calidad y archivo, quitar repetidos y comprimidos y un filtro «SD» (RF-04.8 a RF-04.10, HU-152 a HU-155, `docs/features/fuentes-fiables/`). Medir la velocidad de descarga de un torrent queda para aprobarlo aparte.
 
-Filtros de fuentes, aprobado sobre maquetas el 2026-12-28: panel «Filtros y orden» con calidades, idiomas y orden por semillas o tamaño, y tarjeta y pie con cada dato por separado (RF-04.11, RF-04.12, HU-156 y HU-157, `docs/features/filtros-de-fuentes/`).
+Filtros de fuentes, aprobado sobre maquetas el 2026-12-28: panel «Filtros y orden» con calidades, idiomas y orden por semillas o tamaño, y tarjeta y pie con cada dato por separado (RF-04.11, RF-04.12, HU-156 y HU-157, `docs/features/filtros-de-fuentes/`). Ampliado el 2026-12-29: la lista sigue todos los idiomas del perfil, y el español sin precisar va aparte y se puede ocultar (RF-04.16, RF-04.17, HU-167 y HU-168).
 
 Pruebas y descarga con «Elegir fuente», pedido y aprobado el 2026-12-28: probar hasta que respondan las fuentes pedidas (RF-35.4, HU-158, `docs/features/prueba-de-fuentes/`), icono en todos los idiomas y «No» sin subtítulos (HU-159, `docs/features/elegir-fuente/`) y descargar con el mismo panel (HU-160, `docs/features/descarga-de-peliculas/`).
 

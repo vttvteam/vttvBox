@@ -14,10 +14,10 @@ Cubre: RF-41.1.
 
 1. CA-140.1: La ficha de una película tiene un botón con icono de descarga junto al `+`. Funciona con ratón, teclado y mando. La ficha de una serie no lo tiene en este corte.
 2. CA-140.2 (sustituido por HU-160): El botón abre un panel con el aspecto del de Reproducir y el título «Descargar». No tiene menú de idiomas ni filtra por idioma: salen fuentes de todos, y cada fila dice el suyo si se conoce. Las que coinciden con un idioma preferente (los elegidos en «Elegir fuente» y el audio del perfil) van siempre primero, y detrás las demás. En cada grupo van de la más rápida a la más lenta.
-3. CA-140.3: Al abrirse se prueban las 20 primeras fuentes, aunque «Probar conexión automáticamente» esté apagado. Cada fuente aparece solo cuando responde; las que no responden no aparecen. Mientras tanto se ve cuántas faltan por probar.
-4. CA-140.4: Si quedan fuentes sin probar, «Probar más» prueba las 20 siguientes. Si ninguna responde, el panel lo dice y ofrece «Probar más» o «Reintentar».
+3. CA-140.3 (cambiado por AD-226, 2026-12-29): Al abrirse salen todas las fuentes según llegan de los addons, y se prueban como dice CA-160.5 aunque «Probar conexión automáticamente» esté apagado. Se puede elegir cualquiera sin esperar su prueba. Las que no responden van al final, como en «Elegir fuente» (CA-122.4). La cabecera dice cuántas respondieron.
+4. CA-140.4 (retirado por AD-226, 2026-12-29): «Probar más». Las que no responden siguen en la lista, bajo «No respondieron», y cualquiera se puede elegir sin probarla.
 5. CA-140.5: En la parte superior se ve el tamaño de la fuente enfocada o bajo el puntero y el espacio libre del disco. El tamaño es el del archivo que declara el torrent o el servidor, no el del texto del addon, y coincide con el del archivo terminado. Si el servidor no lo declara, dice «Tamaño desconocido».
-6. CA-140.6: Las fuentes HLS no aparecen. Si se apartó alguna, el panel dice cuántas y que no se pueden descargar.
+6. CA-140.6: Las fuentes HLS que se conocen no aparecen. Si se apartó alguna, el panel dice cuántas y que no se pueden descargar. Un enlace directo sin probar se comprueba al guardarlo: si es HLS o no responde, no se guarda y se dice por qué.
 7. CA-140.7: Con el motor de torrents apagado, el panel ofrece activarlo, con el mismo aviso de siempre. No lo enciende solo. Las fuentes directas se prueban igual.
 8. CA-140.8: Cerrar el panel cancela las pruebas pendientes.
 
@@ -98,11 +98,12 @@ Cubre: RF-41.1. Sustituye CA-140.2 y cambia CA-140.3 (qué se prueba) y CA-144.2
 1. CA-160.1: «Descargar» tiene la barra «Filtros y orden» con sus etiquetas, la tabla y el pie de «Elegir fuente», más el tamaño y el espacio libre (CA-140.5). La fila señalada lleva el icono de descargar (CA-161.2) y se anuncia como «Descargar» o, al descargar una serie, «Elegir fuente».
 2. CA-160.2: Empieza con todos los idiomas. Van primero las fuentes de los idiomas preferidos y, en cada grupo, de la más rápida a la más lenta. Los preferidos son los de «Elegir fuente» y el audio del perfil.
 3. CA-160.3: Calidades, idiomas y orden rigen solo hasta cerrar el panel. No cambian los idiomas guardados en el perfil ni lo que se ve al reproducir.
-4. CA-160.4: Las calidades, los idiomas y las cuentas del panel de filtros salen solo de las fuentes que se pueden descargar: las que respondieron y no son HLS. El orden por tamaño usa el tamaño comprobado.
-5. CA-160.5: Se prueba como en HU-158, con los idiomas preferidos primero y aunque la prueba automática esté apagada. «Probar más» sigue con otra tanda igual.
+4. CA-160.4: Las calidades, los idiomas y las cuentas del panel de filtros salen de todas las fuentes menos las HLS conocidas (AD-226). El orden por tamaño usa el comprobado y, si aún no lo hay, el que dice el addon.
+5. CA-160.5: Se prueba como en HU-158, con los idiomas preferidos primero y aunque la prueba automática esté apagada.
 6. CA-160.6: La fila propuesta es la primera fuente de los idiomas preferidos que responda y no cambia al llegar otras respuestas. Si al terminar la tanda no hay ninguna en esos idiomas, es la primera de la lista.
-7. CA-160.7: Si los filtros ocultan todas las que respondieron, lo dice y ofrece «Ver las M fuentes», sin quitar «Probar más» ni cuántas faltan. Solo dice «Ninguna fuente respondió» si no respondió ninguna.
-8. CA-160.8: Con el motor apagado se ofrece «Activar», como pide CA-140.7, también si respondió algún enlace directo.
+7. CA-160.7: Si los filtros ocultan todas, lo dice y ofrece «Ver las M fuentes».
+8. CA-160.8: Con el motor apagado se ofrece «Activar», como pide CA-140.7. Elegir un torrent también pide encenderlo y, al aceptar, sigue con esa descarga.
 9. CA-160.9: Con el motor encendido no está la columna «Tipo», como en CA-147.2.
+10. CA-160.10: Al cerrar un panel y abrir el otro, o el mismo, en la misma ficha antes de 10 minutos, la lista sale con lo que ya se sabía: no se repiten las pruebas que respondieron y solo se pregunta a los addons que fallaron o faltaban. «Reintentar» lo pide todo otra vez.
 
-**Estado.** aprobada por el usuario (2026-12-28); implementada (2026-12-28), en verificación. Decisión [AD-213](decisiones.md#ad-213-la-descarga-usa-el-panel-de-elegir-fuente-con-filtros-propios).
+**Estado.** aprobada por el usuario (2026-12-28); implementada (2026-12-28), en verificación. Decisiones [AD-213](decisiones.md#ad-213-la-descarga-usa-el-panel-de-elegir-fuente-con-filtros-propios) y [AD-226](decisiones.md#ad-226-descargar-muestra-la-lista-entera-y-reutiliza-lo-que-ya-se-sabe).

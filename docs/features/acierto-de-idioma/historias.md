@@ -17,7 +17,7 @@ Cubre: RF-04.14. Cambia CA-65.5 y CA-62.4 solo para el español sin precisar del
 1. CA-163.1: Si el texto dice «Latino» y la única pista de español no precisa variante, la fila dice latino. Lo mismo con «Castellano».
 2. CA-163.2: Si la pista precisa la variante, manda la pista, aunque el texto diga la otra.
 3. CA-163.3: Si las pistas no traen español, la fila no lo dice, aunque el texto lo diga.
-4. CA-163.4: Si el texto solo dice «Español» y la pista tampoco precisa, la fila dice «Español», con la bandera partida de AD-222.
+4. CA-163.4: Si el texto solo dice «Español» y la pista tampoco precisa, la fila dice «Español», con la insignia «ES» de AD-225.
 5. CA-163.5: Los demás idiomas de las pistas se conservan: «Latino» con pistas de español e inglés muestra latino e inglés.
 6. CA-163.6: La etiqueta, el filtro y las cuentas de idiomas dan el mismo idioma para la misma fuente.
 7. CA-163.7: Lo comprobado antes de actualizar sigue sirviendo sin volver a comprobarlo.

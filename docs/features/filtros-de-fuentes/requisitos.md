@@ -19,3 +19,15 @@ Fuente: petición del usuario (2026-12-28).
 Refines: RF-04
 Cada dato de la fuente destacada, de la fuente en la que se está y de lo elegido debe leerse con su nombre.
 Fuente: petición del usuario (2026-12-28).
+
+### RF-04.16: Partir de los idiomas del perfil
+
+Refines: RF-04
+La lista debe partir de todos los idiomas del perfil, en su orden, y la persona debe poder dejar de seguirlos y volver a hacerlo.
+Fuente: petición del usuario (2026-12-29).
+
+### RF-04.17: No mezclar latino y castellano
+
+Refines: RF-04
+Una fuente que solo dice «español» no debe aparecer entre las que dicen latino o castellano. Las que no dicen su variante o su idioma deben poder ocultarse.
+Fuente: petición del usuario (2026-12-29).

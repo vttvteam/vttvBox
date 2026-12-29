@@ -815,6 +815,9 @@ mod lookup;
 #[path = "movie_view_check_tests.rs"]
 mod check;
 
+#[path = "movie_view_group_tests.rs"]
+mod group;
+
 /// Proveedor de una ficha con tantas personas y con recomendaciones de esas portadas.
 struct Sheet(usize, &'static [&'static str]);
 
@@ -1097,9 +1100,9 @@ fn choosing_languages_keeps_the_focus_and_the_list_returns_to_the_top(cx: &mut T
     scroll.set_offset(point(px(0.), px(-200.)));
     cx.update(|window, cx| input::focus_for_test(sources::FILTERS, window, cx));
     cx.simulate_keystrokes("enter");
-    focus_is(LATINO_TAB, cx);
+    focus_is(sources::PROFILE, cx);
     above(ALL_TAB, ENGLISH_TAB, cx);
-    cx.simulate_keystrokes("left down enter");
+    cx.simulate_keystrokes("down down enter");
     focus_is(ENGLISH_TAB, cx);
     chosen(&page, &[Language::SpanishLatam], cx);
     assert_eq!(scroll.offset(), point(px(0.), px(-200.)));
@@ -1132,7 +1135,7 @@ fn choosing_languages_keeps_the_focus_and_the_list_returns_to_the_top(cx: &mut T
     let places = [LATINO_TAB, ALL_TAB, ENGLISH_TAB].map(|key| cx.debug_bounds(key).unwrap().top());
     let french = vec![seeded("👤 500 French"), seeded("👤 400 French")];
     update_sources(&page, addons(streams.clone(), french.clone()), cx);
-    focus_is(ALL_TAB, cx);
+    focus_is(sources::PROFILE, cx);
     assert_eq!(
         [LATINO_TAB, ALL_TAB, ENGLISH_TAB].map(|key| cx.debug_bounds(key).unwrap().top()),
         places
@@ -1644,6 +1647,9 @@ fn the_footer_explains_a_plain_spanish(cx: &mut TestAppContext) {
     update_sources(&page, ready(list.clone()), cx);
     focus_is("sources/row/0-0", cx);
     assert!(cx.debug_bounds("source-vague-0-0").is_none());
+    // Entre las dos, el título de su grupo.
+    cx.simulate_keystrokes("down");
+    focus_is("sources/group/spanish", cx);
     cx.simulate_keystrokes("down");
     focus_is("sources/row/0-1", cx);
     let note = cx.debug_bounds("source-vague-0-1").unwrap();

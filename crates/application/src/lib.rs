@@ -62,8 +62,8 @@ pub use search::{
 };
 pub use series_plan::{PlannedEpisode, SeriesPlan, plan_series};
 pub use settings::{
-    DEFAULT_TEST_COUNT, DisplayMode, MAX_TEST_COUNT, ManageSettings, NavPlace, SettingsError,
-    SettingsStore, SourcePrefs, SourceTab, VideoPath,
+    DEFAULT_TEST_COUNT, DisplayMode, HiddenGroups, MAX_TEST_COUNT, ManageSettings, NavPlace,
+    SettingsError, SettingsStore, SourcePrefs, SourceTab, VideoPath,
 };
 pub use storage::{
     Contents, Disk, ManageStorage, Places, Stalled, StorageError, StoragePlaces, Unwiped, Usage,
@@ -71,7 +71,7 @@ pub use storage::{
 pub use streams::{
     AddonStreams, AddonSubtitles, Connection, FoundSubtitle, ListStreams, ReadSource, ReadSources,
     SourceProbe, StreamError, StreamProvider, StreamTarget, StreamsError, StreamsQuery,
-    StreamsReport, SubtitleFinder, TabSources,
+    StreamsReport, SubtitleFinder, TabSources, language_rank, vague_spanish,
 };
 pub use torrents::{
     CACHE_CHOICES_GB, LanguageMemory, SourceCodes, SourceLanguages, TORRENT_WARNING, TorrentEngine,

@@ -23,10 +23,10 @@ use crate::widgets::{
     continue_row, icon,
 };
 use application::{
-    AddonSubtitles, BrowseCatalog, Connection, ExternalSubtitle, FALLBACK_ORIGIN, ListStreams,
-    ManageProgress, PlaybackState, Player, ProgressEntry, ProgressError, ReadSource, SourcePrefs,
-    SourceTab, StreamError, StreamsError, StreamsQuery, SubtitlePreference, Torrents,
-    TrackPreferences,
+    AddonSubtitles, BrowseCatalog, Connection, ExternalSubtitle, FALLBACK_ORIGIN, HiddenGroups,
+    ListStreams, ManageProgress, PlaybackState, Player, ProgressEntry, ProgressError, ReadSource,
+    SourcePrefs, SourceTab, StreamError, StreamsError, StreamsQuery, StreamsReport,
+    SubtitlePreference, Torrents, TrackPreferences,
 };
 use domain::{
     AudioPreference, Episode, Language, Preferences, ProfileId, Stream, StreamSource, Subtitle,
@@ -41,7 +41,7 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use upcoming::{Ahead, Found, Upcoming};
 
 /// Cada cuánto se mira si el medio ya cargó, para saber si trae subtítulos (HU-41).
@@ -360,6 +360,8 @@ pub struct MovieView {
     /// La consulta en curso: su preparación y una tarea por addon. Soltarlas la cancela.
     lookup: Vec<Task<()>>,
     query: Option<Arc<StreamsQuery>>,
+    /// Cuándo se pidió la lista: al volver a abrirla sirve mientras sea reciente (AD-226).
+    asked_at: Option<Instant>,
     /// Addons de `query` que aún no han respondido.
     unanswered: Vec<usize>,
     /// Lo que se ve en la lista de fuentes: pestaña, filas y selección.
@@ -392,8 +394,10 @@ pub struct MovieView {
     preferences: Preferences,
     /// Idioma original del título, para decir qué fuentes están dobladas (HU-62).
     title_language: Option<Language>,
-    /// Los idiomas guardados del perfil; `None` sigue su audio (CA-66.6).
+    /// Los idiomas elegidos; `None` sigue los audios del perfil (CA-66.6).
     tab: Option<SourceTab>,
+    /// Los grupos de la lista ocultos (CA-168.5).
+    hidden: HiddenGroups,
     /// Los idiomas que se ofrecen, en el orden en que aparecieron, que no cambia (CA-66.2).
     tabs: Vec<Language>,
     tabs_scroll: ScrollHandle,
@@ -466,6 +470,7 @@ impl MovieView {
             streams: StreamsState::Loading,
             lookup: Vec::new(),
             query: None,
+            asked_at: None,
             unanswered: Vec::new(),
             listing: sources::Listing::default(),
             checks: checks::Checks::default(),
@@ -484,6 +489,7 @@ impl MovieView {
             preferences: Preferences::default(),
             title_language: None,
             tab: None,
+            hidden: HiddenGroups::default(),
             tabs: Vec::new(),
             tabs_scroll: ScrollHandle::new(),
             filtering: None,
@@ -612,7 +618,36 @@ impl MovieView {
     fn show_sources(&mut self, cx: &mut Context<Self>) {
         input::open_dialog(sources::DIALOG, cx);
         self.sources_open = true;
-        self.load_sources(cx);
+        if !self.resume_sources(cx) {
+            self.load_sources(cx);
+        }
+    }
+
+    /// Vuelve a la lista ya pedida, si es reciente, y pregunta solo a los addons que faltaron o
+    /// fallaron (AD-226).
+    fn resume_sources(&mut self, cx: &mut Context<Self>) -> bool {
+        let now = cx.background_executor().now();
+        let recent =
+            (self.asked_at).filter(|&at| now.saturating_duration_since(at) <= upcoming::URL_LIFE);
+        let (Some(asked_at), Some(query), StreamsState::Ready(found)) =
+            (recent, self.query.clone(), &self.streams)
+        else {
+            return false;
+        };
+        let report = found.report.clone();
+        if report.streams().next().is_none() {
+            return false;
+        }
+        let missing = (report.addons.iter().enumerate())
+            .filter(|(addon, of)| of.result.is_err() || self.unanswered.contains(addon))
+            .map(|(addon, _)| addon)
+            .collect();
+        let checks = std::mem::take(&mut self.checks).known_good();
+        self.adopt_sources(query, report, missing, cx);
+        (self.checks, self.asked_at) = (checks, Some(asked_at));
+        self.ask_unanswered(cx);
+        self.auto_check(cx);
+        true
     }
 
     /// Deja la lista como recién abierta, sin nada dentro.
@@ -629,9 +664,11 @@ impl MovieView {
         };
         self.title_language = held.flatten();
         // Al descargar se empieza con todos los idiomas (CA-160.2).
+        let saved = ActiveLibrary::source_prefs(cx);
+        self.hidden = saved.hidden;
         self.tab = match self.download {
             Some(_) => Some(SourceTab::All),
-            None => ActiveLibrary::source_prefs(cx).tab,
+            None => saved.tab,
         };
         // Solo aquí: al volver del reproductor a la lista, las filas no cambian de sitio.
         let own = self.saved().ok().flatten().and_then(|entry| entry.source);
@@ -647,6 +684,7 @@ impl MovieView {
         self.streams_scroll = ScrollHandle::new();
         self.lookup.clear();
         self.query = None;
+        self.asked_at = None;
         self.unanswered.clear();
         self.listing = sources::Listing::default();
         // Soltar lo de antes cancela sus comprobaciones.
@@ -716,7 +754,13 @@ impl MovieView {
     }
 
     /// Como `load_sources`, con las respuestas que ya trae lo preparado (CA-81.1).
-    fn adopt_sources(&mut self, found: Found, cx: &mut Context<Self>) {
+    fn adopt_sources(
+        &mut self,
+        query: Arc<StreamsQuery>,
+        report: StreamsReport,
+        unanswered: Vec<usize>,
+        cx: &mut Context<Self>,
+    ) {
         // Es la misma serie: su idioma original ya se averiguó.
         let original = self.title_language;
         self.reset_sources(cx);
@@ -724,12 +768,12 @@ impl MovieView {
         if self.original {
             self.language = self.language.or(original);
         }
-        for streams in found.report.addons.iter().flat_map(|a| &a.result) {
+        for streams in report.addons.iter().flat_map(|a| &a.result) {
             self.recall(streams, cx);
         }
-        self.streams = StreamsState::Ready(found.report.into());
-        self.query = Some(found.query);
-        self.unanswered = found.unanswered;
+        self.streams = StreamsState::Ready(report.into());
+        self.query = Some(query);
+        self.unanswered = unanswered;
         self.ask_title_language(cx);
         cx.notify();
     }
@@ -766,37 +810,90 @@ impl MovieView {
             subtitles: self.subtitles,
             languages,
             last: self.last_source.clone().filter(|_| self.download.is_none()),
-            preferred: self.preferred(cx),
+            priority: self.priority(cx),
+            hidden: self.hidden,
             discard: DiscardSilent::on(cx),
             by_speed: (TestSources::on(cx) || self.download.is_some())
                 && self.order == sources::Order::Default,
-            download: self.download.map(|_| self.torrents_on(cx).is_some()),
+            download: self.download.is_some(),
             qualities: self.qualities.clone(),
             order: self.order,
             searching: !self.unanswered.is_empty(),
         }
     }
 
-    /// Los que van primero al descargar: los de «Elegir fuente» y el audio del perfil (CA-160.2).
-    fn preferred(&self, cx: &gpui::App) -> Vec<Language> {
-        if self.download.is_none() || !Languages::on(cx) {
+    /// Los audios del perfil en su orden, con «Original» ya resuelto (CA-167.1).
+    fn profile_audios(&self, cx: &gpui::App) -> Vec<Language> {
+        if !Languages::on(cx) {
             return Vec::new();
         }
-        let saved = ActiveLibrary::source_prefs(cx).shown(self.language);
-        (saved.languages().iter().copied())
-            .chain(self.language)
+        TrackPreferences::new(&self.preferences, self.title_language).audios()
+    }
+
+    /// Si la lista sigue los idiomas del perfil.
+    pub(crate) fn follows_profile(&self, cx: &gpui::App) -> bool {
+        self.tab.is_none() && !self.profile_audios(cx).is_empty()
+    }
+
+    /// Los idiomas que ordenan la lista (CA-167.2): al descargar, los guardados y los del perfil
+    /// (CA-167.6); siguiendo el perfil, los suyos; en una selección propia, ninguno.
+    fn priority(&self, cx: &gpui::App) -> Vec<Language> {
+        let audios = self.profile_audios(cx);
+        if self.download.is_none() {
+            return if self.tab.is_none() {
+                audios
+            } else {
+                Vec::new()
+            };
+        }
+        if !Languages::on(cx) {
+            return Vec::new();
+        }
+        let saved = ActiveLibrary::source_prefs(cx).tab;
+        (saved.iter())
+            .flat_map(|tab| tab.languages())
+            .chain(&audios)
+            .copied()
             .collect()
     }
 
-    /// Los idiomas que se ven: los guardados o el del audio del perfil.
+    /// Los idiomas que se ven: los elegidos o los del perfil.
     fn shown_tab(&self, cx: &gpui::App) -> SourceTab {
         if !Languages::on(cx) {
             return SourceTab::All;
         }
         SourcePrefs {
             tab: self.tab.clone(),
+            ..SourcePrefs::default()
         }
-        .shown(self.language)
+        .shown(&self.profile_audios(cx))
+    }
+
+    /// Oculta o muestra un grupo de la lista. El perfil lo recuerda al momento, sin tocar los
+    /// idiomas que tenga guardados.
+    pub(crate) fn toggle_group(&mut self, group: sources::Group, cx: &mut Context<Self>) {
+        group.toggle(&mut self.hidden);
+        let mut prefs = ActiveLibrary::source_prefs(cx);
+        prefs.hidden = self.hidden;
+        ActiveLibrary::set_source_prefs(prefs, cx);
+        self.listing.fold();
+        self.auto_test(cx);
+        cx.notify();
+    }
+
+    /// Sigue los idiomas del perfil o, al apagarlo, elige «Todos» (CA-167.3).
+    pub(crate) fn follow_profile(&mut self, on: bool, cx: &mut Context<Self>) {
+        let audios = self.profile_audios(cx);
+        if let Some(draft) = &mut self.filtering {
+            draft.follows = on;
+            draft.tab = if on {
+                SourcePrefs::default().shown(&audios)
+            } else {
+                SourceTab::All
+            };
+            draft.languages_changed = true;
+            cx.notify();
+        }
     }
 
     /// Abre «Filtros y orden» en lugar de la lista, con lo que está aplicado.
@@ -805,6 +902,7 @@ impl MovieView {
             qualities: self.qualities.clone(),
             tab: self.shown_tab(cx),
             order: self.order,
+            follows: self.follows_profile(cx),
             languages_changed: false,
             all_languages: false,
         };
@@ -818,7 +916,11 @@ impl MovieView {
             let chosen = present.iter().find(|&of| draft.qualities.contains(of));
             sources::quality_key(*chosen.unwrap_or(&present[0]))
         } else if Languages::on(cx) && self.download.is_none() {
-            sources::tab_key(draft.tab.languages().first().copied())
+            if !self.profile_audios(cx).is_empty() {
+                sources::PROFILE.to_owned()
+            } else {
+                sources::tab_key(draft.tab.languages().first().copied())
+            }
         } else {
             sources::order_key(draft.order).to_owned()
         };
@@ -846,6 +948,7 @@ impl MovieView {
         if let Some(draft) = &mut self.filtering {
             let tab = language.map_or(SourceTab::All, |language| draft.tab.toggled(language));
             draft.languages_changed |= tab != draft.tab;
+            draft.follows &= tab == draft.tab;
             draft.tab = tab;
             cx.notify();
         }
@@ -876,6 +979,7 @@ impl MovieView {
         if let Some(draft) = &mut self.filtering {
             draft.qualities.clear();
             draft.tab = SourceTab::All;
+            draft.follows = false;
             draft.languages_changed = false;
             cx.notify();
         }
@@ -887,17 +991,25 @@ impl MovieView {
         let Some(draft) = self.filtering.take() else {
             return;
         };
-        let changed =
-            self.qualities != draft.qualities || self.order != draft.order || shown != draft.tab;
+        let tab = if draft.follows {
+            None
+        } else if shown != draft.tab || draft.languages_changed {
+            Some(draft.tab.clone())
+        } else {
+            self.tab.clone()
+        };
+        let changed = self.qualities != draft.qualities
+            || self.order != draft.order
+            || shown != draft.tab
+            || self.tab != tab;
         self.qualities = draft.qualities;
         self.order = draft.order;
-        if shown != draft.tab || draft.languages_changed {
-            self.tab = Some(draft.tab);
-        }
+        self.tab = tab;
         // Los de una descarga rigen solo hasta cerrarla (CA-160.3).
         if draft.languages_changed && self.download.is_none() {
-            let tab = self.tab.clone();
-            ActiveLibrary::set_source_prefs(SourcePrefs { tab }, cx);
+            let mut prefs = ActiveLibrary::source_prefs(cx);
+            prefs.tab = self.tab.clone();
+            ActiveLibrary::set_source_prefs(prefs, cx);
         }
         if changed {
             self.listing.reorder(cx.background_executor().now());
@@ -941,6 +1053,7 @@ impl MovieView {
                 self.streams = StreamsState::Ready(query.report().into());
                 self.unanswered = (0..query.len()).collect();
                 self.query = Some(Arc::new(query));
+                self.asked_at = Some(cx.background_executor().now());
                 self.ask_unanswered(cx);
             }
             Err(error) => {
@@ -1018,6 +1131,7 @@ impl MovieView {
 
     /// Vuelve a preguntar a los addons; el foco pasa a la primera fuente que llegue.
     pub(crate) fn retry_sources(&mut self, cx: &mut Context<Self>) {
+        self.asked_at = None;
         self.show_sources(cx);
         input::focus_initial(cx);
     }
@@ -1102,8 +1216,10 @@ impl MovieView {
         }
         match panel.read(cx).engine() {
             Engine::On => {
-                if let Some(stream) = self.waiting.take() {
-                    self.play(&stream, window, cx);
+                match self.waiting.take() {
+                    Some(stream) if self.sources_open => self.choose_source(&stream, window, cx),
+                    Some(stream) => self.play(&stream, window, cx),
+                    None => {}
                 }
                 self.auto_check(cx);
             }
@@ -1545,7 +1661,7 @@ impl MovieView {
             view.wait_for_source(cx);
         });
         match found {
-            Some(found) => self.adopt_sources(found, cx),
+            Some(found) => self.adopt_sources(found.query, found.report, found.unanswered, cx),
             None => self.load_sources(cx),
         }
         self.keep_source(cx);
@@ -1988,21 +2104,35 @@ impl Render for MovieView {
         new.sort_by_key(|&language| near.distance(&[language]));
         self.tabs.append(&mut new);
         let tabs = if languages {
-            sources::tabs(profile, &self.tabs, &tab, &table)
+            // En los filtros salen también los del perfil, aunque ahora no estén elegidos.
+            let offered = self.filtering.as_ref().map_or_else(
+                || tab.clone(),
+                |draft| {
+                    let mut chosen = tab.languages().to_vec();
+                    let audios = SourcePrefs::default().shown(&self.profile_audios(cx));
+                    for &language in draft.tab.languages().iter().chain(audios.languages()) {
+                        if !chosen.contains(&language) {
+                            chosen.push(language);
+                        }
+                    }
+                    SourceTab::Languages(chosen)
+                },
+            );
+            sources::tabs(profile, &self.tabs, &offered, &table)
         } else {
             Vec::new()
         };
         let notice = table.none_in(&tab, searching);
         let matches = match (&mut self.streams, &self.filtering) {
             (StreamsState::Ready(found), Some(draft)) => {
-                found.matching(draft, download, &self.checks)
+                found.matching(draft, download, self.hidden, &self.checks)
             }
             _ => 0,
         };
         let anchor = match &self.streams {
             StreamsState::Ready(_) if self.sources_open => self.listing.sync(
                 table.rows.iter().map(|source| source.id).collect(),
-                (table.slots(notice), notice, table.failed()),
+                table.shape(notice),
                 &self.streams_scroll,
                 self.filtering.is_some(),
                 window,
@@ -2034,6 +2164,9 @@ impl Render for MovieView {
                 table,
                 tabs,
                 tab,
+                follows: self.follows_profile(cx),
+                profile: !self.profile_audios(cx).is_empty(),
+                hidden: self.hidden,
                 tabs_scroll: &self.tabs_scroll,
                 filtering: self.filtering.clone(),
                 matches,

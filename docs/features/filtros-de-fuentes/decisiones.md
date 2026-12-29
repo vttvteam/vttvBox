@@ -50,3 +50,27 @@ Alternatives considered:
 Decision: C, elegida por el usuario sobre maquetas (2026-12-28).
 Consequences: no se lee qué está sin filtrar. «Activar motor y reproducir» ocupa dos líneas. Los datos de la tarjeta pierden su rótulo.
 Status: active; la parte de la tarjeta, superseded by AD-215 (2026-12-29)
+
+## AD-223: La lista sigue todos los idiomas del perfil
+
+Date: 2026-12-29
+Context: el perfil guarda una lista ordenada de audios (AD-181), pero la lista de fuentes solo usaba el primero. Además, al aplicar un idioma una vez, esa selección mandaba siempre sobre el perfil, sin forma de volver.
+Alternatives considered:
+- A) Seguir todos los idiomas del perfil, con un interruptor en los filtros.
+- B) Una casilla «Los del perfil» junto a «Todos». Parece un idioma más.
+- C) Además, pasar a seguir el perfil las selecciones guardadas que coinciden con su primer idioma. Pisaría a quien eligió solo ese a propósito.
+Decision: A, aprobada por el usuario sobre maqueta (2026-12-29).
+Consequences: cambia de AD-181 que el filtro sea independiente del perfil. Quien ya tenía idiomas elegidos enciende el interruptor una vez. El orden entre idiomas solo vale siguiendo el perfil: una selección propia no expresa preferencia. No hace falta migrar: no guardar selección ya significaba seguir el perfil.
+Status: active
+
+## AD-224: El español sin precisar va en un grupo que se puede ocultar
+
+Date: 2026-12-29
+Context: al filtrar por «Latino» salían fuentes que solo dicen «español» entre las latinas, porque el orden por rapidez deshacía el de CA-66.3. El usuario las tomaba por castellanas y no quiere verlas mezcladas.
+Alternatives considered:
+- A) Un grupo aparte al final, que se puede ocultar, igual que «No dicen su idioma».
+- B) Dejarlas detrás de las exactas dentro de cada grupo de rapidez. Seguirían mezcladas.
+- C) No mostrarlas. Muchas traen varios idiomas y sí pueden traer latino.
+Decision: A, elegida por el usuario sobre maqueta (2026-12-29).
+Consequences: sustituye la parte de AD-111 por la que cuentan en las dos variantes. Con una variante del español elegida, una fuente con «español» e inglés va en ese grupo aunque se haya elegido también inglés, para que la lista no vuelva a mezclarlas. Los dos grupos se guardan por perfil junto a los idiomas elegidos. La propuesta va la primera de su grupo y no de toda la lista: si subiera, habría una dudosa entre las latinas. «La más rápida» se sigue diciendo de la más rápida de todas, aunque la propuesta sea otra.
+Status: active

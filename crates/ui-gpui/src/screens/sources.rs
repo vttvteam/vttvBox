@@ -7,7 +7,7 @@ mod look;
 use crate::input::{self, Spot, nav::Dir};
 use crate::movie_view::MovieView;
 use crate::movie_view::checks::{self, Check, Checks, Link, LinkKey};
-use crate::movie_view::download::{self, Download};
+use crate::movie_view::download::Download;
 use crate::movie_view::labels::{self, Label};
 use crate::screens::mascot::{self, Mascot, Scene, mascot};
 use crate::theme;
@@ -16,9 +16,12 @@ use crate::widgets::button::{self, button, named};
 use crate::widgets::icon::{self, glyph};
 use crate::widgets::side_panel::{SidePanel, fading_list};
 use crate::widgets::{language_flag, skeleton};
-use application::{Connection, ReadSource, ReadSources, SourceTab, StreamsReport, TabSources};
+use application::{
+    Connection, HiddenGroups, ReadSource, ReadSources, SourceTab, StreamsReport, TabSources,
+    language_rank, vague_spanish,
+};
 use domain::{Language, Stream, StreamSource};
-pub(crate) use filters::{ALL_LANGUAGES, Chip, Draft, Order, order_key, quality_key};
+pub(crate) use filters::{ALL_LANGUAGES, Chip, Draft, Order, PROFILE, order_key, quality_key};
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, Element, ElementId, FontWeight,
     GlobalElementId, InspectorElementId, LayoutId, Pixels, Point, ScrollHandle, SharedString,
@@ -26,6 +29,7 @@ use gpui::{
 };
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
+use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -38,6 +42,8 @@ const TABS: &str = "sources/tab/";
 /// Botón que abre «Filtros y orden» (HU-156). Va con la clave de los idiomas: al llegar más
 /// fuentes, la lista no le quita el foco.
 pub(crate) const FILTERS: &str = "sources/tab/open";
+/// Los títulos de los grupos que se pueden ocultar.
+const GROUPS: &str = "sources/group/";
 /// Alto de una fila, en rem; van pegadas.
 const ROW: f32 = 2.75;
 const ROW_GAP: f32 = 0.;
@@ -69,6 +75,89 @@ pub(crate) fn tab_key(language: Option<Language>) -> String {
     }
 }
 
+/// Un grupo de la lista que se puede ocultar (HU-168).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Group {
+    /// Las que solo dicen «español».
+    Spanish,
+    /// Las que no dicen su idioma.
+    Unknown,
+}
+
+impl Group {
+    /// Oculta el grupo o vuelve a mostrarlo.
+    pub(crate) fn toggle(self, hidden: &mut HiddenGroups) {
+        let of = match self {
+            Self::Spanish => &mut hidden.spanish,
+            Self::Unknown => &mut hidden.unknown,
+        };
+        *of = !*of;
+    }
+
+    const fn key(self) -> &'static str {
+        match self {
+            Self::Spanish => "sources/group/spanish",
+            Self::Unknown => "sources/group/unknown",
+        }
+    }
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Spanish => "Español sin precisar",
+            Self::Unknown => "No dicen su idioma",
+        }
+    }
+
+    const fn selector(self) -> &'static str {
+        match self {
+            Self::Spanish => "sources-vague",
+            Self::Unknown => "sources-unknown",
+        }
+    }
+}
+
+/// Un grupo de la tabla: cuántas fuentes tiene y cuántas filas da, que son ninguna si está oculto.
+#[derive(Clone, Copy)]
+pub(crate) struct Section {
+    group: Group,
+    count: usize,
+    rows: usize,
+}
+
+/// Un hijo de la lista, en su orden.
+#[derive(Clone, Copy)]
+enum Item {
+    Row(usize),
+    /// Que ninguna es de los idiomas elegidos.
+    NoLanguage,
+    Title(Section),
+    /// El título de las que no respondieron.
+    Quiet,
+}
+
+/// Una fuente que se puede probar sola.
+pub(crate) struct Candidate {
+    /// De dónde sale.
+    pub source: StreamSource,
+    /// Su grupo y el puesto de su idioma: una respuesta no vale por las de un nivel anterior que
+    /// falten por probar (CA-167.2 y CA-168.3).
+    pub level: (usize, usize),
+    /// No declara 0 semillas.
+    pub seeded: bool,
+}
+
+/// Lo que se compara entre dos pintados de la lista, además de las filas.
+pub(crate) struct Shape {
+    /// El hijo de la lista que ocupa cada fila.
+    slots: Vec<usize>,
+    /// Las claves de lo que puede tener el foco, filas y títulos, en su orden.
+    stops: Vec<String>,
+    notice: bool,
+    failed: Vec<RowId>,
+    /// La fila propuesta.
+    lead: Option<RowId>,
+}
+
 fn language_name(language: Language) -> &'static str {
     language.name().unwrap_or("Otro idioma")
 }
@@ -98,8 +187,10 @@ fn checkable(source: &ReadSource, state: Option<&Check>) -> bool {
 #[derive(Default)]
 pub(crate) struct Listing {
     rows: Vec<RowId>,
-    /// Hijo de la lista que ocupaba cada fila: entre los dos grupos hay textos.
+    /// Hijo de la lista que ocupaba cada fila: entre los grupos hay textos.
     slots: Vec<usize>,
+    /// Lo que podía tener el foco, en su orden.
+    stops: Vec<String>,
     /// Cuándo pasó el foco solo a otra fuente (CA-161.7), y cuántas veces lo había movido la
     /// persona hasta entonces.
     led_at: Option<(Instant, u64)>,
@@ -107,6 +198,8 @@ pub(crate) struct Listing {
     notice: bool,
     /// Las que no habían respondido.
     failed: Vec<RowId>,
+    /// La que tenía el foco sin tocar nada: la propuesta o, sin ella, la primera.
+    proposed: Option<RowId>,
     /// Dónde estaba el puntero al abrir: quieto ahí no cuenta como haber tocado la lista.
     pointer: Option<Point<Pixels>>,
     moves: u64,
@@ -120,6 +213,8 @@ pub(crate) struct Listing {
     moved_at: Option<Instant>,
     /// Tras «Aplicar», el foco vuelve a los filtros y no a la primera fila.
     keep_focus: bool,
+    /// Se acaba de plegar o desplegar un grupo: lo de arriba no cambia y no hay fila que sujetar.
+    folded: bool,
 }
 
 /// Fila que debe seguir a `y` píxeles del borde de arriba de la lista.
@@ -139,42 +234,73 @@ impl Listing {
         };
     }
 
+    /// Se plegó o desplegó un grupo: el desplazamiento se queda como está, para no mover su
+    /// título.
+    pub(crate) fn fold(&mut self) {
+        self.folded = true;
+    }
+
     /// El foco ya tiene destino: la lista que se rehace no lo mueve.
     pub(crate) fn keep_focus(&mut self) {
         self.keep_focus = true;
     }
 
     /// Se llama antes de pintar `rows`, con las medidas del fotograma anterior todavía en
-    /// `scroll`; `slots` es el hijo de la lista que ocupa cada una, y `failed`, las que no
-    /// respondieron. Con `covered`, los idiomas
-    /// están en su lugar y el foco no se toca.
+    /// `scroll`. Con `covered`, los idiomas están en su lugar y el foco no se toca.
     pub(crate) fn sync(
         &mut self,
         rows: Vec<RowId>,
-        (slots, notice, failed): (Vec<usize>, bool, Vec<RowId>),
+        shape: Shape,
         scroll: &ScrollHandle,
         covered: bool,
         window: &Window,
         cx: &mut App,
     ) -> Option<Anchor> {
+        let Shape {
+            slots,
+            stops,
+            notice,
+            failed,
+            lead,
+        } = shape;
         let pointer = window.mouse_position();
         let opened_at = *self.pointer.get_or_insert(pointer);
-        if self.rows == rows && self.slots == slots && self.notice == notice {
+        let folded = std::mem::take(&mut self.folded);
+        // Sin tocar nada, el foco es de la propuesta o, sin ella, de la primera fila.
+        let proposed = lead.or_else(|| rows.first().copied());
+        // Puede cambiar sin que se mueva ninguna fila: cada grupo tiene su primera.
+        let led = std::mem::replace(&mut self.proposed, proposed) != proposed;
+        let same = self.rows == rows && self.slots == slots && self.stops == stops;
+        if same && self.notice == notice && !led {
             return None;
         }
         let same_notice = self.notice == notice;
         self.notice = notice;
         let had_failed = std::mem::replace(&mut self.failed, failed);
+        let old_stops = std::mem::replace(&mut self.stops, stops);
+        let focus = input::focused(window, cx);
+        let on_title = focus.as_ref().filter(|key| key.starts_with(GROUPS));
         // Con el consentimiento del motor encima, o en una pestaña, no se quita el foco.
-        let on_top = !covered
-            && input::last_dialog(cx) == Some(DIALOG)
+        let free = !covered && input::last_dialog(cx) == Some(DIALOG);
+        // El título que desaparece cede el foco a lo que ocupa su sitio (CA-168.4).
+        if free && let Some(title) = on_title {
+            self.touched = true;
+            if !self
+                .stops
+                .iter()
+                .any(|stop| stop.as_str() == title.as_ref())
+            {
+                self.refocus_near(&old_stops, title, cx);
+            }
+        }
+        let on_top = free
             && !std::mem::take(&mut self.keep_focus)
-            && !input::focused(window, cx).is_some_and(|key| key.starts_with(TABS));
-        // Sin tocar nada, el foco es de la primera fila, que es la propuesta.
-        let first = rows.first().filter(|_| on_top && self.rows != rows);
+            && on_title.is_none()
+            && !focus.is_some_and(|key| key.starts_with(TABS));
+        let first = proposed.filter(|_| on_top && (led || self.rows != rows));
         if self.rows.is_empty() {
             self.moves = input::moves(cx);
-            if let Some(&first) = first {
+            if let Some(first) = first {
                 input::refocus(row_key(first), cx);
             }
             (self.rows, self.slots) = (rows, slots);
@@ -216,12 +342,14 @@ impl Listing {
                 let row = &self.rows[i];
                 rows.contains(row) && (!self.failed.contains(row) || had_failed.contains(row))
             };
-            if on_top
-                && let Some(i) = focused.filter(|i| !stays(i))
-                && let Some(next) = (i + 1..self.rows.len()).chain((0..i).rev()).find(stays)
-            {
-                self.led_at = Some((cx.background_executor().now(), input::moves(cx)));
-                input::refocus(row_key(self.rows[next]), cx);
+            if on_top && let Some(i) = focused.filter(|i| !stays(i)) {
+                if let Some(next) = (i + 1..self.rows.len()).chain((0..i).rev()).find(stays) {
+                    self.led_at = Some((cx.background_executor().now(), input::moves(cx)));
+                    input::refocus(row_key(self.rows[next]), cx);
+                } else {
+                    // Sin filas, queda el título que ocupa su sitio.
+                    self.refocus_near(&old_stops, &row_key(self.rows[i]), cx);
+                }
             }
             let listed = |&i: &usize| rows.contains(&self.rows[i]) && stays(&i);
             hovered
@@ -235,8 +363,8 @@ impl Listing {
                     })
                 })
         } else {
-            if let Some(&first) = first {
-                if self.rows.first() != Some(&first) {
+            if let Some(first) = first {
+                if led {
                     self.led_at = Some((cx.background_executor().now(), input::moves(cx)));
                 }
                 input::refocus(row_key(first), cx);
@@ -248,7 +376,15 @@ impl Listing {
             self.moved_at = Some(cx.background_executor().now());
         }
         (self.rows, self.slots) = (rows, slots);
-        anchor
+        anchor.filter(|_| !folded)
+    }
+
+    /// Pone el foco en lo que ahora está donde estaba `gone` entre `before`.
+    fn refocus_near(&self, before: &[String], gone: &str, cx: &mut App) {
+        let at = before.iter().position(|stop| stop == gone).unwrap_or(0);
+        if let Some(next) = self.stops.get(at).or_else(|| self.stops.last()) {
+            input::refocus(next.clone(), cx);
+        }
     }
 
     /// Si la persona ya tocó la lista: entonces la fila que mira no se mueve al llegar más.
@@ -355,10 +491,13 @@ pub(crate) struct TableKey {
     /// Las que respondieron van por rapidez: con la prueba encendida, no al comprobar solo
     /// los enlaces directos.
     pub by_speed: bool,
-    /// Los idiomas que van primero al descargar, sin quitar los demás (CA-160.2).
-    pub preferred: Vec<Language>,
-    /// Se elige qué descargar (HU-140), con el motor de torrents encendido o no.
-    pub download: Option<bool>,
+    /// Los idiomas que van primero, en orden: los del perfil al seguirlo y, al descargar,
+    /// también los guardados (CA-167.2 y CA-167.6).
+    pub priority: Vec<Language>,
+    /// Los grupos que no dan filas (CA-168.5).
+    pub hidden: HiddenGroups,
+    /// Se elige qué descargar (HU-140).
+    pub download: bool,
     /// Solo las de esas calidades; ninguna son todas (CA-156.2).
     pub qualities: Vec<u16>,
     /// El orden elegido (CA-156.4).
@@ -404,19 +543,19 @@ impl Remembered {
 /// Las filas de la pestaña elegida y las cuentas de las pestañas.
 #[derive(Default)]
 pub(crate) struct Table {
-    /// La fuente propuesta, que es la primera fila, y por qué lo es (CA-161.1).
+    /// La fuente propuesta, la primera de su grupo, y por qué lo es (CA-161.1).
     pub lead: Option<(&'static str, RowId)>,
     /// Las calidades que hay, de mayor a menor; 0 son las que no la dicen.
     pub present: Vec<u16>,
-    /// Primero las de la pestaña y, detrás, las que no dicen su idioma.
+    /// Primero las de la pestaña y, detrás, las de cada grupo que se ve.
     pub rows: Vec<Source>,
     /// Cuántas son de la pestaña.
     pub shown: usize,
     /// Cuántas van en el primer grupo: las de la pestaña y la recordada, que puede no serlo.
     top: usize,
-    /// Desde qué fila van las que se apartan al final por no responder (CA-122.4).
-    quiet: usize,
-    /// Todas las fuentes, se vean o no; al descargar, las que se pueden descargar.
+    /// Los grupos con fuentes, detrás del primero.
+    sections: Vec<Section>,
+    /// Todas las fuentes, se vean o no; al descargar, sin las HLS.
     pub total: usize,
     /// Las que dieron los addons.
     pub found: usize,
@@ -430,17 +569,13 @@ pub(crate) struct Table {
     tested: Tested,
 }
 
-/// Las fuentes que no se ofrecen para descargar (HU-140).
+/// Al descargar, lo que queda por probar y lo que no se ofrece (HU-140).
 #[derive(Default)]
 struct Tested {
-    /// Quedan en esta tanda, como mucho.
+    /// Quedan por probar, como mucho.
     pending: usize,
-    /// Se puede probar otra tanda.
-    more: bool,
     /// Respondieron y son HLS.
     hls: usize,
-    /// Hay torrents que el motor apagado no deja probar.
-    torrents: bool,
 }
 
 impl Table {
@@ -467,22 +602,53 @@ impl Table {
         !tab.languages().is_empty() && !searching && self.shown == 0 && self.total > 0
     }
 
-    /// El hijo de la lista que ocupa cada fila: entre los dos primeros grupos,
-    /// uno con el aviso de `notice` y el título, y otro antes de las que no respondieron.
-    pub(crate) fn slots(&self, notice: bool) -> Vec<usize> {
-        let between = usize::from(notice || self.top < self.quiet);
-        (0..self.rows.len())
-            .map(|i| {
-                let titles = if i < self.top { 0 } else { between };
-                i + titles + usize::from(i >= self.quiet)
-            })
-            .collect()
+    /// Los hijos de la lista, en su orden: de aquí salen la posición de cada fila, lo que puede
+    /// tener el foco y lo que se pinta.
+    fn items(&self, notice: bool) -> Vec<Item> {
+        let mut items: Vec<Item> = (0..self.top).map(Item::Row).collect();
+        items.extend(notice.then_some(Item::NoLanguage));
+        let mut next = self.top;
+        for &section in &self.sections {
+            items.push(Item::Title(section));
+            items.extend((next..next + section.rows).map(Item::Row));
+            next += section.rows;
+        }
+        if next < self.rows.len() {
+            items.push(Item::Quiet);
+            items.extend((next..self.rows.len()).map(Item::Row));
+        }
+        items
     }
 
-    /// El hijo de la lista que sigue a las filas y a los textos entre sus grupos.
-    fn after_rows(&self, notice: bool) -> usize {
-        let len = self.rows.len();
-        len + usize::from(notice || self.top < self.quiet) + usize::from(self.quiet < len)
+    /// La clave de foco de un hijo, si puede tenerlo.
+    fn stop(&self, item: Item) -> Option<String> {
+        match item {
+            Item::Row(i) => Some(row_key(self.rows[i].id)),
+            Item::Title(section) => Some(section.group.key().to_owned()),
+            Item::NoLanguage | Item::Quiet => None,
+        }
+    }
+
+    /// Lo primero de la lista que puede tener el foco.
+    fn entry(&self) -> Option<String> {
+        (self.items(false).into_iter()).find_map(|item| self.stop(item))
+    }
+
+    /// La forma de la lista, para saber qué cambió desde el último pintado.
+    pub(crate) fn shape(&self, notice: bool) -> Shape {
+        let items = self.items(notice);
+        let slots = (items.iter().enumerate())
+            .filter_map(|(at, item)| matches!(item, Item::Row(_)).then_some(at))
+            .collect();
+        Shape {
+            slots,
+            stops: (items.into_iter())
+                .filter_map(|item| self.stop(item))
+                .collect(),
+            notice,
+            failed: self.failed(),
+            lead: self.lead.map(|(_, id)| id),
+        }
     }
 }
 
@@ -503,12 +669,15 @@ impl Found {
         }
         let read = &*self.read.get_or_insert_with(|| self.report.read());
         let found = read.len();
-        let (files, tested) = match key.download {
-            Some(engine_on) => {
-                let (files, tested) = downloadable(read, engine_on, checks);
-                (Some(files), tested)
-            }
-            None => (None, Tested::default()),
+        let (files, tested) = if key.download {
+            let (files, hls) = downloadable(read, checks);
+            let tested = Tested {
+                pending: checks.pending(),
+                hls,
+            };
+            (Some(files), tested)
+        } else {
+            (None, Tested::default())
         };
         let report = files.as_ref().unwrap_or(read);
         let known = |stream: &Stream| checks::known(&checks.states, stream);
@@ -520,7 +689,7 @@ impl Found {
             .collect();
         present.sort_unstable_by(|a, b| b.cmp(a));
         present.dedup();
-        for group in [&mut rows.shown, &mut rows.unknown] {
+        for group in [&mut rows.shown, &mut rows.vague, &mut rows.unknown] {
             group.retain(|source| chosen_quality(&key.qualities, source));
         }
         let upcoming = checks.upcoming();
@@ -528,10 +697,17 @@ impl Found {
             matches!(checks.link(&source.stream), Some(Link::Testing { .. }))
                 || upcoming.contains(&LinkKey::from(&source.stream.source))
         };
-        // En cada grupo, el orden elegido o, sin él, de la más rápida a la más lenta; después las
-        // que se prueban, y las demás conservan su orden (CA-122.5, CA-156.4 y CA-158.8).
-        for group in [&mut rows.shown, &mut rows.unknown] {
-            group.sort_by_key(|source| {
+        // En cada grupo, el orden elegido o, sin él, por idioma y dentro de la más rápida a la
+        // más lenta; después las que se prueban, y las demás conservan su orden (CA-122.5,
+        // CA-156.4, CA-158.8 y CA-167.2).
+        let rank = |source: &ReadSource| match key.order {
+            Order::Default => {
+                language_rank(&key.priority, &source.languages(known(&source.stream)))
+            }
+            _ => 0,
+        };
+        for group in [&mut rows.shown, &mut rows.vague, &mut rows.unknown] {
+            group.sort_by_cached_key(|source| {
                 let link = checks.link(&source.stream);
                 let speed = match key.by_speed {
                     true => place(link, key.discard),
@@ -540,26 +716,51 @@ impl Found {
                         Duration::ZERO,
                     ),
                 };
-                let other =
-                    key.order == Order::Default && other_language(&key.preferred, source, &known);
                 let still = key.by_speed && link.is_none() && !waiting(source);
-                (other, still, speed, key.order.rank(source))
+                (rank(source), still, speed, key.order.rank(source))
             });
         }
         let failed = |source: &ReadSource| checks.link(&source.stream).is_some_and(Link::failed);
-        let last = pin_last(&mut rows, key.last.as_ref(), |source| {
+        let last = pin_last(&mut rows, key.last.as_ref(), key.hidden, |source| {
             key.discard || !failed(source)
         });
         let mut quiet = Vec::new();
-        for group in [&mut rows.shown, &mut rows.unknown] {
-            let (out, stay) = std::mem::take(group)
+        let mut sections = Vec::new();
+        let groups = [
+            (&mut rows.shown, None),
+            (&mut rows.vague, Some(Group::Spanish)),
+            (&mut rows.unknown, Some(Group::Unknown)),
+        ];
+        for (rows, group) in groups {
+            let (mut out, stay): (Vec<_>, Vec<_>) = std::mem::take(rows)
                 .into_iter()
                 .partition(|source| key.discard && failed(source));
-            *group = stay;
-            let mut out: Vec<_> = out;
+            *rows = stay;
+            let count = rows.len();
+            let hidden = match group {
+                Some(Group::Spanish) => key.hidden.spanish,
+                Some(Group::Unknown) => key.hidden.unknown,
+                None => false,
+            };
+            if hidden {
+                rows.clear();
+                out.clear();
+            }
             quiet.append(&mut out);
+            if let Some(group) = group
+                && count > 0
+            {
+                sections.push(Section {
+                    group,
+                    count,
+                    rows: rows.len(),
+                });
+            }
         }
-        let links = || (rows.shown.iter().chain(&rows.unknown)).map(|s| checks.link(&s.stream));
+        let links = || {
+            (rows.shown.iter().chain(&rows.vague).chain(&rows.unknown))
+                .map(|source| checks.link(&source.stream))
+        };
         let fastest = key.by_speed.then(|| fastest(links())).flatten();
         let counts = if key.languages {
             report.language_counts(&known)
@@ -574,18 +775,19 @@ impl Found {
             })
             .collect();
         let top = rows.shown.len();
-        let quiet_from = top + rows.unknown.len();
+        let quiet_from = top + rows.vague.len() + rows.unknown.len();
         let mut sources: Vec<Source> = rows
             .shown
             .into_iter()
+            .chain(rows.vague)
             .chain(rows.unknown)
             .chain(quiet)
             .map(|source| Source {
                 link: checks.link(&source.stream),
                 waiting: waiting(source),
                 fastest: fastest.is_some() && checks.link(&source.stream) == fastest,
-                download: key.download.is_some(),
-                preferred: !other_language(&key.preferred, source, &known),
+                preferred: language_rank(&key.priority, &source.languages(known(&source.stream)))
+                    != usize::MAX,
                 // Lo ya probado no se comprueba aparte.
                 last: last
                     .filter(|(id, _)| *id == source.id)
@@ -593,28 +795,41 @@ impl Found {
                 ..Source::new(source, checks::state(&checks.states, &source.stream), &key)
             })
             .collect();
+        let groups: Vec<_> = std::iter::once(top)
+            .chain(sections.iter().map(|section| section.rows))
+            .scan(0, |start, len| {
+                let from = *start;
+                *start += len;
+                Some(from..*start)
+            })
+            .collect();
         // Siempre que se pueda: si apareciera después, empujaría la lista que se mira.
-        let lead = if key.download.is_some() {
+        let lead = if key.download {
+            let alive = |source: &Source| matches!(source.link, Some(Link::Alive(_)));
             let filters = (key.tab.clone(), key.qualities.clone(), key.order);
             let id = self.kept.take().filter(|(of, _)| *of == filters);
-            let kept = id.and_then(|(_, id)| sources.iter().position(|source| source.id == id));
-            // La primera de un idioma preferido o, terminada la tanda, la primera sin más.
-            let at = kept.or_else(|| {
-                (sources.iter().position(|source| source.preferred))
-                    .or((tested.pending == 0 && !sources.is_empty()).then_some(0))
+            let kept = id.and_then(|(_, id)| {
+                (sources.iter()).position(|source| source.id == id && alive(source))
             });
+            // La primera de un idioma preferido que responda o, terminadas las pruebas, la de siempre.
+            let at = kept
+                .or_else(|| (sources.iter()).position(|source| source.preferred && alive(source)))
+                .or_else(|| {
+                    let listed = (tested.pending == 0).then_some(&sources[..quiet_from])?;
+                    featured(listed, &groups, &key).map(|(_, at)| at)
+                });
             self.kept = at.map(|at| (filters, sources[at].id));
             at.map(|at| (FIRST, at))
         } else {
-            featured(&sources[..quiet_from], &key)
+            featured(&sources[..quiet_from], &groups, &key)
         };
-        let mut top = top;
         let lead = lead.map(|(title, at)| {
-            // Sube a la primera fila; si no es del primer grupo, y lo hay, entra en él.
-            top += usize::from(top > 0 && at >= top);
+            // Sube a la primera fila de su grupo: no pasa a otro (CA-168.2).
+            let group = groups.iter().find(|group| group.contains(&at));
+            let start = group.map_or(at, |group| group.start);
             let source = sources.remove(at);
             let id = source.id;
-            sources.insert(0, source);
+            sources.insert(start, source);
             (title, id)
         });
         let table = Rc::new(Table {
@@ -622,7 +837,7 @@ impl Found {
             present,
             shown,
             top,
-            quiet: quiet_from,
+            sections,
             total: report.len(),
             found,
             answers: checks.answers().filter(|_| checks.pending() > 0),
@@ -638,42 +853,70 @@ impl Found {
     /// Las que se ven, en el orden en que conviene probarlas (CA-158.3 y CA-158.4): la recordada,
     /// las de los idiomas elegidos y las que no dicen el suyo, y en cada grupo el orden elegido o,
     /// sin él, las de más semillas. Al final, las que declaran 0.
-    pub(crate) fn candidates(&mut self, key: &TableKey, checks: &Checks) -> Vec<StreamSource> {
+    pub(crate) fn candidates(&mut self, key: &TableKey, checks: &Checks) -> Vec<Candidate> {
         let report = &*self.read.get_or_insert_with(|| self.report.read());
         let known = |stream: &Stream| checks::known(&checks.states, stream);
         let mut rows = report.in_tab(&key.tab, &known);
-        for group in [&mut rows.shown, &mut rows.unknown] {
+        // Las ocultas no se prueban solas (CA-168.6).
+        if key.hidden.spanish {
+            rows.vague.clear();
+        }
+        if key.hidden.unknown {
+            rows.unknown.clear();
+        }
+        for group in [&mut rows.shown, &mut rows.vague, &mut rows.unknown] {
             group.retain(|source| chosen_quality(&key.qualities, source));
             group.sort_by_key(|source| match key.order {
                 Order::Default => Order::MostSeeds.rank(source),
                 order => order.rank(source),
             });
             if key.order == Order::Default {
-                group.sort_by_key(|source| other_language(&key.preferred, source, &known));
+                group.sort_by_cached_key(|source| {
+                    language_rank(&key.priority, &source.languages(known(&source.stream)))
+                });
             }
         }
-        pin_last(&mut rows, key.last.as_ref(), |_| true);
-        let (alive, empty): (Vec<_>, Vec<_>) = (rows.shown.into_iter())
-            .chain(rows.unknown)
-            .partition(|source| key.order != Order::Default || source.seeders != Some(0));
-        (alive.into_iter().chain(empty))
-            .map(|source| source.stream.source.clone())
-            .collect()
+        pin_last(&mut rows, key.last.as_ref(), key.hidden, |_| true);
+        let groups = [rows.shown, rows.vague, rows.unknown];
+        let (alive, empty): (Vec<_>, Vec<_>) = (groups.into_iter().enumerate())
+            .flat_map(|(group, rows)| rows.into_iter().map(move |source| (group, source)))
+            .map(|(group, source)| {
+                let rank = match key.order {
+                    Order::Default => {
+                        language_rank(&key.priority, &source.languages(known(&source.stream)))
+                    }
+                    _ => 0,
+                };
+                Candidate {
+                    source: source.stream.source.clone(),
+                    level: (group, rank),
+                    seeded: key.order != Order::Default || source.seeders != Some(0),
+                }
+            })
+            .partition(|candidate| candidate.seeded);
+        alive.into_iter().chain(empty).collect()
     }
 
     /// Cuántas fuentes dejaría ver esa elección (CA-156.5).
     pub(crate) fn matching(
         &mut self,
         draft: &Draft,
-        download: Option<bool>,
+        download: bool,
+        hidden: HiddenGroups,
         checks: &Checks,
     ) -> usize {
         let read = &*self.read.get_or_insert_with(|| self.report.read());
-        let files = download.map(|engine_on| downloadable(read, engine_on, checks).0);
+        let files = download.then(|| downloadable(read, checks).0);
         let report = files.as_ref().unwrap_or(read);
         let known = |stream: &Stream| checks::known(&checks.states, stream);
-        let rows = report.in_tab(&draft.tab, &known);
-        (rows.shown.iter().chain(&rows.unknown))
+        let mut rows = report.in_tab(&draft.tab, &known);
+        if hidden.spanish {
+            rows.vague.clear();
+        }
+        if hidden.unknown {
+            rows.unknown.clear();
+        }
+        (rows.shown.iter().chain(&rows.vague).chain(&rows.unknown))
             .filter(|source| chosen_quality(&draft.qualities, source))
             .count()
     }
@@ -686,50 +929,29 @@ const STARTING: &str = "Activando el motor de torrents…";
 /// Filas de carga antes de la primera respuesta.
 const GHOSTS: usize = 8;
 
-/// Si no es de ninguno de `preferred`. Un español sin precisar vale por sus dos variantes; sin
-/// preferidos, ninguna es de otro.
-fn other_language(
-    preferred: &[Language],
-    source: &ReadSource,
-    known: &dyn Fn(&Stream) -> Option<Vec<Language>>,
-) -> bool {
-    let found = source.languages(known(&source.stream));
-    !preferred.is_empty()
-        && preferred
-            .iter()
-            .all(|language| language.distance(&found) > 1)
-}
-
-/// Las que respondieron y son un archivo, con el tamaño que declara el archivo y no el texto del
-/// addon (CA-140.5), y lo que queda fuera.
-fn downloadable(read: &ReadSources, engine_on: bool, checks: &Checks) -> (ReadSources, Tested) {
-    let mut tested = Tested {
-        pending: checks.pending(),
-        more: checks.more_left(),
-        ..Tested::default()
-    };
+/// Las que se pueden descargar, con el tamaño que declara el archivo si ya se comprobó (CA-140.5),
+/// y cuántas se apartan por ser HLS (CA-140.6).
+fn downloadable(read: &ReadSources, checks: &Checks) -> (ReadSources, usize) {
+    let mut hls = 0;
     let mut seen = HashSet::new();
     let mut files = Vec::new();
     for source in read.in_tab(&SourceTab::All, &|_| None).shown {
         let of = LinkKey::from(&source.stream.source);
-        let probe = checks.probes.get(&of).copied().unwrap_or_default();
-        let testable = engine_on || matches!(of, LinkKey::Url(_));
+        let probe = checks.probes.get(&of).copied();
         // Varios addons pueden dar la misma.
         if !seen.insert(of) {
             continue;
         }
-        match checks.link(&source.stream) {
-            Some(Link::Alive(_)) if probe.hls => tested.hls += 1,
-            Some(Link::Alive(_)) => files.push(ReadSource {
+        match probe {
+            Some(probe) if probe.hls => hls += 1,
+            Some(probe) => files.push(ReadSource {
                 size: probe.size,
                 ..source.clone()
             }),
-            Some(Link::Testing { .. } | Link::Silent) => {}
-            None if testable => {}
-            None => tested.torrents = true,
+            None => files.push(source.clone()),
         }
     }
-    (files.into_iter().collect(), tested)
+    (files.into_iter().collect(), hls)
 }
 
 /// Puesto de una fuente en su grupo: las que respondieron, de la más rápida a la más lenta, y las
@@ -765,35 +987,44 @@ fn fastest(links: impl Iterator<Item = Option<Link>>) -> Option<Link> {
 fn pin_last(
     rows: &mut TabSources,
     last: Option<&Remembered>,
+    hidden: HiddenGroups,
     can_lead: impl Fn(&ReadSource) -> bool,
 ) -> Option<(RowId, &'static str)> {
     let last = last?;
     let is_last = |source: &&ReadSource| last.is(source);
     // Dos archivos distintos del paquete para un episodio: no se sabe cuál es.
-    let mut prints = (rows.shown.iter().chain(&rows.unknown))
+    let mut prints = (rows.shown.iter().chain(&rows.vague).chain(&rows.unknown))
         .filter(|source| is_last(source))
         .map(|source| source.fingerprint());
     let first = prints.next()?;
     if prints.any(|print| print != first) {
         return None;
     }
-    let group = if rows.shown.iter().any(is_last) {
-        &mut rows.shown
+    let (group, seen) = if rows.shown.iter().any(is_last) {
+        (&mut rows.shown, true)
+    } else if rows.vague.iter().any(is_last) {
+        (&mut rows.vague, !hidden.spanish)
     } else {
-        &mut rows.unknown
+        (&mut rows.unknown, !hidden.unknown)
     };
     let at = group.iter().position(is_last)?;
     let source = group[at];
-    if source.seeders != Some(0) && can_lead(source) {
+    // La de un grupo oculto no sale (CA-168.2).
+    if seen && source.seeders != Some(0) && can_lead(source) {
         group.remove(at);
         rows.shown.insert(0, source);
     }
     Some((source.id, last.label()))
 }
 
-/// Cuál de las que sirven se propone (CA-161.1): la recordada, la que antes respondió o la
-/// primera. Mientras se busca, solo la recordada (CA-161.6).
-fn featured(listed: &[Source], key: &TableKey) -> Option<(&'static str, usize)> {
+/// Cuál de las que sirven se propone (CA-161.1): la recordada o, del primer grupo con alguna que
+/// sirva (CA-168.3), la que antes respondió o la primera. Mientras se busca, solo la recordada
+/// (CA-161.6).
+fn featured(
+    listed: &[Source],
+    groups: &[Range<usize>],
+    key: &TableKey,
+) -> Option<(&'static str, usize)> {
     if let Some(remembered) = &key.last
         && listed
             .first()
@@ -804,10 +1035,8 @@ fn featured(listed: &[Source], key: &TableKey) -> Option<(&'static str, usize)> 
     if key.searching {
         return None;
     }
-    if let Some(at) = listed.iter().position(|source| source.fastest) {
-        return Some(("Respuesta más rápida", at));
-    }
     let direct = |source: &Source| matches!(source.stream.source, StreamSource::Url(_));
+    let answered = |source: &Source| matches!(source.link, Some(Link::Alive(_)));
     // Hasta que responda un enlace directo de los que se comprueban, sigue la espera: así la
     // propuesta no cambia bajo el puntero.
     let mut links = listed
@@ -823,13 +1052,23 @@ fn featured(listed: &[Source], key: &TableKey) -> Option<(&'static str, usize)> 
     // Si se comprueban los enlaces directos, solo vale uno que ya respondió (CA-152.2).
     let checking = (listed.iter()).any(|source| direct(source) && source.link.is_some());
     let works = |source: &Source| {
-        let answered = matches!(source.link, Some(Link::Alive(_)));
+        let answered = answered(source);
         source.seeders != Some(0)
             && !source.link.is_some_and(Link::failed)
             && (answered || !checking || !direct(source))
     };
-    let at = listed.iter().position(works)?;
-    Some((FIRST, at))
+    // Terminadas las pruebas, una que respondió va antes que una sin probar. Cada grupo ya va por
+    // idioma y rapidez.
+    let ended = listed.iter().any(|source| source.fastest);
+    let at = groups.iter().find_map(|group| {
+        let first = |good: &dyn Fn(&Source) -> bool| group.clone().find(|&at| good(&listed[at]));
+        (ended.then(|| first(&answered)).flatten()).or_else(|| first(&works))
+    })?;
+    let title = match listed[at].fastest {
+        true => "Respuesta más rápida",
+        false => FIRST,
+    };
+    Some((title, at))
 }
 
 /// Los idiomas y sus cuentas (CA-148.3): «Todos» (`None`), el del perfil y los demás en el orden
@@ -881,8 +1120,6 @@ pub(crate) struct Source {
     link: Option<Link>,
     /// Es la que antes respondió.
     pub(crate) fastest: bool,
-    /// Elegirla la descarga en vez de reproducirla.
-    download: bool,
     /// Es de alguno de los idiomas preferidos; sin ninguno, todas lo son. Se decide con lo que
     /// dicen todos los addons que la dan.
     preferred: bool,
@@ -906,10 +1143,7 @@ impl Source {
         };
         let (audio, subtitles) = if key.languages {
             let found = source.languages(checked.map(|found| found.audio.clone()));
-            // De los elegidos, el que mejor sirve esta fuente.
-            let wanted = (key.tab.languages().iter().copied())
-                .min_by_key(|language| language.distance(&found))
-                .or(key.profile);
+            let wanted = wanted(&found, key);
             let video = checked.and_then(|found| found.subtitles.as_deref());
             (
                 labels::audio(&found, wanted, key.original),
@@ -961,7 +1195,6 @@ impl Source {
             last: None,
             link: None,
             fastest: false,
-            download: false,
             preferred: false,
             vague: matches!(shown.heard, Some((Some(Language::Spanish), _))),
             heard: shown.heard,
@@ -1017,6 +1250,18 @@ const EITHER_SPANISH: &str = "Puede ser latino o castellano";
 /// La celda de un archivo que se miró y no trae subtítulos.
 const NO_SUBTITLES: &str = "No";
 
+/// De los elegidos, el que mejor sirve una fuente que trae `found`; la del grupo de español sin
+/// precisar empieza por él (CA-168.1).
+fn wanted(found: &[Language], key: &TableKey) -> Option<Language> {
+    let chosen = key.tab.languages();
+    if vague_spanish(chosen, found) {
+        return Some(Language::Spanish);
+    }
+    (chosen.iter().copied())
+        .min_by_key(|language| language.distance(found))
+        .or(key.profile)
+}
+
 /// Los textos cortos y enteros del audio y los subtítulos de una fuente.
 struct Shown {
     heard: Option<(Option<Language>, String)>,
@@ -1031,9 +1276,7 @@ impl Shown {
         key: &TableKey,
     ) -> Self {
         let found = source.languages(checked.map(|found| found.audio.clone()));
-        let wanted = (key.tab.languages().iter().copied())
-            .min_by_key(|language| language.distance(&found))
-            .or(key.profile);
+        let wanted = wanted(&found, key);
         let audio = labels::ordered(&found, wanted);
         let heard = match audio.first() {
             Some(&first) => {
@@ -1127,6 +1370,12 @@ pub(crate) struct Panel<'a> {
     pub window_height: f32,
     /// Idiomas elegidos.
     pub tab: SourceTab,
+    /// Los idiomas son los del perfil.
+    pub follows: bool,
+    /// El perfil tiene idiomas que usar.
+    pub profile: bool,
+    /// Los grupos ocultos.
+    pub hidden: HiddenGroups,
     /// Desplazamiento de las opciones de los filtros.
     pub tabs_scroll: &'a ScrollHandle,
     /// Desplazamiento de la lista.
@@ -1223,10 +1472,6 @@ impl Panel<'_> {
                 let hidden = self.filtered_out();
                 if hidden {
                     content.push(self.nothing_matches(cx));
-                    // Lo que falta por probar se sigue viendo (CA-160.7).
-                    if self.download.is_some() {
-                        content.push(self.untested(cx).into_any_element());
-                    }
                 } else {
                     content.push(self.list(cx));
                 }
@@ -1267,7 +1512,9 @@ impl Panel<'_> {
     /// Si hay fuentes y los filtros no dejan ver ninguna (CA-156.7).
     fn filtered_out(&self) -> bool {
         let chosen = !self.qualities.is_empty() || !self.tab.languages().is_empty();
-        chosen && !self.searching && self.table.total > 0 && self.table.rows.is_empty()
+        // Con un grupo oculto siguen los títulos (CA-168.4).
+        let empty = self.table.rows.is_empty() && self.table.sections.is_empty();
+        chosen && !self.searching && self.table.total > 0 && empty
     }
 
     /// La columna antes de la respuesta: las semillas al ordenar por ellas y, con el motor
@@ -1283,8 +1530,7 @@ impl Panel<'_> {
     /// Lo que dice la cabecera mientras faltan addons (CA-149.2) o pruebas (CA-158.9).
     fn progress(&self) -> Option<SharedString> {
         if !self.searching {
-            // Al descargar lo dice el final de la lista.
-            let (of, wanted) = self.table.answers.filter(|_| self.download.is_none())?;
+            let (of, wanted) = self.table.answers?;
             return Some(format!("Probando: respondieron {of} de {wanted}").into());
         }
         let (of, total) = self.answered.filter(|_| self.table.found > 0)?;
@@ -1411,13 +1657,9 @@ impl Panel<'_> {
             self.pointed.or(self.focused)
         };
         // Sin ninguna, como al volver de los filtros, la propuesta.
-        row.and_then(|row| self.table.rows.iter().find(|source| source.id == row))
-            .or_else(|| {
-                self.table
-                    .rows
-                    .first()
-                    .filter(|_| self.table.lead.is_some())
-            })
+        let find = |id: RowId| self.table.rows.iter().find(|source| source.id == id);
+        row.and_then(find)
+            .or_else(|| self.table.lead.and_then(|(_, lead)| find(lead)))
     }
 
     /// La fila señalada, que va en marfil (CA-161.2). Con el foco en su botón no lleva el color,
@@ -1444,8 +1686,7 @@ impl Panel<'_> {
     /// Si hay torrents que esperan al motor.
     fn engine_line(&self) -> bool {
         let torrent = |source: &Source| matches!(source.stream.source, StreamSource::Torrent(_));
-        self.engine != Engine::On
-            && (self.table.tested.torrents || self.table.rows.iter().any(torrent))
+        self.engine != Engine::On && self.table.rows.iter().any(torrent)
     }
 
     /// Sobre la tabla, que el motor está apagado y cómo encenderlo (CA-161.5 y CA-160.8).
@@ -1513,74 +1754,26 @@ impl Panel<'_> {
             .children(free.map(|free| secondary().child(free)))
     }
 
-    /// Tras las filas para descargar: lo que falta por probar y lo que no se ofrece.
-    fn untested(&self, cx: &mut Context<MovieView>) -> Div {
-        let Tested {
-            pending,
-            more,
-            hls,
-            torrents,
-        } = self.table.tested;
-        let none = self.table.total == 0;
-        let done = !self.searching && pending == 0;
-        let status = if self.searching {
-            Some("Las fuentes se prueban al terminar la búsqueda.".to_owned())
-        } else if pending > 0 {
-            Some(match pending {
-                1 => "Falta 1 por probar.".to_owned(),
-                _ => format!("Faltan hasta {pending} por probar."),
-            })
-        } else if none && hls == 0 {
-            Some(if torrents {
-                "Ninguna fuente directa respondió. Activa el motor para probar los torrents."
-                    .to_owned()
-            } else {
-                "Ninguna fuente respondió.".to_owned()
-            })
-        } else {
-            None
+    /// Tras las filas para descargar: las que no se ofrecen (CA-140.6).
+    fn not_offered(&self, cx: &mut Context<MovieView>) -> Div {
+        let text = match self.table.tested.hls {
+            1 => "1 fuente HLS no se puede descargar.".to_owned(),
+            hls => format!("{hls} fuentes HLS no se pueden descargar."),
         };
-        let hls = match hls {
-            0 => None,
-            1 => Some("1 fuente HLS no se puede descargar.".to_owned()),
-            _ => Some(format!("{hls} fuentes HLS no se pueden descargar.")),
-        };
-        let next = (done && more).then(|| {
-            // Va tras la última fila y los títulos de los grupos.
-            let notice = self.table.none_in(&self.tab, self.searching);
-            let spot = Spot::new(download::MORE)
-                .in_dialog(DIALOG)
-                .in_list(self.scroll, self.table.after_rows(notice));
-            input::clickable(
-                button("sources-more", "Probar más", theme::surface_2())
-                    .debug_selector(|| "sources-more".into())
-                    .role(gpui::accesskit::Role::Button)
-                    .aria_label("Probar más fuentes"),
-                if none { spot.initial() } else { spot },
-                cx,
-                |view, _, _, cx| view.test_more(cx),
-            )
-        });
-        let again = (done && none && !more).then(|| retry(cx));
+        // Si no queda ninguna otra, pedirlas otra vez.
+        let again = (!self.searching && self.table.total == 0).then(|| retry(cx));
         div()
-            .debug_selector(|| "sources-untested".into())
             .flex()
             .flex_col()
             .flex_shrink_0()
             .items_start()
             .gap_2()
             .py_1()
-            .children(status.map(|text| {
-                secondary()
-                    .debug_selector(|| "sources-status".into())
-                    .child(text)
-            }))
-            .children(hls.map(|text| {
+            .child(
                 secondary()
                     .debug_selector(|| "sources-hls".into())
-                    .child(text)
-            }))
-            .children(next)
+                    .child(text),
+            )
             .children(again)
     }
 
@@ -1702,25 +1895,39 @@ impl Panel<'_> {
             self.held_room()
         };
         let notice = self.table.none_in(&self.tab, self.searching);
-        let painted = self.painted_rows();
-        let slots = self.table.slots(notice);
+        let items = self.table.items(notice);
+        let painted = self.painted_rows(&items);
         let lit = self.lit(cx);
-        let mut shown: Vec<_> = (self.table.rows.iter().zip(slots).enumerate())
-            .map(|(i, (source, slot))| {
-                // Lejos de la vista, un hueco igual de alto: una lista larga cuesta lo mismo que
-                // una corta y cada fila sigue siendo el hijo `slot`. La primera y la enfocada se
-                // pintan siempre, porque el foco puede ir a ellas.
-                if i == 0 || painted.contains(&i) || self.focused == Some(source.id) {
-                    let lit = lit == Some(source.id);
-                    self.source_row((i == 0, lit), slot, source, &anchored, cx)
-                } else {
-                    div().h(rems(ROW)).flex_shrink_0().into_any_element()
+        let entry = self.table.entry();
+        let proposed = (self.table.lead)
+            .map(|(_, lead)| lead)
+            .or_else(|| self.table.rows.first().map(|source| source.id));
+        let shown: Vec<_> = (items.iter().enumerate())
+            .map(|(slot, &item)| {
+                let first = self.table.stop(item) == entry;
+                match item {
+                    Item::Row(i) => {
+                        let source = &self.table.rows[i];
+                        let proposed = proposed == Some(source.id);
+                        // Lejos de la vista, un hueco igual de alto: una lista larga cuesta lo
+                        // mismo que una corta y cada fila sigue siendo el hijo `slot`. La
+                        // propuesta y la enfocada se pintan siempre: el foco puede ir a ellas.
+                        if proposed || painted.contains(&slot) || self.focused == Some(source.id) {
+                            let spot = (first, proposed, lit == Some(source.id));
+                            self.source_row(spot, slot, source, &anchored, cx)
+                        } else {
+                            div().h(rems(ROW)).flex_shrink_0().into_any_element()
+                        }
+                    }
+                    Item::NoLanguage => none_in(&self.tab).into_any_element(),
+                    Item::Title(section) => self.group_title(section, slot, first, cx),
+                    Item::Quiet => look::group("No respondieron")
+                        .debug_selector(|| "sources-quiet".into())
+                        .into_any_element(),
                 }
             })
             .collect();
-        let quiet = shown.split_off(self.table.quiet);
-        let unknown = shown.split_off(self.table.top);
-        let (scroll, rem, len) = (self.scroll.clone(), self.rem, self.table.rows.len());
+        let (scroll, rem, len) = (self.scroll.clone(), self.rem, items.len());
         // Al pintar, el foco pudo llevar la lista a otra parte: otro fotograma con esas filas.
         let watch = canvas(
             |_, _, _| {},
@@ -1736,42 +1943,32 @@ impl Panel<'_> {
                 }
             },
         );
-        let list =
-            div()
-                .id("sources-list")
-                .debug_selector(|| "sources-list".into())
-                .track_scroll(self.scroll)
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .gap(rems(ROW_GAP))
-                .children(shown)
-                .children(
-                    (notice || !unknown.is_empty())
-                        .then(|| between(notice.then_some(&self.tab), !unknown.is_empty())),
-                )
-                .children(unknown)
-                .children((!quiet.is_empty()).then(|| {
-                    look::group("No respondieron").debug_selector(|| "sources-quiet".into())
-                }))
-                .children(quiet)
-                .children((self.searching && self.download.is_none()).then(|| {
-                    // Sin ninguna fila, las de carga ocupan su sitio.
-                    let count = if self.table.rows.is_empty() {
-                        GHOSTS
-                    } else {
-                        3
-                    };
-                    look::ghosts(count, self.kind_title().is_some())
-                }))
-                .when(self.download.is_some() && self.table.found > 0, |list| {
-                    list.child(self.untested(cx))
-                })
-                // Siempre está, aunque mida cero: `held_room` lo busca en este sitio.
-                .child(div().h(room).flex_shrink_0())
-                .child(watch.absolute().size_0());
+        let list = div()
+            .id("sources-list")
+            .debug_selector(|| "sources-list".into())
+            .track_scroll(self.scroll)
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(rems(ROW_GAP))
+            .children(shown)
+            .children(self.searching.then(|| {
+                // Sin ninguna fila, las de carga ocupan su sitio.
+                let count = if self.table.rows.is_empty() {
+                    GHOSTS
+                } else {
+                    3
+                };
+                look::ghosts(count, self.kind_title().is_some())
+            }))
+            .when(self.table.tested.hls > 0, |list| {
+                list.child(self.not_offered(cx))
+            })
+            // Siempre está, aunque mida cero: `held_room` lo busca en este sitio.
+            .child(div().h(room).flex_shrink_0())
+            .child(watch.absolute().size_0());
         let list = fading_list(self.scroll, list, cx).flex_1();
         let list = match self.anchor {
             Some(anchor) => pinned(
@@ -1813,8 +2010,8 @@ impl Panel<'_> {
         })
     }
 
-    /// Las filas que se pintan enteras.
-    fn painted_rows(&self) -> std::ops::Range<usize> {
+    /// Los hijos cuyas filas se pintan enteras. Un título mide casi como una fila.
+    fn painted_rows(&self, items: &[Item]) -> std::ops::Range<usize> {
         let bounds = self.scroll.bounds().size;
         // Antes del primer fotograma no hay medidas: caben menos que en toda la ventana.
         let height = if bounds.height > px(0.) {
@@ -1823,7 +2020,11 @@ impl Panel<'_> {
             self.window_height
         };
         let anchored = self.anchor.and_then(|anchor| {
-            let at = (self.table.rows.iter()).position(|source| source.id == anchor.row)?;
+            let row = |item: &Item| match *item {
+                Item::Row(i) => self.table.rows[i].id == anchor.row,
+                _ => false,
+            };
+            let at = items.iter().position(row)?;
             Some(at as f32 * (ROW + ROW_GAP) * self.rem - f32::from(anchor.y))
         });
         let top = anchored.unwrap_or_else(|| -f32::from(self.scroll.offset().y));
@@ -1831,10 +2032,45 @@ impl Panel<'_> {
         seen.start.saturating_sub(OVERDRAW)..seen.end + OVERDRAW
     }
 
+    /// El título de un grupo, que lo oculta o lo muestra (CA-168.4).
+    fn group_title(
+        &self,
+        section: Section,
+        slot: usize,
+        first: bool,
+        cx: &mut Context<MovieView>,
+    ) -> AnyElement {
+        let Section { group, count, .. } = section;
+        let open = !match group {
+            Group::Spanish => self.hidden.spanish,
+            Group::Unknown => self.hidden.unknown,
+        };
+        let noun = if count == 1 { "fuente" } else { "fuentes" };
+        let title = look::fold(group.key().into(), group.name(), count, open)
+            .debug_selector(move || group.selector().into())
+            .role(gpui::accesskit::Role::Button)
+            .aria_expanded(open)
+            .aria_label(format!("{}, {count} {noun}", group.name()));
+        let mut spot = Spot::new(group.key())
+            .in_dialog(DIALOG)
+            .in_list(self.scroll, slot);
+        if first {
+            spot = spot.toward(Dir::Up, FILTERS);
+            // Sin ninguna fila, el foco empieza en el primer título.
+            if self.table.rows.is_empty() {
+                spot = spot.initial();
+            }
+        }
+        input::clickable(title, spot, cx, move |view, _, _, cx| {
+            view.toggle_group(group, cx);
+        })
+        .into_any_element()
+    }
+
     /// La fila de `source`, que es el hijo `slot` de la lista.
     fn source_row(
         &self,
-        (first, lit): (bool, bool),
+        (first, proposed, lit): (bool, bool, bool),
         slot: usize,
         source: &Source,
         anchored: &Rc<Cell<Option<LayoutId>>>,
@@ -1870,7 +2106,11 @@ impl Panel<'_> {
         }));
         let row = input::clickable(
             row,
-            if first { row_spot.initial() } else { row_spot },
+            if proposed {
+                row_spot.initial()
+            } else {
+                row_spot
+            },
             cx,
             move |view, event, window, cx| {
                 let now = cx.background_executor().now();
@@ -2033,10 +2273,7 @@ impl Panel<'_> {
                     Some(button) => cell.child(button),
                     None => cell.child(look::unknown(ink)),
                 }),
-            None if self.table.lead.is_some() || !source.download => {
-                div().child(look::unknown(ink))
-            }
-            None => dash(),
+            None => div().child(look::unknown(ink)),
         };
         let response = if retry {
             let spot = spot(check_key(source.id));
@@ -2257,35 +2494,17 @@ fn retry(cx: &mut Context<MovieView>) -> gpui::Stateful<Div> {
     )
 }
 
-/// Entre los dos grupos, sin foco: que ninguna es de los idiomas elegidos y el título de las que
-/// no dicen el suyo (CA-66.4).
-fn between(none_in: Option<&SourceTab>, unknown: bool) -> Div {
-    let notice = none_in.map(|tab| {
-        let names: Vec<_> = (tab.languages().iter())
-            .map(|&language| labels::spoken(language))
-            .collect();
-        div()
-            .debug_selector(|| "sources-no-language".into())
-            .child(format!("Ninguna en {} por ahora.", names.join(" o ")))
-    });
-    let heading = unknown.then(|| {
-        div()
-            .debug_selector(|| "sources-unknown".into())
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme::text())
-            .child("No dicen su idioma")
-    });
-    // En una sola línea, para que quepan más filas.
+/// Que ninguna fuente es de los idiomas elegidos (CA-66.4), sin foco.
+fn none_in(tab: &SourceTab) -> Div {
+    let names: Vec<_> = (tab.languages().iter())
+        .map(|&language| labels::spoken(language))
+        .collect();
     secondary()
+        .debug_selector(|| "sources-no-language".into())
         .px_3()
-        .flex()
-        .flex_wrap()
-        .justify_between()
-        .gap_x_4()
         .flex_shrink_0()
         .py_1()
-        .children(heading)
-        .children(notice)
+        .child(format!("Ninguna en {} por ahora.", names.join(" o ")))
 }
 
 /// Envuelve un elemento para ver su `LayoutId` y actuar antes de que se prepare su pintado.
@@ -2584,8 +2803,9 @@ mod tests {
             last: None,
             discard: true,
             by_speed: false,
-            preferred: Vec::new(),
-            download: None,
+            priority: Vec::new(),
+            hidden: HiddenGroups::default(),
+            download: false,
             qualities: Vec::new(),
             order: Order::Default,
             searching: false,
@@ -2687,5 +2907,70 @@ mod tests {
             let said = name(&stream, Some(&state), true).contains("sin subtítulos en el archivo");
             assert_eq!(said, spoken, "{cell:?}");
         }
+    }
+
+    fn torrent(of: char, description: &str) -> Stream {
+        Stream {
+            addon: "Prueba".into(),
+            name: String::new(),
+            description: description.into(),
+            size_bytes: None,
+            file_name: None,
+            binge_group: None,
+            source: StreamSource::Torrent(domain::TorrentFile {
+                info_hash: of.to_string().repeat(40),
+                file_index: None,
+                trackers: vec![],
+            }),
+            subtitles: vec![],
+        }
+    }
+
+    fn key(tab: SourceTab) -> TableKey {
+        TableKey {
+            tab,
+            profile: Some(Language::SpanishLatam),
+            original: None,
+            subtitles: None,
+            languages: true,
+            last: None,
+            priority: Vec::new(),
+            hidden: HiddenGroups::default(),
+            discard: true,
+            by_speed: true,
+            download: false,
+            qualities: Vec::new(),
+            order: Order::Default,
+            searching: false,
+        }
+    }
+
+    /// CA-158.8: dentro de su grupo, la que se va a probar va antes que la que no.
+    #[test]
+    fn the_source_being_tested_goes_before_the_rest_of_its_group() {
+        let streams = vec![torrent('a', "👤 9 Latino"), torrent('b', "👤 5 Latino")];
+        let next = streams[1].source.clone();
+        let mut found: Box<Found> = StreamsReport {
+            addons: vec![application::AddonStreams {
+                addon: "Prueba".into(),
+                result: Ok(streams),
+            }],
+            installed: 1,
+            connection: Connection::Stable,
+            mbps: None,
+        }
+        .into();
+        let tab = SourceTab::language(Language::SpanishLatam);
+        let table = found.table(key(tab), &Checks::for_test(vec![next]));
+        assert_eq!(table.rows[0].id, (0, 1));
+    }
+
+    /// CA-168.1: en su grupo dice «Español» aunque traiga otro idioma elegido.
+    #[test]
+    fn a_vague_source_is_named_spanish_first() {
+        let read = ReadSource::new((0, 0), &torrent('a', "Spanish English"));
+        let chosen = SourceTab::Languages(vec![Language::SpanishLatam, Language::English]);
+        let row = Source::new(&read, None, &key(chosen));
+        assert_eq!(row.heard.unwrap().1, "Español +1");
     }
 }

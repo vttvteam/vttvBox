@@ -241,6 +241,17 @@ impl TrackPreferences {
         self.rows.first().map(|&(language, _)| language)
     }
 
+    /// Los audios resueltos, en orden y sin repetir.
+    pub fn audios(&self) -> Vec<Language> {
+        let mut audios = Vec::new();
+        for &(language, _) in &self.rows {
+            if !audios.contains(&language) {
+                audios.push(language);
+            }
+        }
+        audios
+    }
+
     /// Los subtítulos que puede pedir cualquiera de los audios, en orden.
     pub fn subtitles(&self) -> Vec<SubtitlePreference> {
         (self.rows.iter().map(|&(_, subtitles)| subtitles))
@@ -524,6 +535,29 @@ mod tests {
     use super::PreferredAudio::{Playing, Switch, Unavailable, Unknown};
     use super::{FALLBACK_ORIGIN, Track, preferred_audio, preferred_subtitle};
     use domain::Language::{self, English, Spanish, SpanishLatam, SpanishSpain};
+
+    /// CA-167.1: en orden y sin repetir; un «Original» que no se conoce no cuenta.
+    #[test]
+    fn the_audios_of_a_profile_are_resolved_in_order() {
+        use super::TrackPreferences;
+        use domain::{AudioPreference, AudioPriority, Preferences};
+        let row = |audio| AudioPriority {
+            audio,
+            subtitles: None,
+            alternative: None,
+        };
+        let preferences = Preferences {
+            audio: Some(AudioPreference::Original),
+            additional: vec![
+                row(AudioPreference::Language(SpanishLatam)),
+                row(AudioPreference::Language(English)),
+            ],
+            ..Default::default()
+        };
+        let audios = |original| TrackPreferences::new(&preferences, original).audios();
+        assert_eq!(audios(None), [SpanishLatam, English]);
+        assert_eq!(audios(Some(English)), [English, SpanishLatam]);
+    }
 
     /// Pistas `(lang, nombre)` numeradas desde 1; suena la primera.
     fn tracks(list: &[(&str, &str)]) -> Vec<Track> {
