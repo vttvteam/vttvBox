@@ -63,6 +63,8 @@ Filtros de fuentes, aprobado sobre maquetas el 2026-12-28: panel «Filtros y ord
 
 Pruebas y descarga con «Elegir fuente», pedido y aprobado el 2026-12-28: probar hasta que respondan las fuentes pedidas (RF-35.4, HU-158, `docs/features/prueba-de-fuentes/`), icono en todos los idiomas y «No» sin subtítulos (HU-159, `docs/features/elegir-fuente/`) y descargar con el mismo panel (HU-160, `docs/features/descarga-de-peliculas/`).
 
+Acierto de idioma, pedido y aprobado el 2026-12-29: combinar texto, nombre de archivo y pistas, y comprobar también enlaces directos y hasta 20 torrents (RF-04.14, RF-04.15, HU-163 a HU-166, `docs/features/acierto-de-idioma/`).
+
 ## Fuera del alcance
 
 - **Elementos de los mockups que nadie ha pedido** (2026-12-20): idioma de la interfaz, filtros avanzados y órdenes del catálogo distintos de "Más populares", avatares con imagen propia o incluida, el engranaje de ajustes del reproductor y la sección “Acerca de” en Configuración.

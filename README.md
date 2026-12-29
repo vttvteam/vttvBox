@@ -171,6 +171,7 @@ crates/
   domain/           Entidades puras, sin entrada ni salida
   application/      Casos de uso y puertos (traits)
   infra-addons/     Protocolo de addons, sobre stremio-core
+  infra-media/      Lector de las pistas de un MKV o un MP4
   infra-meta/       Metadatos: TMDB y TheIntroDB
   infra-player/     Reproductor, con libmpv
   infra-store/      Persistencia en SQLite

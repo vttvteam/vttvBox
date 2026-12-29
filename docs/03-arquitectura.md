@@ -43,6 +43,7 @@ Según ISO/IEC/IEEE 42010. La lista la propuso el asistente a partir de `00-cont
 - **`application`:** casos de uso y puertos (`MetadataProvider`, `Player`, almacenamiento, acceso a addons y motor de torrents). No conoce ninguna implementación concreta.
 - **`infra-addons`:** adaptador de `stremio-core`; implementa `Env` para cada plataforma.
 - **`infra-streaming`:** motor de torrents con `librqbit` dentro del proceso (AD-34): lo enciende y apaga, abre el archivo de un torrent y lo entrega como fuente de lectura con salto. Sin servidor HTTP ni puertos de escucha.
+- **`infra-media`:** lector de las pistas que declara un MKV o un MP4 (AD-218). Lo usan `infra-addons` e `infra-streaming`.
 - **`infra-meta`:** adaptadores de TMDB y TheIntroDB.
 - **`infra-player`:** puerto del reproductor con backend libmpv. Único lugar, junto con las integraciones nativas de la interfaz, donde se permite `unsafe`.
 - **`infra-store`:** persistencia local de perfiles, addons, preferencias del dispositivo y listas por perfil.
@@ -276,4 +277,7 @@ Según ISO/IEC/IEEE 42010. La lista la propuso el asistente a partir de `00-cont
 - [AD-214](features/elegir-fuente/decisiones.md#ad-214-bandera-partida-para-el-español-sin-precisar) Bandera partida para el español sin precisar (sustituye a AD-212)
 - [AD-215](features/elegir-fuente/decisiones.md#ad-215-la-fila-señalada-es-el-botón) La fila señalada es el botón (sustituye a AD-199, AD-200 y AD-202)
 - [AD-216](features/gobierno-del-repositorio/decisiones.md#ad-216-la-ci-no-prueba-macos) La CI no prueba macOS
+- [AD-217](features/acierto-de-idioma/decisiones.md#ad-217-la-pista-dice-el-idioma-y-el-texto-precisa-la-variante) La pista dice el idioma y el texto precisa la variante (limita CA-65.5)
+- [AD-218](features/acierto-de-idioma/decisiones.md#ad-218-el-lector-de-pistas-pasa-a-un-crate-común) El lector de pistas pasa a un crate común
+- [AD-219](features/acierto-de-idioma/decisiones.md#ad-219-hasta-20-torrents-en-tandas-de-5) Hasta 20 torrents, en tandas de 5 (sustituye el límite de AD-106)
 - [AD-213](features/descarga-de-peliculas/decisiones.md#ad-213-la-descarga-usa-el-panel-de-elegir-fuente-con-filtros-propios) La descarga usa el panel de «Elegir fuente» con filtros propios

@@ -173,10 +173,10 @@ impl Checks<'_> {
         self.engine.answers.lock().unwrap().insert(hash(of), tracks);
         self.until("el resultado", |this| {
             this.movie.read_with(this.cx, |movie, _| {
-                let key = (hash(of), None);
+                let key = checks::LinkKey::File((hash(of), None));
                 movie.checks.states.get(&key) != Some(&checks::Check::Checking)
                     && !matches!(
-                        movie.checks.links.get(&checks::LinkKey::File(key)),
+                        movie.checks.links.get(&key),
                         Some(checks::Link::Testing { .. })
                     )
             })
@@ -266,10 +266,10 @@ fn with_languages_off_the_list_is_the_one_from_before(cx: &mut TestAppContext) {
     assert!(a.unwrap().top() < b.unwrap().top());
 }
 
-/// CA-65.1: las 5 con más semillas entre las que no dicen su idioma ni se recuerdan, sin las
+/// CA-65.1 y CA-166.3: de 5 en 5, las de más semillas entre las que no dicen su idioma ni se recuerdan, sin las
 /// de 0 y en el orden de semillas, no en el del idioma.
 #[gpui::test]
-fn the_five_best_seeded_unknown_sources_are_checked_once(cx: &mut TestAppContext) {
+fn the_best_seeded_unknown_sources_are_checked_once(cx: &mut TestAppContext) {
     let mut t = setup(cx, true);
     application::LanguageMemory::remember(
         &*t.store,
@@ -297,6 +297,30 @@ fn the_five_best_seeded_unknown_sources_are_checked_once(cx: &mut TestAppContext
     // Otra respuesta no elige más en la misma apertura.
     t.arrive(streams);
     assert_eq!(t.asked(5), hashes("abcde"));
+}
+
+/// CA-166.1 y CA-166.2: hasta 20, también las que solo dicen «español», y ni una más.
+#[gpui::test]
+fn up_to_twenty_unclear_sources_are_checked(cx: &mut TestAppContext) {
+    let mut t = setup(cx, true);
+    let mut streams = vec![
+        source('A', "👤 900 Español"),
+        source('B', "👤 800 Latino"),
+        source('C', "👤 700 English"),
+    ];
+    let unknown = "abcdefghijklmnopqrstu";
+    streams.extend(
+        unknown
+            .chars()
+            .zip((1..=21).rev())
+            .map(|(of, n)| source(of, &format!("👤 {n}0"))),
+    );
+    t.open(None, streams);
+    assert_eq!(t.asked(5), hashes("Aabcd"));
+    for of in "Aabcdefghijklmnopqrs".chars() {
+        t.answer(of, Ok(&["eng"]));
+    }
+    assert_eq!(t.asked(20), hashes("Aabcdefghijklmnopqrs"));
 }
 
 /// CA-65.2: pulsar el botón no reproduce, con ratón ni teclado, y la sexta espera turno.

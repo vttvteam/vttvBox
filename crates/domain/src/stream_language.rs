@@ -1,10 +1,11 @@
 //! Idiomas de audio y de subtítulos que declara el texto de un stream (HU-64, AD-105, HU-62). Ante
 //! la duda no se declara ninguno: los subtítulos y las palabras del título no son audio.
 
+use crate::language::AMERICAN_SPANISH;
 use crate::{Language, Stream, is_forced, stream_text::resolution};
 
 impl Stream {
-    /// Idiomas de audio que declara el nombre o la descripción, sin repetir y en el orden en que
+    /// Idiomas de audio que declara el nombre, la descripción o el archivo, sin repetir y en el orden en que
     /// aparecen; vacío si no se saben.
     pub fn languages(&self) -> Vec<Language> {
         self.declared().0
@@ -28,8 +29,17 @@ impl Stream {
         let audio_marked = [&self.name, &self.description]
             .iter()
             .any(|text| text.contains(['🔊', '🎧', '🗣']));
-        for line in self.name.lines().chain(self.description.lines()) {
+        let texts = (self.name.lines().chain(self.description.lines())).map(|line| (line, false));
+        let file = self.file_name.iter().map(|name| (name.as_str(), true));
+        for (line, is_file) in texts.chain(file) {
             let mut tokens = tokens(line, audio_marked);
+            if is_file {
+                // Casi todo el nombre de un archivo es título (CA-164.5).
+                let title = tokens
+                    .iter()
+                    .position(|token| matches!(token, Token::Mark | Token::Resolution));
+                tokens.drain(..title.unwrap_or(tokens.len()));
+            }
             drop_title_words(&mut tokens);
             for language in drop_subtitles(&mut tokens) {
                 add(&mut subtitles, language);
@@ -245,7 +255,8 @@ fn iso(code: &str) -> Language {
 
 fn country(first: u8, second: u8) -> Language {
     match &[first, second] {
-        b"MX" | b"AR" | b"CO" | b"CL" | b"PE" => Language::SpanishLatam,
+        b"MX" | b"AR" | b"BO" | b"CL" | b"CO" | b"CR" | b"CU" | b"DO" | b"EC" | b"GT" | b"HN"
+        | b"NI" | b"PA" | b"PE" | b"PR" | b"PY" | b"SV" | b"UY" | b"VE" => Language::SpanishLatam,
         b"ES" => Language::Spanish,
         b"GB" | b"US" | b"AU" => Language::English,
         b"JP" => Language::Japanese,
@@ -313,7 +324,8 @@ fn is_subtitle_word(lower: &str) -> bool {
 fn locale(code: &str, region: &str) -> Option<Language> {
     Some(match (code, region) {
         ("es", "es") => Language::SpanishSpain,
-        ("es", "419" | "mx" | "la" | "ar" | "co" | "cl" | "pe" | "us") => Language::SpanishLatam,
+        ("es", "la") => Language::SpanishLatam,
+        ("es", region) if AMERICAN_SPANISH.contains(&region) => Language::SpanishLatam,
         ("en", "us" | "gb" | "uk" | "au" | "ca") => Language::English,
         ("ja", "jp") => Language::Japanese,
         ("fr", "fr" | "ca" | "be") => iso("fr"),
@@ -379,7 +391,9 @@ fn abbreviation(word: &str) -> Option<Language> {
 /// las abreviaturas solo cuentan así, y `lower` es la misma palabra en minúsculas.
 pub(crate) fn language(word: &str, lower: &str) -> Option<Language> {
     abbreviation(word).or(match lower {
-        "latino" => Some(Language::SpanishLatam),
+        "latino" | "latam" | "latinoamérica" | "latinoamerica" | "latinoamericano" => {
+            Some(Language::SpanishLatam)
+        }
         "castellano" | "castilian" => Some(Language::SpanishSpain),
         "español" | "espanol" | "spanish" => Some(Language::Spanish),
         "inglés" | "ingles" | "english" => Some(Language::English),
@@ -606,6 +620,12 @@ mod tests {
                 ],
             ),
             ("🇸🇪 🇨🇭", vec![Language::OTHER]),
+            ("🇻🇪", vec![SpanishLatam]),
+            ("🇺🇾 / 🇪🇸", vec![SpanishLatam, SpanishSpain]),
+            ("es-VE", vec![SpanishLatam]),
+            ("Peli 2019 LATAM", vec![SpanishLatam]),
+            ("Audio Latinoamérica", vec![SpanishLatam]),
+            ("Español Latinoamericano", vec![SpanishLatam]),
             ("Japanese Coreano", vec![Japanese, Other(*b"kor")]),
             ("\u{1f1f2} suelto", vec![]),
         ] {
@@ -685,6 +705,24 @@ mod tests {
             stream("", "Movie 2019 JPN [Sub Esp][Eng]").subtitle_languages(),
             [Spanish]
         );
+    }
+
+    /// CA-164.4 a CA-164.6.
+    #[test]
+    fn the_file_name_says_the_language_only_behind_the_title() {
+        for (text, file, expected) in [
+            ("", "Peli.2019.1080p.Latino.mkv", vec![SpanishLatam]),
+            ("", "Peli.1080p.Latino.mkv", vec![SpanishLatam]),
+            ("", "Serie.S01E02.LATAM.mkv", vec![SpanishLatam]),
+            ("Español", "Peli.2019.Latino.mkv", vec![SpanishLatam]),
+            ("", "The.Spanish.Lighthouse.mkv", vec![]),
+            ("", "The.Spanish.Lighthouse.1080p.mkv", vec![]),
+            ("", "Peli.2019.Sub.Latino.mkv", vec![]),
+        ] {
+            let mut stream = stream(text, "");
+            stream.file_name = Some(file.into());
+            assert_eq!(stream.languages(), expected, "{file:?}");
+        }
     }
 
     /// CA-153.1 (AD-205).

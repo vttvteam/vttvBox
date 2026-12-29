@@ -21,8 +21,9 @@ use std::time::{Duration, Instant};
 /// Comprobaciones y pruebas a la vez; las demás esperan turno aquí, porque en el motor la espera les
 /// gastaría el plazo.
 const AT_ONCE: usize = 5;
-/// Cuántas se comprueban solas al abrir las fuentes (CA-65.1).
-const AUTOMATIC: usize = 5;
+/// Cuántas se comprueban solas al abrir las fuentes (CA-166.1); de `AT_ONCE` en
+/// `AT_ONCE`.
+const AUTOMATIC: usize = 20;
 /// Con cuántos torrents se intenta como mucho, si no se piden más (CA-158.1).
 const ATTEMPTS: usize = 40;
 /// Cuántos enlaces directos se comprueban siempre (CA-152.1).
@@ -169,8 +170,8 @@ impl Drop for Job {
 /// Comprobaciones de las fuentes de la ficha.
 #[derive(Default)]
 pub(crate) struct Checks {
-    /// Estado de cada archivo.
-    pub(crate) states: HashMap<FileKey, Check>,
+    /// Estado de cada fuente. De un enlace directo solo se guarda lo que se supo (CA-165.4).
+    pub(crate) states: HashMap<LinkKey, Check>,
     queue: VecDeque<TorrentFile>,
     running: HashMap<FileKey, Job>,
     /// Las que se comprueban solas, elegidas una vez por apertura del panel.
@@ -443,12 +444,12 @@ pub(crate) fn file_key(stream: &Stream) -> Option<FileKey> {
 }
 
 /// Comprobación de una fuente, si se hizo o está en curso.
-pub(crate) fn state<'a>(states: &'a HashMap<FileKey, Check>, stream: &Stream) -> Option<&'a Check> {
-    states.get(&file_key(stream)?)
+pub(crate) fn state<'a>(states: &'a HashMap<LinkKey, Check>, stream: &Stream) -> Option<&'a Check> {
+    states.get(&(&stream.source).into())
 }
 
 /// Los idiomas de audio ya comprobados de `stream`.
-pub(crate) fn known(states: &HashMap<FileKey, Check>, stream: &Stream) -> Option<Vec<Language>> {
+pub(crate) fn known(states: &HashMap<LinkKey, Check>, stream: &Stream) -> Option<Vec<Language>> {
     match state(states, stream)? {
         Check::Known(found) => Some(found.audio.clone()),
         Check::Checking | Check::Failed => None,
@@ -485,7 +486,7 @@ impl MovieView {
                     if let Some(found) = found {
                         self.checks
                             .states
-                            .entry(key_of(file))
+                            .entry(LinkKey::File(key_of(file)))
                             .or_insert(Check::Known(found));
                     }
                 }
@@ -572,28 +573,31 @@ impl MovieView {
                 break;
             };
             let key = LinkKey::from(&source);
-            // Si ya se sabe su idioma, no hace falta leer las pistas.
-            let languages = match &key {
-                LinkKey::File(file) => {
-                    Languages::on(cx)
-                        && !matches!(self.checks.states.get(file), Some(Check::Known(_)))
-                }
-                LinkKey::Url(_) => false,
-            };
             let (torrents, service) = (self.torrents_on(cx), self.service.clone().ok());
-            let declared = match &self.streams {
-                StreamsState::Ready(found) => (found.report.streams())
-                    .find(|stream| stream.source == source)
-                    .and_then(Stream::size),
+            let stream = match &self.streams {
+                StreamsState::Ready(found) => {
+                    (found.report.streams()).find(|stream| stream.source == source)
+                }
                 _ => None,
             };
+            let declared = stream.and_then(Stream::size);
+            // Si ya se sabe su idioma, no hace falta leer las pistas. Las de un enlace directo
+            // cuestan peticiones aparte: solo si el texto no lo dice (CA-165.1).
+            let languages = Languages::on(cx)
+                && !matches!(self.checks.states.get(&key), Some(Check::Known(_)))
+                && (matches!(key, LinkKey::File(_)) || stream.is_some_and(sources::unclear));
             let work = move |flag: &AtomicBool| match (&source, torrents, service) {
                 (StreamSource::Torrent(file), Some(torrents), _) => {
                     test_torrent(&torrents, file, languages, flag)
                 }
                 (StreamSource::Url(url), _, Some(service)) => {
                     match service.answers(url, declared) {
-                        Ok((after, probe)) => Tested::Alive(after, probe, None),
+                        Ok((after, probe)) => {
+                            let found = languages
+                                .then(|| service.check_languages(url, flag))
+                                .and_then(Result::ok);
+                            Tested::Alive(after, probe, found)
+                        }
                         Err(error) => {
                             tracing::warn!(%error, "una fuente directa no respondió");
                             Tested::Silent
@@ -620,11 +624,19 @@ impl MovieView {
         let link = match result {
             Tested::Alive(after, probe, found) => {
                 self.checks.probes.insert(key.clone(), probe);
-                if let (true, LinkKey::File(file)) = (languages, &key) {
-                    let now = cx.background_executor().now();
-                    self.checks.settled.insert(file.clone(), now);
-                    let check = found.map_or(Check::Failed, Check::Known);
-                    self.checks.states.insert(file.clone(), check);
+                let check = found.map(Check::Known);
+                match &key {
+                    LinkKey::File(file) if languages => {
+                        let now = cx.background_executor().now();
+                        self.checks.settled.insert(file.clone(), now);
+                        let check = check.unwrap_or(Check::Failed);
+                        self.checks.states.insert(key.clone(), check);
+                    }
+                    // Unas pistas ilegibles dejan lo que dice el texto (CA-165.4).
+                    _ => {
+                        let known = check.map(|check| (key.clone(), check));
+                        self.checks.states.extend(known);
+                    }
                 }
                 Some(Link::Alive(after))
             }
@@ -651,8 +663,8 @@ impl MovieView {
         cx.notify();
     }
 
-    /// Las de más semillas que no dicen su idioma, con todas las respuestas ya recibidas
-    /// (CA-65.1, CA-66.5). Sin motor, con lo del idioma apagado o sin la automática, ninguna.
+    /// Las de más semillas que no dicen del todo su idioma, con todas las respuestas ya recibidas
+    /// (CA-166.1, CA-166.2, CA-66.5). Sin motor, con lo del idioma apagado o sin la automática, ninguna.
     pub(super) fn auto_check(&mut self, cx: &mut Context<Self>) {
         self.auto_test(cx);
         // Para descargar, la prueba de conexión ya dice el idioma.
@@ -683,8 +695,8 @@ impl MovieView {
             for stream in found.report.streams() {
                 if let StreamSource::Torrent(file) = &stream.source
                     && stream.seeders() != Some(0)
-                    && sources::unsaid(stream)
-                    && !states.contains_key(&key_of(file))
+                    && sources::unclear(stream)
+                    && !states.contains_key(&(&stream.source).into())
                     // Su prueba de conexión ya lo averigua (CA-122.6).
                     && !links.contains_key(&(&stream.source).into())
                     && !chosen.iter().any(|other| key_of(other) == key_of(file))
@@ -697,7 +709,11 @@ impl MovieView {
         });
         // Al volver del reproductor, solo las que se cancelaron.
         for file in chosen.clone() {
-            if !self.checks.states.contains_key(&key_of(&file)) {
+            if !self
+                .checks
+                .states
+                .contains_key(&LinkKey::File(key_of(&file)))
+            {
                 self.check(file, cx);
             }
         }
@@ -709,7 +725,7 @@ impl MovieView {
         if self.torrents_on(cx).is_none() {
             return;
         }
-        let key = key_of(&file);
+        let key = LinkKey::File(key_of(&file));
         if self.checks.states.get(&key) == Some(&Check::Checking) {
             return;
         }
@@ -750,17 +766,18 @@ impl MovieView {
         cx: &mut Context<Self>,
     ) {
         self.checks.running.remove(&key);
+        let link = LinkKey::File(key.clone());
         self.streams.forget();
         match result {
             Ok(found) => {
                 let now = cx.background_executor().now();
-                self.checks.settled.insert(key.clone(), now);
-                self.checks.answered(&LinkKey::File(key.clone()));
-                self.checks.states.insert(key, Check::Known(found));
+                self.checks.settled.insert(key, now);
+                self.checks.answered(&link);
+                self.checks.states.insert(link, Check::Known(found));
             }
             // Apagar el motor no es un fallo de la fuente.
             Err(TorrentError::Off) => {
-                self.checks.states.remove(&key);
+                self.checks.states.remove(&link);
             }
             Err(error) => {
                 // El texto del motor puede traer nombres o direcciones: solo la categoría.
@@ -768,7 +785,7 @@ impl MovieView {
                     category = category(&error),
                     "no se pudo comprobar una fuente"
                 );
-                self.checks.states.insert(key, Check::Failed);
+                self.checks.states.insert(link, Check::Failed);
             }
         }
         self.pump(cx);
@@ -829,7 +846,7 @@ impl MovieView {
             tracing::warn!(%error, "no se pudo recordar el idioma de una fuente");
         }
         self.checks.states.insert(
-            key_of(file),
+            LinkKey::File(key_of(file)),
             Check::Known(SourceLanguages::from(&source_codes(&tracks))),
         );
         self.streams.forget();

@@ -29,6 +29,8 @@ struct Fakes {
     other_torrent: Mutex<bool>,
     /// Las fuentes directas entregan su principio.
     alive: Mutex<bool>,
+    /// Idioma de la pista de audio de las fuentes directas; sin él no se pueden leer.
+    track: Mutex<Option<&'static str>>,
 }
 
 impl MetadataProvider for Fakes {
@@ -158,6 +160,21 @@ impl StreamProvider for Fakes {
             false => Err(StreamError::TimedOut),
         }
     }
+    fn tracks(
+        &self,
+        _: &str,
+        _: Duration,
+        _: &std::sync::atomic::AtomicBool,
+    ) -> Result<application::Tracks, StreamError> {
+        let lang = self.track.lock().unwrap().ok_or(StreamError::TimedOut)?;
+        Ok(application::Tracks {
+            audio: vec![application::TrackInfo {
+                lang: Some(lang.into()),
+                ..Default::default()
+            }],
+            subtitles: vec![],
+        })
+    }
 }
 
 fn episode(season: u16, number: u16) -> Episode {
@@ -274,6 +291,7 @@ fn open_on<'a>(
         other_torrent: Mutex::default(),
         // Los enlaces responden, salvo en las pruebas de la conexión, que dicen cuándo.
         alive: Mutex::new(!testing),
+        track: Mutex::default(),
     });
     let service = ListStreams::new(
         fakes.clone(),
@@ -1804,4 +1822,25 @@ fn direct_links_are_checked_with_the_test_off(cx: &mut TestAppContext) {
         assert!(!movie.checks.links.is_empty());
     });
     assert!(!it.painted("sources-quiet"));
+}
+
+/// CA-165.1 y CA-165.4: una fuente directa que no dice su idioma muestra el de sus pistas; si no se
+/// pueden leer, queda como estaba.
+#[gpui::test]
+fn the_tracks_of_a_direct_link_tell_its_language(cx: &mut TestAppContext) {
+    let mut it = open(cx, &[(0, Some(1))]);
+    let movie = it.page.read_with(it.cx, |page, _| page.movie.clone());
+    movie.read_with(it.cx, |movie, _| assert!(movie.checks.states.is_empty()));
+    *it.fakes.track.lock().unwrap() = Some("es-419");
+    *it.fakes.alive.lock().unwrap() = true;
+    movie.update(it.cx, |movie, cx| {
+        movie.checks.links.clear();
+        movie.test(http().source, cx);
+    });
+    it.checked();
+    movie.read_with(it.cx, |movie, _| {
+        let states: Vec<_> = movie.checks.states.values().collect();
+        assert!(matches!(states[..], [checks::Check::Known(found)]
+                if found.audio == [Language::SpanishLatam]));
+    });
 }

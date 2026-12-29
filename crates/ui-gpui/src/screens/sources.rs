@@ -80,9 +80,11 @@ fn in_view(top: f32, height: f32, rem: f32) -> std::ops::Range<usize> {
     (top / pitch).floor() as usize..((top + height) / pitch).ceil() as usize
 }
 
-/// Si el texto no dice todo el audio que trae: nada, o «multi audio».
-pub(crate) fn unsaid(stream: &Stream) -> bool {
-    stream.many_dubs() || stream.languages().is_empty()
+/// Si leer las pistas puede decir más del audio que el texto: nada, «multi audio» o un español sin
+/// precisar.
+pub(crate) fn unclear(stream: &Stream) -> bool {
+    let said = stream.languages();
+    stream.many_dubs() || said.is_empty() || said.contains(&Language::Spanish)
 }
 
 /// Si la fila lleva el botón de comprobar (CA-65.2).

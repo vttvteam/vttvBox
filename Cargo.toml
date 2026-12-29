@@ -15,6 +15,7 @@ domain = { path = "crates/domain" }
 application = { path = "crates/application" }
 infra-meta = { path = "crates/infra-meta" }
 infra-addons = { path = "crates/infra-addons" }
+infra-media = { path = "crates/infra-media" }
 infra-store = { path = "crates/infra-store" }
 infra-player = { path = "crates/infra-player" }
 infra-streaming = { path = "crates/infra-streaming" }

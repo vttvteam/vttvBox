@@ -2,13 +2,15 @@
 
 use crate::{
     AddonError, AddonStore, ConnectionMonitor, ExternalSubtitle, IntroFinder, MetadataError,
-    MetadataProvider, SourceTab, SubtitlePreference, Timings,
+    MetadataProvider, SourceLanguages, SourceTab, SubtitlePreference, Timings, Tracks,
+    source_codes,
 };
 use domain::{Addon, Episode, Language, Stream, StreamSource, Subtitle, Title, TitleKind, is_sdh};
 use std::cmp::Reverse;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 /// Calidad de la conexión (RNF-04.1).
@@ -107,6 +109,24 @@ pub trait StreamProvider: Send + Sync {
     fn answers(&self, _url: &str, _wait: Duration) -> Result<SourceProbe, StreamError> {
         Err(StreamError::Unavailable("no se puede probar".into()))
     }
+
+    /// Las pistas que declara el vídeo de una dirección directa, leyendo solo sus cabeceras
+    /// (HU-165). Espera como máximo `wait`, y menos si `cancelled` pasa a `true`.
+    ///
+    /// # Errors
+    ///
+    /// [`StreamError`] si el servidor no deja leer por partes, no llega a tiempo o no se entiende.
+    /// Un proveedor que no sabe leer pistas devuelve siempre [`StreamError::Unavailable`].
+    fn tracks(
+        &self,
+        _url: &str,
+        _wait: Duration,
+        _cancelled: &AtomicBool,
+    ) -> Result<Tracks, StreamError> {
+        Err(StreamError::Unavailable(
+            "no se pueden leer las pistas".into(),
+        ))
+    }
 }
 
 /// Lo que se sabe de una fuente al probarla (AD-195).
@@ -146,6 +166,8 @@ const SUBTITLES_WAIT: Duration = Duration::from_secs(15);
 
 /// Lo que se espera a los primeros datos de una fuente directa al probarla (CA-122.4).
 const ANSWER_WAIT: Duration = Duration::from_secs(30);
+/// Espera máxima a las pistas de una fuente directa (CA-165.3).
+const TRACKS_WAIT: Duration = Duration::from_secs(10);
 
 /// Lo que respondió un addon al pedirle subtítulos, listo para ofrecer.
 pub struct AddonSubtitles {
@@ -312,6 +334,22 @@ pub struct ReadSource {
     pub version: String,
 }
 
+/// `found` con su español sin precisar cambiado por las variantes de `said` que aún no trae; si no
+/// hay ninguna, igual.
+fn with_variant(mut found: Vec<Language>, said: &[Language]) -> Vec<Language> {
+    let Some(at) = found.iter().position(|&one| one == Language::Spanish) else {
+        return found;
+    };
+    let variants: Vec<_> = (said.iter().copied())
+        .filter(|one| matches!(one, Language::SpanishLatam | Language::SpanishSpain))
+        .filter(|one| !found.contains(one))
+        .collect();
+    if !variants.is_empty() {
+        found.splice(at..=at, variants);
+    }
+    found
+}
+
 impl ReadSource {
     /// Lee el texto de `stream` y lo guarda con su posición `id`.
     pub fn new(id: (usize, usize), stream: &Stream) -> Self {
@@ -330,9 +368,11 @@ impl ReadSource {
 
     /// Completa lo que no dice con lo que dice `other`, la misma fuente en otro addon.
     fn add(&mut self, other: Self) {
-        if self.audio.is_empty() {
-            self.audio = other.audio;
-        }
+        self.audio = if self.audio.is_empty() {
+            other.audio
+        } else {
+            with_variant(std::mem::take(&mut self.audio), &other.audio)
+        };
         if self.subtitles.is_empty() {
             self.subtitles = other.subtitles;
         }
@@ -345,11 +385,13 @@ impl ReadSource {
     }
 
     /// Los idiomas de audio, para ordenar, filtrar y etiquetar: lo comprobado en el video si dice
-    /// alguno y, si no, lo que declara su texto (CA-65.5).
+    /// alguno, con la variante del español que precise el texto (AD-217), y si no, lo que declara
+    /// su texto (CA-65.5).
     pub fn languages(&self, checked: Option<Vec<Language>>) -> Vec<Language> {
-        checked
-            .filter(|found| !found.is_empty())
-            .unwrap_or_else(|| self.audio.clone())
+        checked.filter(|found| !found.is_empty()).map_or_else(
+            || self.audio.clone(),
+            |found| with_variant(found, &self.audio),
+        )
     }
 
     /// Si el texto no dice todo el audio que trae: nada, o «multi audio».
@@ -970,6 +1012,20 @@ impl ListStreams {
             return Err(StreamError::InvalidResponse(why.into()));
         }
         Ok((start.elapsed(), probe))
+    }
+
+    /// Los idiomas de una fuente directa según sus pistas (HU-165). No se guardan. Bloquea.
+    ///
+    /// # Errors
+    ///
+    /// Los de [`StreamProvider::tracks`].
+    pub fn check_languages(
+        &self,
+        url: &str,
+        cancelled: &AtomicBool,
+    ) -> Result<SourceLanguages, StreamError> {
+        let tracks = self.provider.tracks(url, TRACKS_WAIT, cancelled)?;
+        Ok(SourceLanguages::from(&source_codes(&tracks)))
     }
 
     /// Mide la conexión y consulta después a todos los addons a la vez, para que uno lento
@@ -1780,6 +1836,40 @@ mod tests {
             tab(&report, SourceTab::language(Language::SpanishLatam), &known),
             (vec!["👤 9".into()], vec!["👤 6 Multi Audio".into()])
         );
+    }
+
+    /// CA-163.1 a CA-163.5 y CA-163.8.
+    #[test]
+    fn the_text_tells_the_variant_of_an_unspecified_spanish_track() {
+        use Language::{English, Spanish, SpanishLatam, SpanishSpain};
+        for (text, checked, expected) in [
+            ("Latino", vec![Spanish], vec![SpanishLatam]),
+            ("Castellano", vec![Spanish], vec![SpanishSpain]),
+            ("Latino", vec![SpanishSpain], vec![SpanishSpain]),
+            ("Latino", vec![English], vec![English]),
+            ("Español", vec![Spanish], vec![Spanish]),
+            (
+                "Latino",
+                vec![Spanish, English],
+                vec![SpanishLatam, English],
+            ),
+            (
+                "Latino",
+                vec![SpanishLatam, Spanish],
+                vec![SpanishLatam, Spanish],
+            ),
+            ("Latino", vec![], vec![SpanishLatam]),
+        ] {
+            let source = ReadSource::new((0, 0), &torrent(text));
+            assert_eq!(
+                source.languages(Some(checked.clone())),
+                expected,
+                "{text} {checked:?}"
+            );
+        }
+        let mut source = ReadSource::new((0, 0), &torrent("Español"));
+        source.add(ReadSource::new((0, 0), &torrent("Latino")));
+        assert_eq!(source.audio, [SpanishLatam]);
     }
 
     /// CA-154.1: el mismo archivo de dos addons es una fila con lo que sepa cualquiera.

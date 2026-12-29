@@ -347,7 +347,7 @@ fn packed(code: &str) -> [u8; 3] {
 }
 
 /// Regiones de `es-XX` que cuentan como español latino.
-const AMERICAN_SPANISH: [&str; 21] = [
+pub(crate) const AMERICAN_SPANISH: [&str; 21] = [
     "419", "ar", "bo", "cl", "co", "cr", "cu", "do", "ec", "gt", "hn", "mx", "ni", "pa", "pe",
     "pr", "py", "sv", "us", "uy", "ve",
 ];

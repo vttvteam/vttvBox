@@ -1,0 +1,20 @@
+[package]
+name = "infra-media"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Archivos mínimos para las pruebas de quien usa el lector.
+fixtures = []
+
+[dependencies]
+application.workspace = true
+domain.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

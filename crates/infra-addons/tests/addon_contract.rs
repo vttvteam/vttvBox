@@ -715,3 +715,50 @@ async fn a_direct_download_continues_or_starts_again() {
     }
     std::fs::remove_file(&to).unwrap();
 }
+
+/// CA-165.1 y CA-165.4: las pistas de un enlace directo se leen por partes, sin bajar el vídeo.
+#[tokio::test]
+async fn the_tracks_of_a_direct_link_are_read_by_ranges() {
+    let padding = vec![0; 8 << 20];
+    let server = MockServer::start().await;
+    for (at, file) in [
+        ("/mkv", infra_media::fixtures::mkv(&padding)),
+        ("/mp4", infra_media::fixtures::mp4(&padding)),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(at))
+            .respond_with(move |request: &wiremock::Request| {
+                let range = request.headers["range"].to_str().unwrap();
+                let (from, to) = range["bytes=".len()..].split_once('-').unwrap();
+                let from: usize = from.parse().unwrap();
+                let to = to.parse::<usize>().unwrap().min(file.len() - 1);
+                ResponseTemplate::new(206)
+                    .insert_header("content-range", format!("bytes {from}-{to}/{}", file.len()))
+                    .set_body_bytes(&file[from..=to])
+            })
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(path("/entero"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(infra_media::fixtures::mkv(b"x")))
+        .mount(&server)
+        .await;
+    let tracks = async |at: &str, cancelled: bool| {
+        let url = format!("{}{at}", server.uri());
+        tokio::task::spawn_blocking(move || {
+            StremioAddons.tracks(&url, Duration::from_secs(5), &cancelled.into())
+        })
+        .await
+        .unwrap()
+    };
+    for at in ["/mkv", "/mp4"] {
+        let found = tracks(at, false).await.unwrap();
+        assert_eq!(found.audio.len(), 2, "{at}");
+        assert_eq!(found.audio[0].title.as_deref(), Some("Latino"), "{at}");
+    }
+    let asked = server.received_requests().await.unwrap().len();
+    assert!(asked <= 6, "{asked} peticiones");
+    assert!(tracks("/entero", false).await.is_err());
+    assert!(tracks("/mkv", true).await.is_err());
+}

@@ -32,7 +32,6 @@ mod cache;
 mod damaged;
 mod download;
 mod storage;
-mod tracks;
 #[cfg(test)]
 mod window_tests;
 
@@ -508,7 +507,7 @@ impl Probe<'_> {
     /// Lee las pistas y, si falló la lectura, devuelve ese fallo en lugar del que da el analizador.
     fn tracks(&mut self) -> Result<Tracks, TorrentError> {
         let size = self.source.size;
-        let tracks = tracks::tracks(&mut *self, size);
+        let tracks = infra_media::tracks(&mut *self, size);
         match self.failure.take() {
             Some(error) => Err(error),
             None => tracks.map_err(|_| {

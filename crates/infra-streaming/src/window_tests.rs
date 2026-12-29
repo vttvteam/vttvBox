@@ -623,7 +623,7 @@ fn a_prepared_file_holds_the_torrent_without_a_reading_and_reads_well_later() {
 
 // Comprobación de pistas (HU-65, AD-106).
 
-use crate::tracks::fixtures;
+use infra_media::fixtures;
 use std::sync::Barrier;
 
 fn noise(len: u64) -> Vec<u8> {

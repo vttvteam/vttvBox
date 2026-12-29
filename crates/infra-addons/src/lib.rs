@@ -11,10 +11,11 @@
 
 mod catalogs;
 mod downloads;
+mod tracks;
 
 use application::{
     AddonError, AddonSource, FoundSubtitle, SourceProbe, StreamError, StreamProvider, StreamTarget,
-    SubtitleFinder,
+    SubtitleFinder, Tracks,
 };
 use domain::{Addon, Stream, StreamSource, Subtitle, TorrentFile, is_known_non_media, is_packed};
 use futures::future;
@@ -26,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use std::future::Future;
 use std::io::Read;
 use std::sync::OnceLock;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 use stremio_core::addon_transport::{AddonHTTPTransport, AddonTransport};
 use stremio_core::models::ctx::Ctx;
@@ -149,6 +151,18 @@ impl StreamProvider for StremioAddons {
             first_bytes(url, remaining)
         })
         .map_err(stream_error)
+    }
+
+    fn tracks(
+        &self,
+        url: &str,
+        wait: Duration,
+        cancelled: &AtomicBool,
+    ) -> Result<Tracks, StreamError> {
+        let url = (Url::parse(url).ok())
+            .filter(|url| matches!(url.scheme(), "http" | "https"))
+            .ok_or_else(|| StreamError::InvalidResponse("dirección no válida".into()))?;
+        tracks::read(url, wait, cancelled).map_err(stream_error)
     }
 }
 

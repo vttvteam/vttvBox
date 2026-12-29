@@ -32,11 +32,11 @@ Cubre: RF-04, RF-11.
 
 **Criterios de aceptación.**
 
-1. CA-65.1: Con el motor de torrents encendido y un idioma en el perfil, al abrir «Elegir fuente» se comprueban solas las 5 fuentes por torrent con más semillas que no dicen su idioma. Con el motor apagado no se comprueba ninguna.
+1. CA-65.1 (el límite lo cambia HU-166, 2026-12-29): Con el motor de torrents encendido y un idioma en el perfil, al abrir «Elegir fuente» se comprueban solas las 5 fuentes por torrent con más semillas que no dicen su idioma. Con el motor apagado no se comprueba ninguna.
 2. CA-65.2: Con el motor encendido, las demás fuentes por torrent sin idioma conocido tienen un botón «Comprobar idioma», con ratón, teclado y mando. Su icono no parece una descarga.
 3. CA-65.3: La fila muestra que se está comprobando y después el idioma, o que no se pudo comprobar, y entonces se puede repetir. Cada comprobación termina en 15 segundos como máximo.
 4. CA-65.4: Comprobar lee solo el principio del vídeo y, si hace falta, su final. No descarga el vídeo ni ocupa la ventana de caché de la reproducción.
-5. CA-65.5: Un resultado no mueve las filas bajo la persona (AD-80). Lo que dice el vídeo vale más que lo que dice el addon.
+5. CA-65.5: Un resultado no mueve las filas bajo la persona (AD-80). Lo que dice el vídeo vale más que lo que dice el addon, salvo la variante de un español sin precisar (HU-163).
 6. CA-65.6: Los resultados se recuerdan en el dispositivo y esa fuente no se vuelve a comprobar. También se recuerda el idioma de las fuentes por torrent que se reproducen.
 7. CA-65.7: Reproducir, cerrar el panel o apagar el motor cancela las comprobaciones pendientes. Reproducir una fuente que se está comprobando funciona igual que cualquier otra.
 8. CA-65.8: El aviso para encender el motor explica la comprobación, y Configuración → Fuentes tiene un interruptor para la automática, encendido por defecto. El botón manual funciona con él apagado.

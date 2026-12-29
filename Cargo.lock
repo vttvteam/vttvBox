@@ -3512,6 +3512,7 @@ dependencies = [
  "domain",
  "futures",
  "http",
+ "infra-media",
  "proptest",
  "reqwest",
  "serde",
@@ -3521,6 +3522,15 @@ dependencies = [
  "tracing",
  "url",
  "wiremock",
+]
+
+[[package]]
+name = "infra-media"
+version = "0.1.0"
+dependencies = [
+ "application",
+ "domain",
+ "proptest",
 ]
 
 [[package]]
@@ -3573,6 +3583,7 @@ dependencies = [
  "application",
  "domain",
  "fs4",
+ "infra-media",
  "librqbit",
  "proptest",
  "tokio",

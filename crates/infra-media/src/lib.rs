@@ -1,5 +1,5 @@
 //! Pistas de audio y subtítulos que declara un Matroska/WebM o un MP4/MOV (HU-65, HU-62,
-//! AD-106). Todo es dato ajeno: cada lectura tiene tope y nada se reserva según un tamaño declarado.
+//! AD-106), de un torrent o de un enlace directo (AD-218). Todo es dato ajeno: cada lectura tiene tope y nada se reserva según un tamaño declarado.
 
 use application::{TrackInfo, Tracks};
 use std::io::{Read, Seek, SeekFrom};
@@ -36,12 +36,17 @@ const NAME: u64 = 0x536E;
 
 /// No es un formato conocido, está mal formado o pasa de los topes.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Unreadable;
+pub struct Unreadable;
 
+/// Lo que devuelve el lector.
 type Result<T> = std::result::Result<T, Unreadable>;
 
-/// `size` es el tamaño del archivo.
-pub(crate) fn tracks(source: impl Read + Seek, size: u64) -> Result<Tracks> {
+/// Las pistas que declara `source`; `size` es el tamaño del archivo.
+///
+/// # Errors
+///
+/// [`Unreadable`] si no se entiende o pasa de los topes.
+pub fn tracks(source: impl Read + Seek, size: u64) -> Result<Tracks> {
     let mut scan = Scan {
         source,
         size,
@@ -409,11 +414,13 @@ fn handler_name(data: &[u8]) -> Option<String> {
 }
 
 /// Archivos mínimos hechos en código, para estas pruebas y las del motor.
-#[cfg(test)]
-pub(crate) mod fixtures {
+#[cfg(any(test, feature = "fixtures"))]
+#[allow(clippy::unwrap_used, clippy::missing_panics_doc)] // solo la usan pruebas.
+pub mod fixtures {
     use super::*;
 
-    pub(crate) fn element(id: u64, body: &[u8]) -> Vec<u8> {
+    /// Elemento EBML con ese identificador.
+    pub fn element(id: u64, body: &[u8]) -> Vec<u8> {
         let mut out: Vec<u8> = id
             .to_be_bytes()
             .into_iter()
@@ -425,11 +432,13 @@ pub(crate) mod fixtures {
         out
     }
 
-    pub(crate) fn number(id: u64, value: u64) -> Vec<u8> {
+    /// Elemento EBML con un número.
+    pub fn number(id: u64, value: u64) -> Vec<u8> {
         element(id, &value.to_be_bytes())
     }
 
-    pub(crate) fn entry(kind: u64, fields: &[(u64, &str)]) -> Vec<u8> {
+    /// Pista de Matroska de tipo `kind`.
+    pub fn entry(kind: u64, fields: &[(u64, &str)]) -> Vec<u8> {
         let mut body = number(TRACK_TYPE, kind);
         for &(id, value) in fields {
             body.extend(element(id, value.as_bytes()));
@@ -439,7 +448,7 @@ pub(crate) mod fixtures {
 
     /// Video, un audio latino con nombre, un audio sin idioma y un subtítulo, seguidos de un Cluster con
     /// `padding`.
-    pub(crate) fn mkv(padding: &[u8]) -> Vec<u8> {
+    pub fn mkv(padding: &[u8]) -> Vec<u8> {
         let tracks = [
             entry(1, &[(LANGUAGE, "eng")]),
             entry(
@@ -458,7 +467,8 @@ pub(crate) mod fixtures {
         [element(0x1A45_DFA3, b""), element(SEGMENT, &segment)].concat()
     }
 
-    pub(crate) fn mp4box(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    /// Caja de MP4.
+    pub fn mp4box(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
         let mut out = u32::try_from(body.len() + 8)
             .unwrap()
             .to_be_bytes()
@@ -468,12 +478,14 @@ pub(crate) mod fixtures {
         out
     }
 
-    pub(crate) fn packed(code: &str) -> u16 {
+    /// Código de idioma como lo empaqueta MP4.
+    pub fn packed(code: &str) -> u16 {
         code.bytes()
             .fold(0, |v, b| v << 5 | u16::from(b.wrapping_sub(0x60) & 31))
     }
 
-    pub(crate) fn trak(handler: &[u8; 4], lang: &str, name: &str, version: u8) -> Vec<u8> {
+    /// Pista de MP4.
+    pub fn trak(handler: &[u8; 4], lang: &str, name: &str, version: u8) -> Vec<u8> {
         let mut mdhd = vec![version];
         mdhd.resize(if version == 1 { 32 } else { 20 }, 0);
         mdhd.extend(packed(lang).to_be_bytes());
@@ -491,7 +503,7 @@ pub(crate) mod fixtures {
     }
 
     /// Las mismas pistas que [`mkv`], con `moov` detrás de un `mdat` con `padding`.
-    pub(crate) fn mp4(padding: &[u8]) -> Vec<u8> {
+    pub fn mp4(padding: &[u8]) -> Vec<u8> {
         let moov = [
             trak(b"vide", "eng", "", 0),
             trak(b"soun", "spa", "Latino", 1),

@@ -66,7 +66,7 @@ Los controles citados describen el código. Su eficacia en ejecución queda por 
 - sinks: apertura y renderizado de pistas en libmpv, con riesgo para archivos locales y disponibilidad (A1, A3).
 
 ### S4 Torrents
-- paths: `crates/infra-streaming/**`, `crates/application/src/torrents.rs`
+- paths: `crates/infra-streaming/**`, `crates/infra-media/**`, `crates/application/src/torrents.rs`
 - reached by: P2
 - input: pares, metadatos y bloques de archivos.
 - invariants:
