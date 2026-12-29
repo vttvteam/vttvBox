@@ -1,5 +1,5 @@
 > Estado: propuesto (el usuario eligió el comportamiento el 2026-12-24; falta que apruebe los documentos)
-> Última actualización: 2026-12-26
+> Última actualización: 2026-12-28
 > Modo: new-feature
 
 # Requisitos: prueba de fuentes
@@ -26,3 +26,9 @@ Fuente: petición del usuario (2026-12-24). Que empiece apagada lo eligió entre
 Refines: RF-35
 La persona debe poder elegir si las fuentes que no responden se descartan al final de toda la lista o quedan justo detrás de las probadas que sí responden.
 Fuente: petición del usuario (2026-12-26). El lugar exacto lo eligió entre las opciones que ofreció el asistente.
+
+### RF-35.4: Probar hasta encontrar las que funcionan
+
+Refines: RF-35
+Con la opción encendida, la aplicación debe seguir probando fuentes hasta que respondan las que la persona pidió, sin pasar de un máximo de intentos, y empezar por las de sus idiomas con más semillas.
+Fuente: propuesta del asistente, aprobada por el usuario (2026-12-28).

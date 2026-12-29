@@ -1,5 +1,5 @@
 > Estado: propuesto (el usuario eligió el comportamiento el 2026-12-24; falta que apruebe los documentos)
-> Última actualización: 2026-12-26
+> Última actualización: 2026-12-28
 > Modo: new-feature
 
 # Historias de usuario: prueba de fuentes
@@ -39,3 +39,21 @@ Cubre: RF-35.3.
 4. CA-124.4: Apagado, la última que se usó no va la primera si no responde. Si la fila que falla tenía el foco, este pasa a la vecina y la lista no salta.
 
 **Estado.** implementada, sin verificar (2026-12-26): falta observar los criterios `blocked` de `docs/04-calidad.md`. Comportamiento aprobado por el usuario el 2026-12-26. Decisión [AD-170](decisiones.md#ad-170-las-que-no-cargan-se-pueden-quedar-tras-las-probadas).
+
+## HU-158: Ver tiempos en las fuentes que miro
+
+Cubre: RF-35.4. Sustituye CA-122.2 y cambia CA-122.10 (qué cuenta el número) y CA-157.1 (la tarjeta).
+
+**Historia.** Como espectador, quiero que se busquen fuentes que funcionen entre las que veo, para no encontrar la tabla llena de «—».
+
+**Criterios de aceptación.**
+
+1. CA-158.1: Con la prueba encendida y todos los addons respondidos, se prueban fuentes de la lista hasta que respondan tantas como diga el ajuste (10 al empezar), hasta 40 intentos con torrents (o el número elegido, si es mayor) o hasta que no queden. Nunca hay más de 5 pruebas a la vez.
+2. CA-158.2: Los enlaces directos se comprueban como dice CA-152.1. No gastan intentos, y los que responden cuentan entre las que se buscan.
+3. CA-158.3: Con el orden predeterminado se prueban primero las de los idiomas elegidos con más semillas. Un «español» sin precisar cuenta igual que la variante elegida. Las que declaran 0 semillas van al final. El orden en que se ven las filas no cambia por esto.
+4. CA-158.4: Con orden por semillas o tamaño, se prueban en el orden en que se ven.
+5. CA-158.5: Al cambiar idiomas, calidad u orden, o al pulsar «Ver las M fuentes», se elige de nuevo sobre la lista que queda. Las ya probadas conservan su resultado y cuentan; las que esperaban turno y ya no tocan se cancelan.
+6. CA-158.6: Si la fuente de la tarjeta respondió, la tarjeta dice siempre cuánto tardó, también mientras quedan pruebas. Sin respuesta, dice sus semillas.
+7. CA-158.7: En Configuración → Fuentes, el número se llama «Fuentes que deben responder» y su texto dice el máximo de intentos.
+
+**Estado.** aprobada por el usuario (2026-12-28); en curso. Decisión [AD-211](decisiones.md#ad-211-el-número-elegido-son-respuestas-y-no-intentos).

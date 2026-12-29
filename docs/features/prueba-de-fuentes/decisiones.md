@@ -1,5 +1,5 @@
 > Estado: propuesto (el usuario eligió el comportamiento el 2026-12-24; falta que apruebe los documentos)
-> Última actualización: 2026-12-26
+> Última actualización: 2026-12-28
 > Modo: new-feature
 
 # Decisiones: prueba de fuentes
@@ -35,4 +35,18 @@ Consequences:
 - Nadie nota un cambio al actualizar.
 - Apagada, la última fuente usada pierde el primer puesto si no responde: ahí iría el foco y no arrancaría.
 - Mientras quedan pruebas, las que se están probando van antes que las que fallaron.
+Status: active
+
+## AD-211: El número elegido son respuestas y no intentos
+Date: 2026-12-28
+Context: el usuario vio la tabla sin tiempos ni subtítulos. Observado en su aplicación, con el motor encendido y sus addons: de 457 fuentes en latino se probaron 10, casi todas con pocas semillas, y respondieron 2. Una de 258 semillas que solo dice «español» no se probó. Al ordenar por semillas no se eligió de nuevo.
+Options:
+- A) Probar hasta que respondan las pedidas, con un máximo de 40 intentos, empezando por las de más semillas.
+- B) Subir el número de 10 a 40. Contacta siempre con 40 torrents, aunque los primeros respondan.
+- C) Probar solo las filas a la vista. Al desplazar se abrirían pruebas sin fin.
+Decision: A, aprobada por el usuario (2026-12-28).
+Consequences:
+- Si casi nada responde se contacta con hasta 40 torrents en lugar de 10. A 5 a la vez y 20 segundos por torrent muerto, son hasta unos 3 minutos.
+- Pueden responder hasta 4 más de las pedidas: las que ya se estaban probando.
+- Lo elegido hasta ahora en el ajuste se conserva y pasa a contar respuestas.
 Status: active

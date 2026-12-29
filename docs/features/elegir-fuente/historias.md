@@ -86,3 +86,17 @@ Cubre: RF-04.7. Maqueta aprobada el 2026-12-28.
 3. CA-151.3: Si los addons no pueden buscar el título: «Título no reconocido», con «Cerrar».
 
 **Estado.** en curso.
+
+## HU-159: Reconocer el idioma y saber si hay subtítulos
+
+Cubre: RF-04.5. Precisa CA-147.3.
+
+**Historia.** Como espectador, quiero que cada idioma tenga su icono y que la tabla distinga «no tiene subtítulos» de «no se sabe».
+
+**Criterios de aceptación.**
+
+1. CA-159.1: Todo audio conocido lleva un icono del mismo ancho antes de su nombre: su bandera o, en un «Español» sin precisar, en «Otro» y en los idiomas sin bandera, un globo. Vale en la tabla, en los filtros y en las prioridades de idioma.
+2. CA-159.2: Las banderas se dibujan al tamaño al que se ven: la de Estados Unidos, que es la del inglés, conserva sus franjas y un cantón con estrellas.
+3. CA-159.3: Si se comprobó el archivo y no trae subtítulos, la celda dice «No» y la tarjeta «Sin subtítulos»; un lector de pantalla oye «sin subtítulos en el archivo». Si no se sabe, la celda sigue en «—» y no se dice nada (CA-62.5).
+
+**Estado.** aprobada por el usuario (2026-12-28); en curso: CA-159.1 y CA-159.2 implementados (2026-12-28); CA-159.3, pendiente. Decisión [AD-212](decisiones.md#ad-212-un-globo-para-el-idioma-sin-bandera).

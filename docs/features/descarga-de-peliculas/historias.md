@@ -1,5 +1,5 @@
 > Estado: aprobado (por el usuario el 2026-12-27)
-> Última actualización: 2026-12-27
+> Última actualización: 2026-12-28
 > Modo: new-feature
 
 # Historias de usuario: descarga de películas
@@ -13,7 +13,7 @@ Cubre: RF-41.1.
 **Criterios de aceptación.**
 
 1. CA-140.1: La ficha de una película tiene un botón con icono de descarga junto al `+`. Funciona con ratón, teclado y mando. La ficha de una serie no lo tiene en este corte.
-2. CA-140.2: El botón abre un panel con el aspecto del de Reproducir y el título «Descargar». No tiene menú de idiomas ni filtra por idioma: salen fuentes de todos, y cada fila dice el suyo si se conoce. Las que coinciden con un idioma preferente (los elegidos en «Elegir fuente» y el audio del perfil) van siempre primero, y detrás las demás. En cada grupo van de la más rápida a la más lenta.
+2. CA-140.2 (sustituido por HU-160 cuando se implemente): El botón abre un panel con el aspecto del de Reproducir y el título «Descargar». No tiene menú de idiomas ni filtra por idioma: salen fuentes de todos, y cada fila dice el suyo si se conoce. Las que coinciden con un idioma preferente (los elegidos en «Elegir fuente» y el audio del perfil) van siempre primero, y detrás las demás. En cada grupo van de la más rápida a la más lenta.
 3. CA-140.3: Al abrirse se prueban las 20 primeras fuentes, aunque «Probar conexión automáticamente» esté apagado. Cada fuente aparece solo cuando responde; las que no responden no aparecen. Mientras tanto se ve cuántas faltan por probar.
 4. CA-140.4: Si quedan fuentes sin probar, «Probar más» prueba las 20 siguientes. Si ninguna responde, el panel lo dice y ofrece «Probar más» o «Reintentar».
 5. CA-140.5: En la parte superior se ve el tamaño de la fuente enfocada o bajo el puntero y el espacio libre del disco. El tamaño es el del archivo que declara el torrent o el servidor, no el del texto del addon, y coincide con el del archivo terminado. Si el servidor no lo declara, dice «Tamaño desconocido».
@@ -86,3 +86,23 @@ Cubre: RF-41.5.
 7. CA-143.7: Si la descarga termina durante la reproducción, esta sigue sin cortes y el archivo queda completo.
 
 **Estado.** implementada, sin verificar (2026-12-27): falta observar los criterios `blocked` de `docs/04-calidad.md`.
+
+## HU-160: Elegir qué descargar con el panel de «Elegir fuente»
+
+Cubre: RF-41.1. Sustituye CA-140.2 y cambia CA-140.3 (qué se prueba) y CA-144.2 (el botón de la tarjeta).
+
+**Historia.** Como espectador, quiero elegir qué descargo igual que elijo qué veo, para no aprender otro panel.
+
+**Criterios de aceptación.**
+
+1. CA-160.1: «Descargar» tiene la barra «Filtros y orden» con sus etiquetas, la tarjeta, la tabla y el pie de «Elegir fuente», más el tamaño y el espacio libre (CA-140.5). El botón de la tarjeta dice «Descargar» o, al descargar una serie, «Elegir fuente».
+2. CA-160.2: Empieza con todos los idiomas. Van primero las fuentes de los idiomas preferidos y, en cada grupo, de la más rápida a la más lenta. Los preferidos son los de «Elegir fuente» y el audio del perfil.
+3. CA-160.3: Calidades, idiomas y orden rigen solo hasta cerrar el panel. No cambian los idiomas guardados en el perfil ni lo que se ve al reproducir.
+4. CA-160.4: Las calidades, los idiomas y las cuentas del panel de filtros salen solo de las fuentes que se pueden descargar: las que respondieron y no son HLS. El orden por tamaño usa el tamaño comprobado.
+5. CA-160.5: Se prueba como en HU-158, con los idiomas preferidos primero y aunque la prueba automática esté apagada. «Probar más» sigue con otra tanda igual.
+6. CA-160.6: La tarjeta lleva la primera fuente de los idiomas preferidos que responda y no cambia al llegar otras respuestas. Si al terminar la tanda no hay ninguna en esos idiomas, lleva la primera de la lista.
+7. CA-160.7: Si los filtros ocultan todas las que respondieron, lo dice y ofrece «Ver las M fuentes», sin quitar «Probar más» ni cuántas faltan. Solo dice «Ninguna fuente respondió» si no respondió ninguna.
+8. CA-160.8: Con el motor apagado se ofrece «Activar», como pide CA-140.7, también si respondió algún enlace directo.
+9. CA-160.9: Con el motor encendido no está la columna «Tipo», como en CA-147.2.
+
+**Estado.** aprobada por el usuario (2026-12-28); pendiente. Decisión [AD-213](decisiones.md#ad-213-la-descarga-usa-el-panel-de-elegir-fuente-con-filtros-propios).

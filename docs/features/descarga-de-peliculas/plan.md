@@ -10,6 +10,7 @@
 2. HU-141: necesita la fuente elegida en HU-140.
 3. HU-142: necesita archivos terminados por HU-141.
 4. HU-143: añade a la lectura de archivos de HU-142 la espera por lo que aún no llega.
+5. HU-160, después de HU-158 (`prueba-de-fuentes`), cuya selección usa.
 
 Después, el corte `descarga-de-series`, ya aprobado en líneas generales por el usuario (2026-12-27): solo dentro de la aplicación, con toda la serie marcada y opción de elegir temporadas, la fuente más parecida que responda en cada episodio con aviso de los que falten, y el peso total. Se documenta al terminar este.
 

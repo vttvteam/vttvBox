@@ -61,6 +61,8 @@ Fuentes fiables, pedido y aprobado el 2026-12-28: comprobar los enlaces directos
 
 Filtros de fuentes, aprobado sobre maquetas el 2026-12-28: panel «Filtros y orden» con calidades, idiomas y orden por semillas o tamaño, y tarjeta y pie con cada dato por separado (RF-04.11, RF-04.12, HU-156 y HU-157, `docs/features/filtros-de-fuentes/`).
 
+Pruebas y descarga con «Elegir fuente», pedido y aprobado el 2026-12-28: probar hasta que respondan las fuentes pedidas (RF-35.4, HU-158, `docs/features/prueba-de-fuentes/`), icono en todos los idiomas y «No» sin subtítulos (HU-159, `docs/features/elegir-fuente/`) y descargar con el mismo panel (HU-160, `docs/features/descarga-de-peliculas/`).
+
 ## Fuera del alcance
 
 - **Elementos de los mockups que nadie ha pedido** (2026-12-20): idioma de la interfaz, filtros avanzados y órdenes del catálogo distintos de "Más populares", avatares con imagen propia o incluida, el engranaje de ajustes del reproductor y la sección “Acerca de” en Configuración.

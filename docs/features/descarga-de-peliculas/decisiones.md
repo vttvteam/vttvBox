@@ -1,5 +1,5 @@
 > Estado: aprobado (por el usuario el 2026-12-27)
-> Última actualización: 2026-12-27
+> Última actualización: 2026-12-28
 > Modo: new-feature
 
 # Decisiones: descarga de películas
@@ -81,4 +81,16 @@ Alternatives considered:
 - C) El tamaño del texto del addon. No es exacto.
 Decision: A.
 Consequences: cambia el resultado de `answers` en los dos puertos y quien lo usa hoy, la lista de Reproducir, que no cambia para la persona. El panel de descarga comparte las filas y la prueba con el de Reproducir.
+Status: active
+
+## AD-213: La descarga usa el panel de «Elegir fuente» con filtros propios
+
+Date: 2026-12-28
+Context: el usuario pidió que descargar reutilice «Elegir fuente». Observado en su aplicación: de las 20 primeras de la lista general respondieron 7 y ninguna tenía audio en español. El rediseño quitó además el botón «Activar» que pide CA-140.7.
+Alternatives considered:
+- A) El mismo panel, con todos los idiomas al empezar y filtros que se olvidan al cerrar.
+- B) El mismo panel con los filtros guardados del perfil. Oculta alternativas, y filtrar una descarga cambiaría la próxima reproducción.
+- C) Dejar el panel de descarga aparte. Es lo que el usuario pidió cambiar.
+Decision: A, aprobada por el usuario (2026-12-28).
+Consequences: cambia CA-140.2, que no tenía filtro de idioma. La lista sigue mostrando solo las que responden.
 Status: active

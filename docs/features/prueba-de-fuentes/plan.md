@@ -8,6 +8,7 @@
 
 1. HU-122, en un solo corte.
 2. HU-124, en un solo corte.
+3. HU-158: primero qué se prueba (AD-211), después la tarjeta y el texto del ajuste.
 
 ## Riesgos
 

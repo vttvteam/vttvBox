@@ -52,3 +52,15 @@ Alternatives considered:
 Decision: A, pendiente de que el usuario la confirme.
 Consequences: en esas pantallas la tarjeta no es la de la maqueta.
 Status: active
+
+## AD-212: Un globo para el idioma sin bandera
+
+Date: 2026-12-28
+Context: el usuario notó que algunos idiomas pierden su icono. Les pasa al «Español» sin precisar, a «Otro» y a 16 idiomas con nombre pero sin bandera entre los recursos.
+Alternatives considered:
+- A) Un globo del mismo ancho.
+- B) La bandera de España para el español sin precisar. Diría que es castellano cuando no se sabe.
+- C) Añadir las 16 banderas. No resuelve el español ni «Otro», y varios de esos idiomas no son de un solo país.
+Decision: A, propuesta del asistente, aprobada por el usuario (2026-12-28).
+Consequences: los nombres quedan alineados. El inglés sigue con la bandera de Estados Unidos.
+Status: active
