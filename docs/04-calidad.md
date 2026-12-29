@@ -1102,3 +1102,11 @@ Observado en Windows con la compilación de desarrollo en una copia portable ais
 | HU-156 | CA-156.5: Nada cambia hasta «Aplicar». | pass | 2026-12-28 | Observado por el usuario en la aplicación: con un mando, volver sin aplicar no cambió nada. La flecha y Esc ya estaban comprobados. |
 
 Al cambiar la barra, la tarjeta y el pie, CA-148.1 a CA-148.3 y CA-155.2 quedan sustituidos por HU-156. CA-147.6 se volvió a comprobar: en la copia aislada, a 1280×720 y con ratón, se ven la tarjeta y siete filas o más; `the_card_and_five_rows_fit_at_1280_by_720`, ahora con el panel a 720 de alto y la ayuda del teclado, ve cinco.
+
+## Iconos de idioma (HU-159, AD-212)
+
+| Historia | Criterio | Resultado | Fecha | Evidencia |
+| --- | --- | --- | --- | --- |
+| HU-159 | CA-159.1: Icono en todos los idiomas. | blocked | 2026-12-28 | Observado en la aplicación en Windows 11 con addons reales: globo en «Español» y en «Otro» de la tabla. Falta verlo en los filtros y en las prioridades de idioma con un idioma sin bandera. |
+| HU-159 | CA-159.2: Banderas al tamaño al que se ven. | pass | 2026-12-28 | Observado en la aplicación en Windows 11 con escala de 100 %: la de Estados Unidos muestra franjas regulares y el cantón con estrellas. `a_flag_is_drawn_at_the_size_it_is_seen` comprueba el tamaño declarado. |
+| HU-159 | CA-159.3: «No» sin subtítulos. | blocked | 2026-12-28 | Sin implementar. |

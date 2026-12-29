@@ -1917,7 +1917,7 @@ impl Panel<'_> {
                 .flex()
                 .items_center()
                 .gap_2()
-                .children(language.map(language_flag))
+                .child(language_flag(language.unwrap_or(Language::OTHER)))
                 .child(div().child(name.clone()))
                 // Una «multi audio» dice su idioma y aun así se comprueba (CA-65.3).
                 .children(check_button(cx).map(|button| {

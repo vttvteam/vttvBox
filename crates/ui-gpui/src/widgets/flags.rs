@@ -1,19 +1,28 @@
 //! Banderas locales de flag-icons 7.10.0 (licencia en assets/flags/LICENSE).
-use gpui::{Image, ImageFormat, img, prelude::*, px};
+use super::icon;
+use crate::theme;
+use gpui::{Image, ImageFormat, div, img, prelude::*, px};
 use std::sync::{Arc, LazyLock};
 
 // Cada recurso se decodifica bajo demanda y se reutiliza al buscar o reordenar.
 macro_rules! flag {
     ($country:literal) => {{
         static IMAGE: LazyLock<Arc<Image>> = LazyLock::new(|| {
-            let bytes = include_bytes!(concat!("../../../../assets/flags/", $country, ".svg"));
-            Arc::new(Image::from_bytes(ImageFormat::Svg, bytes.to_vec()))
+            let svg = include_str!(concat!("../../../../assets/flags/", $country, ".svg"));
+            Arc::new(Image::from_bytes(ImageFormat::Svg, sized(svg).into_bytes()))
         });
         IMAGE.clone()
     }};
 }
 
-/// La etiqueta de idioma acompaña siempre al icono.
+/// Con el tamaño al que se ve. Sin él, GPUI la dibuja a 1280 × 960 y al reducirla se pierden
+/// estrellas y franjas (CA-159.2).
+fn sized(svg: &str) -> String {
+    svg.replacen("<svg ", r#"<svg width="24" height="18" "#, 1)
+}
+
+/// La etiqueta de idioma acompaña siempre al icono. El español sin precisar y los idiomas sin
+/// bandera llevan un globo del mismo ancho (CA-159.1).
 pub(crate) fn language_flag(language: domain::Language) -> impl IntoElement {
     let image = match language.code() {
         "es-419" => flag!("mx"),
@@ -56,11 +65,33 @@ pub(crate) fn language_flag(language: domain::Language) -> impl IntoElement {
         "id" => flag!("id"),
         "ms" => flag!("my"),
         "th" => flag!("th"),
-        _ => return gpui::div().into_any_element(),
+        _ => {
+            return div()
+                .w(px(24.))
+                .h(px(18.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .child(icon::glyph(icon::GLOBE, theme::text_secondary()))
+                .into_any_element();
+        }
     };
     img(image)
         .w(px(24.))
         .h(px(18.))
         .flex_none()
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sized;
+
+    #[test]
+    fn a_flag_is_drawn_at_the_size_it_is_seen() {
+        let flag = sized(include_str!("../../../../assets/flags/us.svg"));
+        assert!(flag.starts_with(r#"<svg width="24" height="18" "#));
+        assert!(flag.contains(r#"viewBox="0 0 640 480""#));
+    }
 }
