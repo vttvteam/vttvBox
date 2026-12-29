@@ -18,4 +18,4 @@
 
 ## Siguiente paso
 
-Que la CI ejecute las pruebas y observar en la aplicación los criterios `blocked`.
+Observar en la aplicación los criterios `blocked`.
