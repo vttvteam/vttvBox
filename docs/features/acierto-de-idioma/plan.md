@@ -1,4 +1,4 @@
-> Estado: en curso
+> Estado: terminado (el usuario lo probó y lo dio por funcional y mejorable el 2026-12-29)
 > Última actualización: 2026-12-29
 > Modo: new-feature
 
@@ -16,6 +16,11 @@
 - Un enlace directo pide bloques de 64 KiB, 64 como mucho, y solo si su texto no aclara el idioma. En una lista HLS se leen sus líneas `#EXT-X-MEDIA`.
 - La cola que ya existía deja 5 comprobaciones a la vez, así que ampliar el límite a 20 no necesitó código de tandas.
 
-## Siguiente paso
+## Mejoras posibles
 
-Observar en la aplicación los criterios `blocked`.
+Sin aprobar; el usuario prefirió dejarlo así el 2026-12-29.
+
+- Corregir a mano el idioma de una fuente y recordarlo.
+- Usar el idioma de un episodio para los demás del mismo torrent.
+- Recordar el idioma de los enlaces directos al cerrar la aplicación.
+- Reconocer grupos que publican siempre en la misma variante.

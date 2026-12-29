@@ -23,7 +23,7 @@ Cubre: RF-04.14. Cambia CA-65.5 y CA-62.4 solo para el español sin precisar del
 7. CA-163.7: Lo comprobado antes de actualizar sigue sirviendo sin volver a comprobarlo.
 8. CA-163.8: Si dos addons ofrecen el mismo torrent, uno con «Español» y otro con «Latino», la fila dice latino.
 
-**Estado.** implementada (2026-12-29); pendiente de los criterios `blocked` de `docs/04-calidad.md`.
+**Estado.** verificada
 
 ## HU-164: Leer mejor el texto y el nombre del archivo
 
@@ -40,7 +40,7 @@ Cubre: RF-04.14.
 5. CA-164.5: En el nombre del archivo solo cuenta lo que va detrás del año, del episodio o de la resolución. `The.Spanish.Lighthouse.mkv` no dice ningún idioma.
 6. CA-164.6: Los subtítulos nombrados en el archivo no cuentan como audio.
 
-**Estado.** implementada (2026-12-29); pendiente de los criterios `blocked` de `docs/04-calidad.md`.
+**Estado.** verificada
 
 ## HU-165: Comprobar el idioma de los enlaces directos
 
@@ -58,7 +58,7 @@ Cubre: RF-04.15.
 6. CA-165.6: Cerrar el panel cancela las lecturas pendientes.
 7. CA-165.7: Ni los registros ni los datos guardados contienen la dirección del enlace.
 
-**Estado.** implementada (2026-12-29); pendiente de los criterios `blocked` de `docs/04-calidad.md`.
+**Estado.** verificada
 
 ## HU-166: Comprobar más torrents sin saturar la conexión
 
@@ -76,4 +76,4 @@ Cubre: RF-04.15. Cambia CA-65.1.
 6. CA-166.6: Reproducir o cerrar el panel cancela las tandas pendientes, y un resultado no mueve las filas bajo la persona.
 7. CA-166.7: El ajuste dice que se comprueban hasta 20 torrents, y el aviso del motor, que se conecta a fuentes que no se reproducen.
 
-**Estado.** implementada (2026-12-29); pendiente de los criterios `blocked` de `docs/04-calidad.md`.
+**Estado.** verificada
