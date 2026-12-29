@@ -49,4 +49,4 @@ Alternatives considered:
 - D) Un bloque que es a la vez botón y resumen de los tres valores.
 Decision: C, elegida por el usuario sobre maquetas (2026-12-28).
 Consequences: no se lee qué está sin filtrar. «Activar motor y reproducir» ocupa dos líneas. Los datos de la tarjeta pierden su rótulo.
-Status: active
+Status: active; la parte de la tarjeta, superseded by AD-215 (2026-12-29)

@@ -273,4 +273,6 @@ Según ISO/IEC/IEEE 42010. La lista la propuso el asistente a partir de `00-cont
 - [AD-210](features/filtros-de-fuentes/decisiones.md#ad-210-solo-se-nombra-lo-que-está-puesto-y-la-tarjeta-va-en-una-fila) Solo se nombra lo que está puesto y la tarjeta va en una fila.
 - [AD-211](features/prueba-de-fuentes/decisiones.md#ad-211-el-número-elegido-son-respuestas-y-no-intentos) El número elegido son respuestas y no intentos
 - [AD-212](features/elegir-fuente/decisiones.md#ad-212-un-globo-para-el-idioma-sin-bandera) Un globo para el idioma sin bandera
+- [AD-214](features/elegir-fuente/decisiones.md#ad-214-bandera-partida-para-el-español-sin-precisar) Bandera partida para el español sin precisar (sustituye a AD-212)
+- [AD-215](features/elegir-fuente/decisiones.md#ad-215-la-fila-señalada-es-el-botón) La fila señalada es el botón (sustituye a AD-199, AD-200 y AD-202)
 - [AD-213](features/descarga-de-peliculas/decisiones.md#ad-213-la-descarga-usa-el-panel-de-elegir-fuente-con-filtros-propios) La descarga usa el panel de «Elegir fuente» con filtros propios

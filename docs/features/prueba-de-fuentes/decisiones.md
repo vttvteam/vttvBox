@@ -47,6 +47,8 @@ Options:
 Decision: A, aprobada por el usuario (2026-12-28).
 Consequences:
 - Si casi nada responde se contacta con hasta 40 torrents en lugar de 10. A 5 a la vez y 20 segundos por torrent muerto, son hasta unos 3 minutos.
-- Pueden responder hasta 4 más de las pedidas: las que ya se estaban probando.
+- Mientras ninguna falle, se prueban justo las que faltan. Desde el primer fallo se prueban 5 a la vez, y pueden responder hasta 4 más de las pedidas.
 - Lo elegido hasta ahora en el ajuste se conserva y pasa a contar respuestas.
+- Las que se prueban suben bajo las que respondieron (2026-12-29). En la aplicación del usuario quedaban fuera de la vista y la tabla solo mostraba «—».
+- Lo que no se ha probado queda vacío (2026-12-29). Al usuario le confundía el «—» junto a los bloques de carga. Se descartó un icono: se repetiría en cientos de filas.
 Status: active

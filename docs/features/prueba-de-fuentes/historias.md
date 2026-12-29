@@ -13,7 +13,7 @@ Cubre: RF-35.1, RF-35.2.
 **Criterios de aceptación.**
 
 1. CA-122.1: Configuración → Fuentes tiene, en el grupo Addons, «Probar conexión automáticamente» con una explicación breve. Está apagado por defecto, rige al volver a abrir las fuentes y se conserva al reabrir la aplicación.
-2. CA-122.2: Encendido, cuando terminan de responder los addons se prueban solas las primeras fuentes en el orden de la lista, tantas como diga CA-122.10. Al cerrar el menú de idiomas con otra elección, se prueban las primeras de la lista nueva que falten.
+2. CA-122.2 (sustituido por HU-158): Encendido, cuando terminan de responder los addons se prueban solas las primeras fuentes en el orden de la lista, tantas como diga CA-122.10. Al cerrar el menú de idiomas con otra elección, se prueban las primeras de la lista nueva que falten.
 3. CA-122.3: Cada fila probada dice «Probando…» y después cuánto tardó en entregar los primeros datos. Con dos o más que respondieron y ninguna prueba pendiente, la más rápida lo dice.
 4. CA-122.4: La fuente que no entrega nada a tiempo, o que falla antes, pasa al final, bajo el título «No respondieron», salvo que se elija otra cosa (HU-124). El plazo de un torrent es de 20 segundos si nadie da su contenido y de 45 en total si es lento; el de un enlace directo, 30. Se puede reproducir igual y tiene un botón «Probar de nuevo». Si entonces responde, vuelve a la lista en el puesto que le da su rapidez.
 5. CA-122.5: En cada grupo van primero las que respondieron, de la más rápida a la más lenta, y después las que no se probaron, en el orden de los filtros. La última que se usó sigue la primera (CA-75.1). La fila que se está mirando no se mueve al llegar un resultado. Cuando una fila se aparta, la lista no salta hasta ella, y si tenía el foco, este pasa a la fila vecina.
@@ -50,10 +50,12 @@ Cubre: RF-35.4. Sustituye CA-122.2 y cambia CA-122.10 (qué cuenta el número) y
 
 1. CA-158.1: Con la prueba encendida y todos los addons respondidos, se prueban fuentes de la lista hasta que respondan tantas como diga el ajuste (10 al empezar), hasta 40 intentos con torrents (o el número elegido, si es mayor) o hasta que no queden. Nunca hay más de 5 pruebas a la vez.
 2. CA-158.2: Los enlaces directos se comprueban como dice CA-152.1. No gastan intentos, y los que responden cuentan entre las que se buscan.
-3. CA-158.3: Con el orden predeterminado se prueban primero las de los idiomas elegidos con más semillas. Un «español» sin precisar cuenta igual que la variante elegida. Las que declaran 0 semillas van al final. El orden en que se ven las filas no cambia por esto.
+3. CA-158.3: Con el orden predeterminado se prueban primero las de los idiomas elegidos con más semillas. Un «español» sin precisar cuenta igual que la variante elegida. Las que declaran 0 semillas van al final. Ese orden solo decide qué se prueba: entre las que se prueban, las filas conservan el de la lista.
 4. CA-158.4: Con orden por semillas o tamaño, se prueban en el orden en que se ven.
 5. CA-158.5: Al cambiar idiomas, calidad u orden, o al pulsar «Ver las M fuentes», se elige de nuevo sobre la lista que queda. Las ya probadas conservan su resultado y cuentan; las que esperaban turno y ya no tocan se cancelan.
-6. CA-158.6: Si la fuente de la tarjeta respondió, la tarjeta dice siempre cuánto tardó, también mientras quedan pruebas. Sin respuesta, dice sus semillas.
+6. CA-158.6 (sustituido por HU-161: la propuesta es una fila y su tiempo va en Respuesta): Si la fuente de la tarjeta respondió, la tarjeta dice siempre cuánto tardó, también mientras quedan pruebas. Sin respuesta, dice sus semillas.
 7. CA-158.7: En Configuración → Fuentes, el número se llama «Fuentes que deben responder» y su texto dice el máximo de intentos.
+8. CA-158.8: En la tabla, la fuente que se está probando y las siguientes que tocan, tantas como respuestas falten, llevan un bloque de carga en Respuesta y, si es un torrent sin subtítulos conocidos, en Subtítulos. Con el orden predeterminado van justo después de las que respondieron, para que se vean. Al terminar queda el dato, o «—» si se miró y no se sabe. Las que no se han probado dejan esas dos celdas vacías, sin «—». Con movimiento reducido el bloque no late.
+9. CA-158.9: Con la prueba y el motor encendidos, mientras se prueba, la cabecera de «Elegir fuente» dice «Probando: respondieron X de N».
 
-**Estado.** aprobada por el usuario (2026-12-28); en curso. Decisión [AD-211](decisiones.md#ad-211-el-número-elegido-son-respuestas-y-no-intentos).
+**Estado.** aprobada por el usuario (2026-12-28); implementada (2026-12-28), en verificación. CA-158.8 y CA-158.9, pedidos por el usuario (2026-12-29). Decisión [AD-211](decisiones.md#ad-211-el-número-elegido-son-respuestas-y-no-intentos).

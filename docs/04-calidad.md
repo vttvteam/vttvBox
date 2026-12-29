@@ -1,5 +1,5 @@
 > Estado: aprobado (el usuario aprobó todos los documentos el 2026-12-24)
-> Última actualización: 2026-12-28
+> Última actualización: 2026-12-29
 > Modo: new-project
 
 # Calidad
@@ -872,7 +872,7 @@ Con «Ventana aparte» se observaron además salto, cambio de la pista de audio 
 | Story | Criterion | Result | Date | Evidence |
 | ----- | --------- | ------ | ---- | -------- |
 | HU-122 | CA-122.1: Configuración → Fuentes tiene, en el grupo Addons, «Probar conexión automáticamente» con una explicación breve. Está apagado por defecto, rige al volver a abrir las fuentes y se conserva al reabrir la aplicación. | blocked | 2026-12-24 | Observado por el usuario en una captura: el interruptor encendido con su nombre y su texto, que después cambió. Falta ver que siga encendido al reabrir. Con prueba automática. |
-| HU-122 | CA-122.2: Encendido, cuando terminan de responder los addons se prueban solas las primeras fuentes en el orden de la lista, tantas como diga CA-122.10. Al cerrar el menú de idiomas con otra elección, se prueban las primeras de la lista nueva que falten. | blocked | 2026-12-24 | No observado en la aplicación. Hace falta un addon con más de 10 fuentes. Con prueba automática. |
+| HU-122 | CA-122.2: Encendido, cuando terminan de responder los addons se prueban solas las primeras fuentes en el orden de la lista, tantas como diga CA-122.10. Al cerrar el menú de idiomas con otra elección, se prueban las primeras de la lista nueva que falten. | blocked | 2026-12-24 | No observado en la aplicación. Hace falta un addon con más de 10 fuentes. Con prueba automática. Sustituido por HU-158 (AD-211). |
 | HU-122 | CA-122.3: Cada fila probada dice «Probando…» y después cuánto tardó en entregar los primeros datos. Con dos o más que respondieron y ninguna prueba pendiente, la más rápida lo dice. | blocked | 2026-12-24 | Observado por el usuario en una captura: dos fuentes con su tiempo y la más rápida señalada. Falta ver «Probando…», y el texto se acortó después. Con prueba automática. |
 | HU-122 | CA-122.4: La fuente que no entrega nada a tiempo, o que falla antes, pasa al final, bajo el título «No respondieron», salvo que se elija otra cosa (HU-124). El plazo de un torrent es de 20 segundos si nadie da su contenido y de 45 en total si es lento; el de un enlace directo, 30. Se puede reproducir igual y tiene un botón «Probar de nuevo». Si entonces responde, vuelve a la lista en el puesto que le da su rapidez. | blocked | 2026-12-24 | No observado en la aplicación. Hace falta una fuente que no responda y otra que tarde en hacerlo. Con prueba automática. |
 | HU-122 | CA-122.5: En cada grupo van primero las que respondieron, de la más rápida a la más lenta, y después las que no se probaron, en el orden de los filtros. La última que se usó sigue la primera (CA-75.1). La fila que se está mirando no se mueve al llegar un resultado. Cuando una fila se aparta, la lista no salta hasta ella, y si tenía el foco, este pasa a la fila vecina. | blocked | 2026-12-24 | No observado en la aplicación. Hace falta una fuente que no responda con el foco en ella. Con prueba automática. |
@@ -970,7 +970,7 @@ Con «Ventana aparte» se observaron además salto, cambio de la pista de audio 
 | HU-137 | CA-137.7: Tres sistemas. | blocked | 2026-12-28 | Faltan un equipo con Linux y otro con macOS. |
 | HU-137 | CA-137.8: Descargas. | pass | 2026-12-28 | Observado en Windows con la compilación de desarrollo en una copia portable aislada: con una película de 300 MB y otra a medias de 40 MB, «Descargas» dijo 340,0 MB. Una carpeta ajena de 5 MB no contó. |
 | HU-140 | CA-140.1: Botón de descarga en la ficha. | blocked | 2026-12-27 | Aplicación en Windows 11 con datos aislados, un addon local y vídeos de prueba. Junto al `+`, abre con ratón y con teclado, y Escape devuelve el foco al botón. La ficha de una serie no lo tiene. Falta probarlo con un mando. |
-| HU-140 | CA-140.2: Panel «Descargar» sin filtro de idioma y con el preferente primero. | pass | 2026-12-27 | Aplicación en Windows 11 con datos aislados, un addon local y vídeos de prueba. Título «Descargar», sin menú de idiomas. Con el perfil en Latino, las filas en latino van primero aunque la más rápida sea la inglesa, y cada fila dice su idioma. |
+| HU-140 | CA-140.2: Panel «Descargar» sin filtro de idioma y con el preferente primero. | pass | 2026-12-27 | Aplicación en Windows 11 con datos aislados, un addon local y vídeos de prueba. Título «Descargar», sin menú de idiomas. Con el perfil en Latino, las filas en latino van primero aunque la más rápida sea la inglesa, y cada fila dice su idioma. Sustituido por HU-160 (AD-213). |
 | HU-140 | CA-140.3: Solo salen las que responden, 20 primero. | pass | 2026-12-27 | Aplicación en Windows 11 con datos aislados, un addon local y vídeos de prueba. Con «Probar conexión automáticamente» apagado y 55 fuentes, el servidor recibió 20 pruebas. Las que dieron 404 no salieron y se leyó «Faltan 20 por probar.». |
 | HU-140 | CA-140.4: Probar más. | pass | 2026-12-27 | Aplicación en Windows 11 con datos aislados, un addon local y vídeos de prueba. Con las 20 primeras caídas dijo «Ninguna fuente respondió.» y «Probar más» probó otras 20. Sin nada más por probar ofreció «Reintentar». |
 | HU-140 | CA-140.5: Tamaño real y espacio libre. | pass | 2026-12-27 | Aplicación en Windows 11 con datos aislados, un addon local y vídeos de prueba. El tamaño cambia con la fila bajo el puntero o enfocada, junto al espacio libre. Los archivos terminados pesan lo que declaró la fuente (180 303 970 y 173 021 381 bytes; un torrent, 571 346 576). Sin longitud declarada dice «Tamaño desconocido». |
@@ -1046,20 +1046,20 @@ Observado en Windows con la compilación de desarrollo en una copia portable ais
 
 | Historia | Criterio | Resultado | Fecha | Observación |
 | --- | --- | --- | --- | --- |
-| HU-147 | CA-147.1: La tarjeta. | blocked | 2026-12-28 | «Respuesta más rápida» y «Primera de la lista», con «Reproducir» y «Activar motor y reproducir», y la fuente fuera de la tabla. Faltan «Última usada» y «Misma que el episodio anterior», que piden una reproducción previa, y ver el foco al abrir sin haber pulsado teclas. |
+| HU-147 | CA-147.1 (sustituido por CA-161.1 y CA-161.2, 2026-12-29): La tarjeta. | blocked | 2026-12-28 | «Respuesta más rápida» y «Primera de la lista», con «Reproducir» y «Activar motor y reproducir», y la fuente fuera de la tabla. Faltan «Última usada» y «Misma que el episodio anterior», que piden una reproducción previa, y ver el foco al abrir sin haber pulsado teclas. |
 | HU-147 | CA-147.2: Columnas. | blocked | 2026-12-28 | Las seis columnas, centradas y con una línea por fuente, con el motor apagado. Falta verlas con el motor encendido, que conecta a redes de torrents y pide permiso. |
 | HU-147 | CA-147.3: Audio, subtítulos y cifras. | pass | 2026-12-28 | Banderas con «Latino» y «Latino +1», subtítulos «ES, EN +2», «11,7 GB», «0,4 s» y «—» en lo que no se sabe. |
 | HU-147 | CA-147.4: Audio desconocido. | blocked | 2026-12-28 | Con el motor apagado, la celda es solo el icono. Faltan el botón, su texto al pasar el puntero y la comprobación, que piden el motor encendido. |
 | HU-147 | CA-147.5: Pie fijo. | pass | 2026-12-28 | El pie, siempre abajo, siguió a la fila con el foco del teclado y bajo el puntero, sin ninguna describió la de la tarjeta, y al desplazarlo se leyó el texto completo del addon. |
-| HU-147 | CA-147.6: Filas a la vista. | pass | 2026-12-28 | A 1280×720 en Escritorio, la tarjeta y cinco filas o más, también con la barra de teclas, y el borde de abajo difuminado. |
+| HU-147 | CA-147.6 (sustituido por CA-161.8, 2026-12-29): Filas a la vista. | pass | 2026-12-28 | A 1280×720 en Escritorio, la tarjeta y cinco filas o más, también con la barra de teclas, y el borde de abajo difuminado. |
 | HU-147 | CA-147.7: Sin respuesta. | pass | 2026-12-28 | Un enlace caído apareció bajo «No respondieron» con su botón de volver a probar en Respuesta. |
 | HU-147 | CA-147.8: Lector de pantalla. | blocked | 2026-12-28 | Falta escucharlo con un lector de pantalla. |
 | HU-148 | CA-148.1: Resolución. | pass | 2026-12-28 | Botones «Todas», «4K», «1080p» y «720p»; al elegir uno cambiaron la tarjeta y la tabla, y al cerrar y abrir volvió «Todas». |
 | HU-148 | CA-148.2: Botón de idiomas. | blocked | 2026-12-28 | Bandera con «Latino» y «Latino +1», e «Idiomas» con todos. Falta oír su nombre accesible. |
 | HU-148 | CA-148.3: Lista de idiomas. | pass | 2026-12-28 | «Todos los idiomas» primero con su cuenta, «Por idioma» con casilla, bandera y cuenta, «Listo» abajo; al elegir «Todos» se desmarcaron los demás. |
-| HU-149 | CA-149.1: Sin respuestas. | pass | 2026-12-28 | Ondas, «Buscando fuentes», «0 de 3 addons respondieron», tres tramos, títulos, filas de carga y huecos de los filtros. |
+| HU-149 | CA-149.1 (sustituido por CA-161.6, 2026-12-29): Sin respuestas. | pass | 2026-12-28 | Ondas, «Buscando fuentes», «0 de 3 addons respondieron», tres tramos, títulos, filas de carga y huecos de los filtros. |
 | HU-149 | CA-149.2: Primeras fuentes. | blocked | 2026-12-28 | La cabecera dijo «Buscando: 1 de 3 addons» con las filas reales. Las filas de carga quedaban fuera de la vista; falta verlas debajo con pocas fuentes. |
-| HU-149 | CA-149.3: Tarjeta mientras se busca. | blocked | 2026-12-28 | Sin fuente recordada siguió la espera. Falta el caso con fuente recordada. |
+| HU-149 | CA-149.3 (sustituido por CA-161.6, 2026-12-29): Tarjeta mientras se busca. | blocked | 2026-12-28 | Sin fuente recordada siguió la espera. Falta el caso con fuente recordada. |
 | HU-149 | CA-149.4: Movimiento reducido. | blocked | 2026-12-28 | No se cambió el ajuste de animaciones de Windows. |
 | HU-150 | CA-150.1: La mascota. | pass | 2026-12-28 | Centrada entre dos pósteres vacíos, sobre póster amarillo en los tres casos, con título, frase y botones. |
 | HU-150 | CA-150.2: Sin fuentes. | blocked | 2026-12-28 | Con una película: «No hay fuentes», «3 addons respondieron. Ninguno tiene esta película.», «Reintentar» e «Ir a Fuentes». Falta el caso de un episodio. |
@@ -1097,16 +1097,57 @@ Observado en Windows con la compilación de desarrollo en una copia portable ais
 | HU-156 | CA-156.4: Orden por semillas o tamaño. | pass | 2026-12-28 | Observado con «Más semillas»: 122, 26, 22, 4, 4, 4, 3 y la columna «Semillas». `sources_can_be_ordered_by_seeds_or_size` recorre los dos sentidos de semillas y tamaño, con la fuente sin datos al final. |
 | HU-156 | CA-156.6: «Quitar filtros». | pass | 2026-12-28 | Observado en la copia aislada: el nombre sale con el foco del teclado y con el puntero encima (movimiento enviado a la ventana); `removing_the_filters_keeps_the_saved_languages` comprueba que los idiomas guardados se quedan. |
 | HU-156 | CA-156.7: Sin coincidencias. | pass | 2026-12-28 | `removing_the_filters_keeps_the_saved_languages`: lo dice, «Ver las M fuentes» las muestra y los idiomas guardados no cambian. Con las respuestas guardadas no se dio el caso en la aplicación. |
-| HU-157 | CA-157.1: Tarjeta en una fila. | pass | 2026-12-28 | Observado: «1080p en latino +8» y «Última usada» con «1080p en latino» debajo, «Subtítulos ES», «4,2 GB» y «96 semillas», con el botón al lado. |
-| HU-157 | CA-157.2: Pie con datos nombrados. | pass | 2026-12-28 | Observado sobre una fila: archivo, «Audio ruso», «Subtítulos ruso», «Addon» y «Semillas 229». |
+| HU-157 | CA-157.1 (sustituido por HU-161, 2026-12-29): Tarjeta en una fila. | pass | 2026-12-28 | Observado: «1080p en latino +8» y «Última usada» con «1080p en latino» debajo, «Subtítulos ES», «4,2 GB» y «96 semillas», con el botón al lado. |
+| HU-157 | CA-157.2: Pie sin datos repetidos. | blocked | 2026-12-29 | Cambiado a petición del usuario. Observado en la aplicación en Windows 11 con addons reales: el archivo y, debajo, el addon y las semillas. Falta observar los idiomas enteros al desplazar el pie. |
 | HU-156 | CA-156.5: Nada cambia hasta «Aplicar». | pass | 2026-12-28 | Observado por el usuario en la aplicación: con un mando, volver sin aplicar no cambió nada. La flecha y Esc ya estaban comprobados. |
 
 Al cambiar la barra, la tarjeta y el pie, CA-148.1 a CA-148.3 y CA-155.2 quedan sustituidos por HU-156. CA-147.6 se volvió a comprobar: en la copia aislada, a 1280×720 y con ratón, se ven la tarjeta y siete filas o más; `the_card_and_five_rows_fit_at_1280_by_720`, ahora con el panel a 720 de alto y la ayuda del teclado, ve cinco.
 
-## Iconos de idioma (HU-159, AD-212)
+## Iconos de idioma (HU-159, AD-212 y AD-214)
 
 | Historia | Criterio | Resultado | Fecha | Evidencia |
 | --- | --- | --- | --- | --- |
-| HU-159 | CA-159.1: Icono en todos los idiomas. | blocked | 2026-12-28 | Observado en la aplicación en Windows 11 con addons reales: globo en «Español» y en «Otro» de la tabla. Falta verlo en los filtros y en las prioridades de idioma con un idioma sin bandera. |
+| HU-159 | CA-159.1: Icono en todos los idiomas. | blocked | 2026-12-29 | Observado en la aplicación en Windows 11 con addons reales: el «Español» sin precisar lleva la bandera partida de México y España en la tabla. Falta ver las 13 banderas añadidas y el icono en los filtros y en las prioridades de idioma. |
 | HU-159 | CA-159.2: Banderas al tamaño al que se ven. | pass | 2026-12-28 | Observado en la aplicación en Windows 11 con escala de 100 %: la de Estados Unidos muestra franjas regulares y el cantón con estrellas. `a_flag_is_drawn_at_the_size_it_is_seen` comprueba el tamaño declarado. |
-| HU-159 | CA-159.3: «No» sin subtítulos. | blocked | 2026-12-28 | Sin implementar. |
+| HU-159 | CA-159.3: «No» sin subtítulos. | blocked | 2026-12-28 | Observado en la aplicación en Windows 11 con addons reales: la celda dice «No» en fuentes ya comprobadas y «—» en las demás. Falta ver la tarjeta con «Sin subtítulos» y oírlo con un lector de pantalla. |
+
+## Fuentes que deben responder (HU-158, AD-211)
+
+| Historia | Criterio | Resultado | Fecha | Evidencia |
+| --- | --- | --- | --- | --- |
+| HU-158 | CA-158.1: Se prueba hasta que respondan las pedidas. | blocked | 2026-12-28 | Observado en la aplicación en Windows 11 con addons reales: con el ajuste en 10 respondieron 12 y se dejó de probar. Falta ver el límite de 40 intentos y las 5 a la vez; los comprueban `testing_stops_after_forty_attempts` y `sources_are_tested_until_the_chosen_number_answers`. |
+| HU-158 | CA-158.2: Enlaces directos. | pass | 2026-12-28 | Observado en la aplicación en Windows 11 con addons reales: respondieron 5 enlaces directos y siguieron probándose torrents hasta llegar al número, contando los directos. |
+| HU-158 | CA-158.3: Primero las de más semillas de los idiomas elegidos. | pass | 2026-12-29 | Observado en la aplicación en Windows 11 con addons reales: con «Latino», se probaron antes los «Español» con más semillas que los «Latino» con pocas. |
+| HU-158 | CA-158.4: Con otro orden, en el que se ve. | blocked | 2026-12-28 | Sin observar en la aplicación. Lo comprueba `another_order_tests_what_is_now_on_top`. |
+| HU-158 | CA-158.5: Al cambiar los filtros se elige de nuevo. | blocked | 2026-12-28 | Observado en la aplicación en Windows 11 con addons reales: al filtrar por 1080p o por inglés, lo que falta por probar se calculó otra vez y las probadas conservaron su tiempo. Falta observar «Ver las M fuentes» y la cancelación de las que esperaban. |
+| HU-158 | CA-158.6 (sustituido por CA-161.1, 2026-12-29): La tarjeta dice cuánto tardó. | pass | 2026-12-28 | Observado en la aplicación en Windows 11 con addons reales: «Responde en 23,5 s» mientras quedaban pruebas, y «4 semillas» sin respuesta. Con muchos subtítulos el dato se cortaba; ahora baja de renglón. |
+| HU-158 | CA-158.7: Texto del ajuste. | pass | 2026-12-28 | Observado en la aplicación en Windows 11 con addons reales: «Fuentes que deben responder», con el máximo de 40 torrents en su texto. |
+| HU-158 | CA-158.8: Bloques de carga en las celdas. | blocked | 2026-12-29 | Observado en la aplicación en Windows 11 con addons reales: las filas sin probar dejan la celda vacía; 9 filas con el bloque en Respuesta, y en Subtítulos las que no los decían, justo bajo las que respondieron; al responder una salió su tiempo. Falta verlo con movimiento reducido. |
+| HU-158 | CA-158.9: Cuántas respondieron. | pass | 2026-12-29 | Observado en la aplicación en Windows 11 con addons reales: «Probando: respondieron 1 de 10» y después «2 de 10». |
+
+## Descargar con «Elegir fuente» (HU-160, AD-213)
+
+| Historia | Criterio | Resultado | Fecha | Evidencia |
+| --- | --- | --- | --- | --- |
+| HU-160 | CA-160.1: El panel de «Elegir fuente». | blocked | 2026-12-29 | Reabierto por HU-161. Observado en la aplicación en Windows 11 con addons reales, en una película: barra de filtros, tabla, pie, tamaño, espacio libre y la fila señalada con el icono de descargar. Falta verlo en una serie y oír el nombre de la fila. |
+| HU-160 | CA-160.2: Idiomas preferidos primero. | pass | 2026-12-28 | Observado en la aplicación en Windows 11 con addons reales: empieza con todos; las 6 filas en español, de 5,8 a 36,3 s, van antes que las de inglés, que tardaron de 0,1 a 0,5 s. |
+| HU-160 | CA-160.3: Filtros solo hasta cerrar. | pass | 2026-12-28 | Observado en la aplicación en Windows 11 con addons reales: tras filtrar por 1080p y por inglés y cerrar, «Elegir fuente» se abrió con «Latino», como estaba guardado, y sin la calidad. |
+| HU-160 | CA-160.4: Opciones y cuentas de lo que se puede descargar. | blocked | 2026-12-28 | Observado en la aplicación en Windows 11 con addons reales: calidades, idiomas y cuentas salen solo de las que respondieron. Falta observar el orden por tamaño y una fuente HLS. |
+| HU-160 | CA-160.5: Se prueba como en HU-158. | blocked | 2026-12-28 | Observado en la aplicación en Windows 11 con addons reales: se probaron primero las de español y se dejó de probar con 12 respuestas. Falta observar «Probar más» y la prueba automática apagada; los comprueban `downloads_test_until_the_chosen_number_answers` y `each_batch_has_its_own_forty_attempts`. |
+| HU-160 | CA-160.6: La propuesta no cambia. | blocked | 2026-12-28 | Observado en la aplicación en Windows 11 con addons reales: conservó la primera en español que respondió, aunque después respondió otra más rápida. Falta el caso sin ninguna en los idiomas preferidos; lo comprueba `the_download_card_takes_the_first_one_at_the_end`. |
+| HU-160 | CA-160.7: Filtros que ocultan todas. | blocked | 2026-12-28 | Sin observar en la aplicación. Lo comprueba `download_filters_last_until_the_panel_closes`. |
+| HU-160 | CA-160.8: «Activar» con el motor apagado. | blocked | 2026-12-28 | Sin observar en la aplicación: habría que apagar el motor del perfil en uso. Lo comprueba `the_engine_can_be_turned_on_from_the_download_panel`. |
+| HU-160 | CA-160.9: Sin columna «Tipo». | pass | 2026-12-28 | Observado en la aplicación en Windows 11 con addons reales: con el motor encendido la tabla tiene Calidad, Audio, Subtítulos, Tamaño y Respuesta. |
+
+## Reproducir desde la propia fila (HU-161, AD-215)
+
+| Historia | Criterio | Resultado | Fecha | Evidencia |
+| --- | --- | --- | --- | --- |
+| HU-161 | CA-161.1: La propuesta es la primera fila. | blocked | 2026-12-29 | Observado en la aplicación en Windows 11 con addons reales: la primera fila lleva la propuesta y el foco al abrir. Faltan la última usada y la del episodio anterior, que piden una reproducción previa. |
+| HU-161 | CA-161.2: Fila señalada. | blocked | 2026-12-29 | Observado en la aplicación en Windows 11 con addons reales: en marfil con el icono de reproducir, y el de descargar en «Descargar»; con el teclado pasó a la tercera fila. Falta ver una fila bajo el puntero y el foco en su botón. |
+| HU-161 | CA-161.3: Pulsarla la reproduce. | blocked | 2026-12-29 | Sin observar en la aplicación: no se reprodujo ni descargó nada con los datos del usuario. Lo comprueban las pruebas de «Elegir fuente» con un reproductor falso. |
+| HU-161 | CA-161.4: Motivo en el pie. | blocked | 2026-12-29 | Sin observar en la aplicación: pide una reproducción previa. `the_next_episode_offers_the_same_pack` comprueba que sale. |
+| HU-161 | CA-161.5: Línea del motor. | blocked | 2026-12-29 | Sin observar en la aplicación: habría que apagar el motor del perfil en uso. Lo comprueba `the_engine_can_be_turned_on_above_the_table`. |
+| HU-161 | CA-161.6: Espera. | blocked | 2026-12-29 | Observado en la aplicación en Windows 11 con addons reales: mientras faltaba un addon, ninguna fila iba en marfil. Falta ver el pie antes de la primera respuesta, que dura muy poco. |
+| HU-161 | CA-161.7: Medio segundo de gracia. | pass | 2026-12-29 | `enter_right_after_the_first_row_changed_does_not_play_it`, `enter_on_a_row_reached_by_hand_plays_at_once` y `a_silent_source_goes_last_and_comes_back_when_it_answers`, con la lista real y las pulsaciones simuladas; `a_click_right_after_the_list_moved_does_not_choose_another_source`, con el clic. |
+| HU-161 | CA-161.8: Filas a la vista. | blocked | 2026-12-29 | `six_rows_fit_at_1280_by_720`, con el panel a 720 de alto y la ayuda del teclado. Observado en la aplicación en Windows 11 con addons reales: en una ventana de unos 1100×760 se vieron once filas con esa ayuda y el borde difuminado. Falta a 1280×720. |

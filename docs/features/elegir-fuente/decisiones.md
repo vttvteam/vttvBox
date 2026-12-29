@@ -15,7 +15,7 @@ Alternatives considered:
 - B) Un botón aparte que repite una fila. Repite datos y duplica el comportamiento.
 Decision: A. El orden de la tabla no cambia (CA-122.5, CA-66.3); la tarjeta solo se lleva una.
 Consequences: cuando cambia la tarjeta, la fuente anterior vuelve a la tabla. Si la tarjeta toma una fila al terminar la búsqueda, la enfocada puede subir una fila (cambia CA-45.2 y CA-66.5).
-Status: active
+Status: superseded by AD-215 (2026-12-29)
 
 ## AD-200: Se quita el aviso del motor de la cabecera
 
@@ -26,7 +26,7 @@ Alternatives considered:
 - B) Mantenerlo. Vuelve la saturación que se quiere quitar.
 Decision: A, aprobada con las maquetas. Con el motor apagado, el icono de audio desconocido no es un botón (CA-65.2).
 Consequences: si la tarjeta es una fuente directa, el motor se activa al elegir un torrent o en Configuración; mientras se activa lo dice la cabecera y el botón de la tarjeta no cambia.
-Status: active
+Status: superseded by AD-215 (2026-12-29)
 
 ## AD-201: El filtro de resolución no se guarda y sus botones pueden pasar de línea
 
@@ -51,7 +51,7 @@ Alternatives considered:
 - C) Cambiar la forma al aparecer la barra de teclas. La lista saltaría con la primera tecla.
 Decision: A, pendiente de que el usuario la confirme.
 Consequences: en esas pantallas la tarjeta no es la de la maqueta.
-Status: active
+Status: superseded by AD-215 (2026-12-29)
 
 ## AD-212: Un globo para el idioma sin bandera
 
@@ -63,4 +63,28 @@ Alternatives considered:
 - C) Añadir las 16 banderas. No resuelve el español ni «Otro», y varios de esos idiomas no son de un solo país.
 Decision: A, propuesta del asistente, aprobada por el usuario (2026-12-28).
 Consequences: los nombres quedan alineados. El inglés sigue con la bandera de Estados Unidos.
+Status: superseded by AD-214
+
+## AD-214: Bandera partida para el español sin precisar
+
+Date: 2026-12-29
+Context: en uso, el usuario vio el globo del «Español» como un icono que falta. Es el caso más común en su lista, porque muchos archivos solo dicen «español».
+Alternatives considered:
+- A) Una bandera partida en diagonal, México y España, las que ya llevan «Latino» y «Español (España)».
+- B) Solo la de España o la de México. Diría una variante que no se sabe.
+- C) Seguir con el globo (AD-212). Es lo que el usuario pidió cambiar.
+Decision: A, propuesta del asistente a partir de la petición del usuario; el dibujo, aprobado por el usuario (2026-12-29).
+Consequences: se añaden de flag-icons 7.10.0 las 13 banderas que faltaban para los 16 idiomas con nombre y sin icono. Los de la India comparten la suya, como ya hacían el hindi y el tamil. El suajili lleva la de Tanzania. El globo solo queda en «Otro» y en códigos sin nombre.
+Status: active
+
+## AD-215: La fila señalada es el botón
+
+Date: 2026-12-29
+Context: al usuario no le convence la tarjeta. Da en frases los datos que la tabla da en columnas, así que su fuente no se compara con las demás, pierde la bandera y muchas veces no dice por qué está ahí.
+Alternatives considered:
+- A) La fuente propuesta como primera fila ampliada, con el motivo y el botón debajo. La propuso el revisor externo; conserva la palabra «Reproducir», pero deja una fila de otro alto y un hueco cuando no hay motivo.
+- B) Todas las filas iguales y el botón en el pie. Separa la fuente de su acción y pasa de un clic a dos con ratón.
+- C) Sin botón: la fila señalada va en marfil. Cada fila ya se reproducía al pulsarla; el botón repetía lo que hacía la primera.
+Decision: C, elegida por el usuario sobre maquetas (2026-12-29).
+Consequences: sustituye a AD-199, a AD-202 y a la parte de AD-210 sobre la tarjeta. Vuelve el aviso del motor sobre la tabla que quitó AD-200, porque ya no hay botón que lo diga. Como el foco sigue a la propuesta mientras no se toque nada, el medio segundo de gracia que protegía los clics protege también Enter.
 Status: active

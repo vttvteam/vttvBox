@@ -24,13 +24,13 @@ Cubre: RF-04.11. Sustituye CA-148.1 a CA-148.3 y CA-155.2.
 
 ## HU-157: Leer los datos sin que se amontonen
 
-Cubre: RF-04.12. Cambia la forma de CA-147.1 y CA-147.5.
+Cubre: RF-04.12. Cambia la forma de CA-147.1 y CA-147.5. HU-161 (`elegir-fuente`, 2026-12-29) quita la tarjeta y sustituye CA-157.1.
 
 **Historia.** Como espectador, quiero reconocer cada dato de una fuente de un vistazo.
 
 **Criterios de aceptación.**
 
-1. CA-157.1: La tarjeta titula con el motivo («Última usada», «Respuesta más rápida») o con calidad y audio; debajo da subtítulos, tamaño y semillas o respuesta, separados y cada uno reconocible sin rótulo («Subtítulos ES», «9,9 GB», «274 semillas»). El botón va a su lado.
-2. CA-157.2: El pie da el archivo y, con su nombre cada uno, audio, subtítulos, addon y semillas.
+1. CA-157.1 (sustituido por HU-161): La tarjeta titula con el motivo («Última usada», «Respuesta más rápida») o con calidad y audio; debajo da subtítulos, tamaño y semillas o respuesta, separados y cada uno reconocible sin rótulo («Subtítulos ES», «9,9 GB», «274 semillas»). El botón va a su lado.
+2. CA-157.2: El pie da en dos renglones lo que la tabla no dice: el archivo y, debajo, el addon y las semillas. Desplazándolo se leen, con su nombre, el audio y los subtítulos enteros. Cambiado a petición del usuario (2026-12-29): repetía los idiomas de la fila y de la tarjeta.
 
 **Estado.** verificada (2026-12-28).
