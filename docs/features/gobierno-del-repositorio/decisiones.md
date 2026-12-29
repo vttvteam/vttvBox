@@ -151,5 +151,17 @@ Alternatives considered:
 - B) Mantenerlo solo a mano, con `workflow_dispatch`.
 - C) Dejarlo como estaba.
 Decision: A, por indicación del usuario.
-Consequences: sustituye la parte de AD-136 sobre macOS y retira CA-83.6. RNF-01 sigue pidiendo que el núcleo funcione en macOS, pero ya nada lo mide: un error que solo ocurra allí no se verá hasta probarlo en un equipo. Antes de publicar para macOS hay que volver a comprobarlo.
+Consequences: sustituye la parte de AD-136 sobre macOS y retira CA-83.6. Un error que solo ocurra en macOS no se verá hasta probarlo en un equipo. AD-217 saca después macOS de RNF-01.
+Status: active
+
+## AD-217: macOS deja de ser un requisito
+
+Date: 2026-12-29
+Context: nadie en el equipo puede desarrollar ni probar en macOS, y desde AD-216 la CI tampoco lo prueba.
+Alternatives considered:
+- A) Sacarlo de los requisitos y dejarlo abierto a contribuciones.
+- B) Mantenerlo como objetivo sin medirlo. Deja criterios que nadie puede cerrar.
+- C) Borrar además el código de macOS. Haría más difícil que alguien lo retome.
+Decision: A, por indicación del usuario.
+Consequences: RNF-01 pide Windows, Linux y compilar en móvil. Ningún criterio espera a macOS para cerrarse: se retira CA-96.2 y se ajustan CA-96.4, CA-118.3, CA-136.7 y CA-137.7. El código para macOS se queda, sin garantía de que funcione. Quien quiera mantenerlo propone su historia, que incluye cómo se prueba.
 Status: active

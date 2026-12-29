@@ -64,7 +64,7 @@ Cubre: RNF-21, RNF-22.
 
 1. CA-118.1: Si la vía por GPU no se puede iniciar, el vídeo se ve por la vía actual sin que la persona haga nada, y el motivo queda en el registro.
 2. CA-118.2: Si la GPU se reinicia o se cambia de tarjeta con un vídeo en marcha, la imagen vuelve en 3 segundos como mucho y en la misma posición. [inferido: el límite es del asistente]
-3. CA-118.3: En Linux y macOS el vídeo se sigue viendo por la vía actual hasta que tengan la suya.
+3. CA-118.3: En Linux el vídeo se sigue viendo por la vía actual hasta que tengan la suya.
 4. CA-118.4: Un códec que la tarjeta no decodifica se ve decodificado por la CPU.
 
 **Estado.** implementada (2026-12-24), sin cerrar: CA-118.2 necesita reiniciar el controlador de la tarjeta y CA-118.3, un equipo con cada sistema. Al comprobar el respaldo se corrigió un error anterior: en una ventana más ancha que el vídeo, la vía compatible cortaba su borde inferior.
