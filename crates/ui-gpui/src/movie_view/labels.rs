@@ -33,12 +33,8 @@ pub(crate) fn audio(
         });
     };
     let dubbed = is_dub(first);
-    // Los demás de la misma clase: con el original a la vista, los doblajes no se cuentan.
-    let others = named[1..]
-        .iter()
-        .filter(|&&other| original.is_none() || is_dub(other) == dubbed)
-        .count();
-    let (plus, more) = more(others);
+    // Los mismos que cuenta la tabla, sean doblajes o el original.
+    let (plus, more) = more(named.len() - 1);
     let (code, spoken) = (code(first), spoken(first));
     Some(if dubbed {
         Label {
@@ -213,15 +209,21 @@ mod tests {
             (Some(En), vec![En], Some(Lat), Some("EN"), false),
             (Some(En), vec![Lat], Some(Lat), Some("Doblada ES-MX"), true),
             // Con varios audios manda la pestaña: en Inglés es el original, no un doblaje.
-            (Some(En), vec![En, Lat], Some(En), Some("EN"), false),
+            (Some(En), vec![En, Lat], Some(En), Some("EN +1"), false),
             (
                 Some(En),
                 vec![En, Lat],
                 Some(Lat),
-                Some("Doblada ES-MX"),
+                Some("Doblada ES-MX +1"),
                 true,
             ),
-            (Some(En), vec![En, Lat], None, Some("Doblada ES-MX"), true),
+            (
+                Some(En),
+                vec![En, Lat],
+                None,
+                Some("Doblada ES-MX +1"),
+                true,
+            ),
             (
                 Some(En),
                 vec![Cast, fr, Lat],
@@ -238,7 +240,13 @@ mod tests {
             ),
             (Some(En), vec![Es, Lat], None, Some("Doblada ES-MX"), true),
             (Some(Ja), vec![Ja], Some(Lat), Some("JA"), false),
-            (Some(Ja), vec![En, Ja], Some(Lat), Some("Doblada EN"), true),
+            (
+                Some(Ja),
+                vec![En, Ja],
+                Some(Lat),
+                Some("Doblada EN +1"),
+                true,
+            ),
             (Some(Ja), vec![Language::OTHER, Ja], None, Some("JA"), false),
             (Some(Es), vec![Lat], Some(Lat), Some("ES-MX"), false),
             (
@@ -248,7 +256,7 @@ mod tests {
                 Some("ES-ES +1"),
                 false,
             ),
-            (Some(Es), vec![Es, En], None, Some("ES"), false),
+            (Some(Es), vec![Es, En], None, Some("ES +1"), false),
             (Some(En), vec![fr], Some(Lat), Some("Doblada FR"), true),
             (
                 Some(En),
@@ -326,6 +334,15 @@ mod tests {
             "doblada al español de España y 1 idioma más"
         );
         assert_eq!(spoken(audio(&[En], None, Some(En))), "audio inglés");
+        // Los mismos «+N» que se ven en la tabla, con el original incluido.
+        assert_eq!(
+            spoken(audio(&[En, Lat, Ja], Some(Lat), Some(En))),
+            "doblada al español latino y 2 idiomas más"
+        );
+        assert_eq!(
+            spoken(audio(&[En, Lat], Some(En), Some(En))),
+            "audio inglés y 1 idioma más"
+        );
         assert_eq!(
             spoken(subtitles(Some(&[Es, En, Ja]), &stream("", &[]), None)),
             "subtítulos en español y 2 idiomas más"

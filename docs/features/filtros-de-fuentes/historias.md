@@ -19,8 +19,9 @@ Cubre: RF-04.11. Sustituye CA-148.1 a CA-148.3 y CA-155.2.
 5. CA-156.5: Nada cambia en la lista ni se guarda hasta «Aplicar», que dice cuántas fuentes quedarán. Volver, Esc o el mando descartan.
 6. CA-156.6: «Quitar filtros» es un icono cuyo nombre sale con el ratón encima o con el foco. Quita calidad e idiomas sin borrar los idiomas guardados en el perfil.
 7. CA-156.7: Sin ninguna fuente con los filtros, se dice y «Ver las M fuentes» las muestra sin borrar los idiomas guardados.
+8. CA-156.8: Con dos idiomas, la etiqueta escribe el segundo en minúscula, salvo «España»: «Latino y España», «Latino e inglés».
 
-**Estado.** verificada (2026-12-28).
+**Estado.** verificada (2026-12-28). CA-156.8 se añade como corrección (2026-12-29).
 
 ## HU-157: Leer los datos sin que se amontonen
 

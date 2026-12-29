@@ -209,6 +209,28 @@ impl Language {
     /// Las dos variantes del español, que se eligen por separado (AD-111).
     pub const SPANISH_VARIANTS: [Self; 2] = [Self::SpanishLatam, Self::SpanishSpain];
 
+    /// Las variantes del español que hay en `found`, en su orden.
+    pub fn spanish_variants(found: &[Self]) -> Vec<Self> {
+        let variant = |language: &&Self| Self::SPANISH_VARIANTS.contains(language);
+        found.iter().filter(variant).copied().collect()
+    }
+
+    /// `found` con el español sin precisar cambiado por las variantes `said`, que se saben por otro
+    /// lado. Si `found` ya precisa alguna, queda igual (AD-219).
+    pub fn with_spanish(found: Vec<Self>, said: &[Self]) -> Vec<Self> {
+        if said.is_empty() || !Self::spanish_variants(&found).is_empty() {
+            return found;
+        }
+        let mut precise = Vec::with_capacity(found.len());
+        for language in found {
+            match language {
+                Self::Spanish => precise.extend_from_slice(said),
+                other => precise.push(other),
+            }
+        }
+        precise
+    }
+
     /// Nombre en español; `None` si no se conoce.
     pub fn name(self) -> Option<&'static str> {
         match self {

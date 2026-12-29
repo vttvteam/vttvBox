@@ -528,6 +528,7 @@ Observado en Televisión a 1600 × 900 (125 %), con una copia de los datos: la l
 | HU-65 | CA-65.6: Se recuerda. | pass | 2026-12-22 | Al volver a abrir la lista no se repitieron. |
 | HU-65 | CA-65.7: Cancelación. | blocked | 2026-12-24 | Requiere el motor de torrents encendido. |
 | HU-65 | CA-65.8: Aviso e interruptor. | pass | 2026-12-22 | Observados. El efecto de apagarlo, con prueba. |
+| HU-65 | CA-65.9: El texto precisa un «español» de las pistas. | pass | 2026-12-29 | Observado en la aplicación con addons reales: un archivo con «Castellano» solo en su nombre, que salía como «Español», muestra ahora la bandera de España, «España +1» y ninguna nota, y su nombre accesible dice «doblada al español de España y 1 idioma más». `the_text_says_which_spanish_a_plain_track_is` comprueba el texto, el nombre del archivo, dos addons con el mismo torrent en ambos órdenes, el filtro y el recuento; `the_file_name_only_says_which_spanish_it_is`, qué se lee del nombre. |
 
 ## Audio y subtítulos por perfil (HU-60, AD-107)
 
@@ -1097,6 +1098,7 @@ Observado en Windows con la compilación de desarrollo en una copia portable ais
 | HU-156 | CA-156.4: Orden por semillas o tamaño. | pass | 2026-12-28 | Observado con «Más semillas»: 122, 26, 22, 4, 4, 4, 3 y la columna «Semillas». `sources_can_be_ordered_by_seeds_or_size` recorre los dos sentidos de semillas y tamaño, con la fuente sin datos al final. |
 | HU-156 | CA-156.6: «Quitar filtros». | pass | 2026-12-28 | Observado en la copia aislada: el nombre sale con el foco del teclado y con el puntero encima (movimiento enviado a la ventana); `removing_the_filters_keeps_the_saved_languages` comprueba que los idiomas guardados se quedan. |
 | HU-156 | CA-156.7: Sin coincidencias. | pass | 2026-12-28 | `removing_the_filters_keeps_the_saved_languages`: lo dice, «Ver las M fuentes» las muestra y los idiomas guardados no cambian. Con las respuestas guardadas no se dio el caso en la aplicación. |
+| HU-156 | CA-156.8: Mayúscula de «España». | pass | 2026-12-29 | `the_second_language_is_lowercase_unless_it_is_a_country` comprueba el texto de la etiqueta con tres parejas. Antes decía «Latino y españa». |
 | HU-157 | CA-157.1 (sustituido por HU-161, 2026-12-29): Tarjeta en una fila. | pass | 2026-12-28 | Observado: «1080p en latino +8» y «Última usada» con «1080p en latino» debajo, «Subtítulos ES», «4,2 GB» y «96 semillas», con el botón al lado. |
 | HU-157 | CA-157.2: Pie sin datos repetidos. | blocked | 2026-12-29 | Cambiado a petición del usuario. Observado en la aplicación en Windows 11 con addons reales: el archivo y, debajo, el addon y las semillas. Falta observar los idiomas enteros al desplazar el pie. |
 | HU-156 | CA-156.5: Nada cambia hasta «Aplicar». | pass | 2026-12-28 | Observado por el usuario en la aplicación: con un mando, volver sin aplicar no cambió nada. La flecha y Esc ya estaban comprobados. |
@@ -1107,9 +1109,10 @@ Al cambiar la barra, la tarjeta y el pie, CA-148.1 a CA-148.3 y CA-155.2 quedan 
 
 | Historia | Criterio | Resultado | Fecha | Evidencia |
 | --- | --- | --- | --- | --- |
-| HU-159 | CA-159.1: Icono en todos los idiomas. | blocked | 2026-12-29 | Observado en la aplicación en Windows 11 con addons reales: el «Español» sin precisar lleva la bandera partida de México y España en la tabla. Falta ver las 13 banderas añadidas y el icono en los filtros y en las prioridades de idioma. |
+| HU-159 | CA-159.1: Icono en todos los idiomas. | blocked | 2026-12-29 | Observado en la aplicación en Windows 11 con addons reales: el «Español» sin precisar lleva la insignia «ES», en claro sobre el panel y en oscuro sobre la fila marfil, y «Otro» lleva el globo. `a_plain_spanish_has_no_flag_and_differs_from_its_variants` comprueba los cuatro casos. Falta ver las 13 banderas añadidas, los iconos en los filtros y en las prioridades de idioma, y la insignia en modo Televisión. |
 | HU-159 | CA-159.2: Banderas al tamaño al que se ven. | pass | 2026-12-28 | Observado en la aplicación en Windows 11 con escala de 100 %: la de Estados Unidos muestra franjas regulares y el cantón con estrellas. `a_flag_is_drawn_at_the_size_it_is_seen` comprueba el tamaño declarado. |
 | HU-159 | CA-159.3: «No» sin subtítulos. | blocked | 2026-12-28 | Observado en la aplicación en Windows 11 con addons reales: la celda dice «No» en fuentes ya comprobadas y «—» en las demás. Falta ver la tarjeta con «Sin subtítulos» y oírlo con un lector de pantalla. |
+| HU-159 | CA-159.4: Nota del «Español» sin precisar. | blocked | 2026-12-29 | Observado en la aplicación en Windows 11 con addons reales: «Puede ser latino o de España» en el pie, con el puntero y con el teclado, junto al addon y las semillas enteros, y en el nombre accesible de la fila. `the_footer_explains_a_plain_spanish` y `the_accessible_name_says_resolution_size_seeds_and_addon` comprueban la última usada y el texto que dice «Castellano». Falta verlo con un addon de nombre largo, en «Descargar» y en modo Televisión, y oírlo con un lector de pantalla. |
 
 ## Fuentes que deben responder (HU-158, AD-211)
 

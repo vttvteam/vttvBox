@@ -10,6 +10,12 @@ impl Stream {
         self.declared().0
     }
 
+    /// Las variantes del español que dice el nombre del archivo como audio (CA-65.9).
+    pub fn file_spanish(&self) -> Vec<Language> {
+        let lines = self.file_name.as_deref().into_iter();
+        Language::spanish_variants(&read(lines, false).0)
+    }
+
     /// Idiomas de los subtítulos completos que declara el texto (HU-62); vacío si no se saben.
     pub fn subtitle_languages(&self) -> Vec<Language> {
         self.declared().1
@@ -23,34 +29,12 @@ impl Stream {
 
     /// Los de audio y los de subtítulos.
     fn declared(&self) -> (Vec<Language>, Vec<Language>) {
-        let (mut audio, mut subtitles) = (Vec::new(), Vec::new());
         // Sin marca propia para el audio, `💬` es la del audio (AD-205).
         let audio_marked = [&self.name, &self.description]
             .iter()
             .any(|text| text.contains(['🔊', '🎧', '🗣']));
-        for line in self.name.lines().chain(self.description.lines()) {
-            let mut tokens = tokens(line, audio_marked);
-            drop_title_words(&mut tokens);
-            for language in drop_subtitles(&mut tokens) {
-                add(&mut subtitles, language);
-            }
-            // Detrás del año, del episodio o de la resolución ya no hay título.
-            let mut located = false;
-            for (at, &token) in tokens.iter().enumerate() {
-                match token {
-                    Token::Mark | Token::Resolution => located = true,
-                    Token::Word(language) | Token::Flag(language) => add(&mut audio, language),
-                    // «Eng» vale ahí o con sus canales («Eng 7.1»). «Cast» no: es una palabra.
-                    Token::Short(language)
-                        if language != Language::SpanishSpain
-                            && (located || tokens.get(at + 1) == Some(&Token::Channels)) =>
-                    {
-                        add(&mut audio, language);
-                    }
-                    _ => {}
-                }
-            }
-        }
+        let lines = self.name.lines().chain(self.description.lines());
+        let (mut audio, subtitles) = read(lines, audio_marked);
         // Las banderas de España y de un país americano juntas son los dos audios (HU-66).
         let flags: Vec<_> = flags(&self.name).chain(flags(&self.description)).collect();
         if audio.contains(&Language::Spanish)
@@ -61,6 +45,38 @@ impl Stream {
         }
         (precise(audio), precise(subtitles))
     }
+}
+
+/// Los idiomas de audio y de subtítulos de unas líneas, sin precisar aún el español.
+fn read<'a>(
+    lines: impl Iterator<Item = &'a str>,
+    audio_marked: bool,
+) -> (Vec<Language>, Vec<Language>) {
+    let (mut audio, mut subtitles) = (Vec::new(), Vec::new());
+    for line in lines {
+        let mut tokens = tokens(line, audio_marked);
+        drop_title_words(&mut tokens);
+        for language in drop_subtitles(&mut tokens) {
+            add(&mut subtitles, language);
+        }
+        // Detrás del año, del episodio o de la resolución ya no hay título.
+        let mut located = false;
+        for (at, &token) in tokens.iter().enumerate() {
+            match token {
+                Token::Mark | Token::Resolution => located = true,
+                Token::Word(language) | Token::Flag(language) => add(&mut audio, language),
+                // «Eng» vale ahí o con sus canales («Eng 7.1»). «Cast» no: es una palabra.
+                Token::Short(language)
+                    if language != Language::SpanishSpain
+                        && (located || tokens.get(at + 1) == Some(&Token::Channels)) =>
+                {
+                    add(&mut audio, language);
+                }
+                _ => {}
+            }
+        }
+    }
+    (audio, subtitles)
 }
 
 fn add(found: &mut Vec<Language>, language: Language) {
@@ -610,6 +626,29 @@ mod tests {
             ("\u{1f1f2} suelto", vec![]),
         ] {
             assert_eq!(languages("", text), expected, "{text:?}");
+        }
+    }
+
+    /// CA-65.9: el nombre del archivo solo dice qué español es.
+    #[test]
+    fn the_file_name_only_says_which_spanish_it_is() {
+        for (file, expected) in [
+            (
+                "Dune (2024) [1080p][Castellano EAC3 5.1Ingles AC3 5.1][Subs].mkv",
+                vec![SpanishSpain],
+            ),
+            ("Peli.2024.1080p.Latino.mkv", vec![SpanishLatam]),
+            ("Peli.2024.1080p.Spanish.mkv", vec![]),
+            // Los subtítulos y el título no dicen el audio.
+            ("Peli.2024.Subs.Latino.mkv", vec![]),
+            ("El Latino 2024.mkv", vec![]),
+        ] {
+            let stream = Stream {
+                file_name: Some(file.into()),
+                ..stream("", "1080p")
+            };
+            assert_eq!(stream.file_spanish(), expected, "{file:?}");
+            assert_eq!(stream.languages(), [], "{file:?}");
         }
     }
 

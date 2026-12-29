@@ -298,6 +298,10 @@ pub struct ReadSource {
     pub stream: Stream,
     /// Idiomas de audio que declara.
     pub audio: Vec<Language>,
+    /// Qué español dice el texto; vacío si no lo dice.
+    pub spanish: Vec<Language>,
+    /// Qué español dice el nombre del archivo, que vale menos que el texto (AD-219).
+    pub file_spanish: Vec<Language>,
     /// Idiomas de subtítulos que declara.
     pub subtitles: Vec<Language>,
     /// Dice que trae varios audios sin decir todos cuáles.
@@ -315,9 +319,12 @@ pub struct ReadSource {
 impl ReadSource {
     /// Lee el texto de `stream` y lo guarda con su posición `id`.
     pub fn new(id: (usize, usize), stream: &Stream) -> Self {
+        let audio = stream.languages();
         Self {
             id,
-            audio: stream.languages(),
+            spanish: Language::spanish_variants(&audio),
+            file_spanish: stream.file_spanish(),
+            audio,
             subtitles: stream.subtitle_languages(),
             many_dubs: stream.many_dubs(),
             seeders: stream.seeders(),
@@ -333,6 +340,12 @@ impl ReadSource {
         if self.audio.is_empty() {
             self.audio = other.audio;
         }
+        if self.spanish.is_empty() {
+            self.spanish = other.spanish;
+        }
+        if self.file_spanish.is_empty() {
+            self.file_spanish = other.file_spanish;
+        }
         if self.subtitles.is_empty() {
             self.subtitles = other.subtitles;
         }
@@ -345,11 +358,18 @@ impl ReadSource {
     }
 
     /// Los idiomas de audio, para ordenar, filtrar y etiquetar: lo comprobado en el video si dice
-    /// alguno y, si no, lo que declara su texto (CA-65.5).
+    /// alguno y, si no, lo que declara su texto (CA-65.5). Una pista que solo dice «español» es la
+    /// variante que precise el texto o, si no la dice, el nombre del archivo (CA-65.9).
     pub fn languages(&self, checked: Option<Vec<Language>>) -> Vec<Language> {
-        checked
+        let found = checked
             .filter(|found| !found.is_empty())
-            .unwrap_or_else(|| self.audio.clone())
+            .unwrap_or_else(|| self.audio.clone());
+        let said = if self.spanish.is_empty() {
+            &self.file_spanish
+        } else {
+            &self.spanish
+        };
+        Language::with_spanish(found, said)
     }
 
     /// Si el texto no dice todo el audio que trae: nada, o «multi audio».
@@ -1842,6 +1862,90 @@ mod tests {
             let found = service.answers("http://h/v", declared);
             assert_eq!(found.is_ok(), answers, "{declared:?}");
         }
+    }
+
+    /// CA-65.9: una pista que solo dice «spa» no borra lo que precisa el texto.
+    #[test]
+    fn the_text_says_which_spanish_a_plain_track_is() {
+        use Language::{English, Spanish, SpanishLatam, SpanishSpain};
+        for (text, checked, expected) in [
+            (
+                "Peli 2024 [Castellano 5.1][Subs].mkv",
+                vec![Spanish, English],
+                vec![SpanishSpain, English],
+            ),
+            (
+                "Latino",
+                vec![English, Spanish],
+                vec![English, SpanishLatam],
+            ),
+            (
+                "Latino Castellano",
+                vec![Spanish],
+                vec![SpanishLatam, SpanishSpain],
+            ),
+            // Sin un español en el archivo, el texto no lo añade.
+            ("Latino", vec![English], vec![English]),
+            // Lo que precisa la pista vale más que el texto.
+            ("Latino", vec![SpanishSpain], vec![SpanishSpain]),
+            (
+                "Latino",
+                vec![SpanishLatam, Spanish],
+                vec![SpanishLatam, Spanish],
+            ),
+            ("Spanish", vec![Spanish], vec![Spanish]),
+            ("1080p", vec![Spanish], vec![Spanish]),
+        ] {
+            let read = ReadSource::new((0, 0), &torrent(text));
+            assert_eq!(read.languages(Some(checked)), expected, "{text:?}");
+        }
+
+        // Lo dice solo el nombre del archivo, aunque el texto no diga ningún idioma.
+        let named = Stream {
+            file_name: Some("Peli (2024) [1080p][Castellano AC3 5.1].mkv".into()),
+            ..torrent("1080p")
+        };
+        let read = ReadSource::new((0, 0), &named);
+        assert_eq!(read.languages(Some(vec![Spanish])), [SpanishSpain]);
+        assert_eq!(read.languages(None), []);
+
+        // O el otro addon que da el mismo torrent.
+        let same = |text: &str| Stream {
+            description: text.into(),
+            ..torrent("x")
+        };
+        let both = one_addon(vec![same("Spanish"), same("Castellano")]).read();
+        assert_eq!(both.len(), 1);
+        assert_eq!(both.0[0].languages(None), [SpanishSpain]);
+
+        // El texto de un addon vale más que el nombre del archivo del otro, llegue antes o después.
+        for vague in ["1080p", "Spanish"] {
+            let named = Stream {
+                file_name: Some("Peli (2024) [1080p][Castellano AC3 5.1].mkv".into()),
+                ..same(vague)
+            };
+            for streams in [
+                vec![named.clone(), same("Latino")],
+                vec![same("Latino"), named.clone()],
+            ] {
+                let both = one_addon(streams).read();
+                assert_eq!(both.len(), 1);
+                for checked in [None, Some(vec![Spanish])] {
+                    assert_eq!(both.0[0].languages(checked), [SpanishLatam], "{vague:?}");
+                }
+            }
+            let alone = ReadSource::new((0, 0), &named);
+            assert_eq!(alone.languages(Some(vec![Spanish])), [SpanishSpain]);
+        }
+
+        let report = one_addon(vec![torrent("Castellano")]).read();
+        let known = |_: &Stream| Some(vec![Spanish]);
+        let shown = |language| {
+            let tab = SourceTab::language(language);
+            report.in_tab(&tab, &known).shown.len()
+        };
+        assert_eq!((shown(SpanishSpain), shown(SpanishLatam)), (1, 0));
+        assert_eq!(report.language_counts(&known), [(SpanishSpain, 1)]);
     }
 
     #[test]

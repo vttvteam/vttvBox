@@ -1,7 +1,6 @@
 //! Banderas locales de flag-icons 7.10.0 (licencia en assets/flags/LICENSE).
 use super::icon;
-use crate::theme;
-use gpui::{Image, ImageFormat, div, img, prelude::*, px};
+use gpui::{FontWeight, Image, ImageFormat, Rgba, div, img, prelude::*, px};
 use std::sync::{Arc, LazyLock};
 
 // Cada recurso se decodifica bajo demanda y se reutiliza al buscar o reordenar.
@@ -21,22 +20,19 @@ fn sized(svg: &str) -> String {
     svg.replacen("<svg ", r#"<svg width="24" height="18" "#, 1)
 }
 
-/// México arriba a la izquierda y España abajo a la derecha: español sin saber cuál (AD-214).
-static SPANISH: LazyLock<Arc<Image>> = LazyLock::new(|| {
-    let mexico = include_str!("../../../../assets/flags/mx.svg");
-    let spain = include_str!("../../../../assets/flags/es.svg");
-    let svg = format!(
-        r##"<svg width="24" height="18" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 480"><defs><clipPath id="half"><path d="M0 0H640L0 480z"/></clipPath></defs>{spain}<g clip-path="url(#half)">{mexico}</g><path stroke="#1c1c1c" stroke-width="36" d="M0 480L640 0"/></svg>"##
-    );
-    Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes()))
-});
+/// Lo que acompaña al nombre de un idioma.
+enum Mark {
+    Flag(Arc<Image>),
+    /// Un idioma conocido sin saber de qué país (AD-218).
+    Letters(&'static str),
+    /// No se sabe qué idioma es.
+    Globe,
+}
 
-/// La etiqueta de idioma acompaña siempre al icono. Sin saber qué idioma es, lleva un globo del
-/// mismo ancho (CA-159.1).
-pub(crate) fn language_flag(language: domain::Language) -> impl IntoElement {
-    let image = match language.code() {
+fn mark(language: domain::Language) -> Mark {
+    Mark::Flag(match language.code() {
         "es-419" => flag!("mx"),
-        "es" => SPANISH.clone(),
+        "es" => return Mark::Letters("ES"),
         "es-ES" => flag!("es"),
         "en" => flag!("us"),
         "ja" => flag!("jp"),
@@ -89,33 +85,64 @@ pub(crate) fn language_flag(language: domain::Language) -> impl IntoElement {
         "sw" => flag!("tz"),
         "tl" => flag!("ph"),
         "ur" => flag!("pk"),
-        _ => {
-            return div()
-                .w(px(24.))
-                .h(px(18.))
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .child(icon::glyph(icon::GLOBE, theme::text_secondary()))
-                .into_any_element();
-        }
-    };
-    img(image)
+        _ => return Mark::Globe,
+    })
+}
+
+/// La etiqueta de idioma acompaña siempre al icono: su bandera, «ES» en un español sin precisar o
+/// un globo, todos del mismo ancho (CA-159.1). Lo que no es bandera va en `ink`, el color del
+/// texto de al lado.
+pub(crate) fn language_flag(language: domain::Language, ink: Rgba) -> impl IntoElement {
+    let space = div()
         .w(px(24.))
         .h(px(18.))
+        .flex()
         .flex_none()
-        .into_any_element()
+        .items_center()
+        .justify_center();
+    match mark(language) {
+        Mark::Flag(image) => img(image)
+            .w(px(24.))
+            .h(px(18.))
+            .flex_none()
+            .into_any_element(),
+        Mark::Letters(letters) => space
+            .rounded(px(3.))
+            .border_1()
+            .border_color(ink)
+            .text_color(ink)
+            .text_size(px(10.))
+            .line_height(px(10.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(letters)
+            .into_any_element(),
+        Mark::Globe => space
+            .child(icon::glyph(icon::GLOBE, ink))
+            .into_any_element(),
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::sized;
+    use super::{Mark, mark, sized};
+    use domain::Language;
+    use std::sync::Arc;
 
     #[test]
     fn a_flag_is_drawn_at_the_size_it_is_seen() {
         let flag = sized(include_str!("../../../../assets/flags/us.svg"));
         assert!(flag.starts_with(r#"<svg width="24" height="18" "#));
         assert!(flag.contains(r#"viewBox="0 0 640 480""#));
+    }
+
+    /// AD-218: sin saber si es latino o de España no lleva la bandera de ninguno.
+    #[test]
+    fn a_plain_spanish_has_no_flag_and_differs_from_its_variants() {
+        assert!(matches!(mark(Language::Spanish), Mark::Letters("ES")));
+        assert!(matches!(mark(Language::OTHER), Mark::Globe));
+        let [Mark::Flag(latam), Mark::Flag(spain)] = Language::SPANISH_VARIANTS.map(mark) else {
+            panic!("las dos variantes llevan bandera");
+        };
+        assert!(!Arc::ptr_eq(&latam, &spain));
     }
 }

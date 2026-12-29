@@ -1633,6 +1633,41 @@ fn the_last_source_used_comes_first_and_focused(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("source-last-0-0").is_none());
 }
 
+/// CA-159.4: el pie dice qué puede ser un español sin precisar, solo al estar en su fila y salvo
+/// que ya diga que es la última usada.
+#[gpui::test]
+fn the_footer_explains_a_plain_spanish(cx: &mut TestAppContext) {
+    let (page, cx, _) = movie_page(cx);
+    speaks(Some(Language::SpanishLatam), cx);
+    click(sources::TRIGGER, cx);
+    let list = vec![seeded("👤 9 Latino"), seeded("👤 8 Spanish")];
+    update_sources(&page, ready(list.clone()), cx);
+    focus_is("sources/row/0-0", cx);
+    assert!(cx.debug_bounds("source-vague-0-0").is_none());
+    cx.simulate_keystrokes("down");
+    focus_is("sources/row/0-1", cx);
+    let note = cx.debug_bounds("source-vague-0-1").unwrap();
+    let footer = cx.debug_bounds("sources-detail").unwrap();
+    assert!(note.bottom() <= footer.bottom() && note.right() <= footer.right());
+
+    let movie = page.read_with(cx, |page, _| page.movie.clone());
+    let mut plain = list[1].clone();
+    if let StreamSource::Torrent(file) = &mut plain.source {
+        file.info_hash = "b".repeat(40);
+    }
+    // Al abrir se vuelve a leer cuál fue la última: se fija después.
+    cx.simulate_keystrokes("escape enter");
+    movie.update(cx, |movie, _| {
+        movie.last_source = ReadSource::new((0, 0), &plain)
+            .fingerprint()
+            .map(sources::Remembered::Last);
+    });
+    update_sources(&page, ready(vec![list[0].clone(), plain]), cx);
+    focus_is("sources/row/0-1", cx);
+    assert!(cx.debug_bounds("source-last-0-1").is_some());
+    assert!(cx.debug_bounds("source-vague-0-1").is_none());
+}
+
 /// Con un idioma elegido, la última usada sube aunque no diga el suyo; sin semillas se marca, pero
 /// no sube; y si es de otro idioma no sale.
 #[gpui::test]

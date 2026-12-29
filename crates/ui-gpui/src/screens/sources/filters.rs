@@ -140,7 +140,11 @@ fn languages_text(chosen: &[Language]) -> String {
     match chosen {
         [one] => labels::short(*one).to_owned(),
         [first, second] => {
-            let second = labels::short(*second).to_lowercase();
+            let second = match second {
+                // Es el nombre de un país.
+                Language::SpanishSpain => labels::short(*second).to_owned(),
+                _ => labels::short(*second).to_lowercase(),
+            };
             let and = if second.starts_with('i') { "e" } else { "y" };
             format!("{} {and} {second}", labels::short(*first))
         }
@@ -376,7 +380,7 @@ impl Panel<'_> {
             .debug_selector(move || selector.clone())
             .flex_1()
             .min_w_0()
-            .children(language.map(language_flag))
+            .children(language.map(|language| language_flag(language, theme::text())))
             .child(
                 div()
                     .flex_1()
@@ -564,5 +568,23 @@ impl Panel<'_> {
                 cx,
                 |view, _, _, cx| view.apply_filters(cx),
             ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::languages_text;
+    use domain::Language::{English, SpanishLatam, SpanishSpain};
+
+    /// CA-156.8: decía «Latino y españa».
+    #[test]
+    fn the_second_language_is_lowercase_unless_it_is_a_country() {
+        for (chosen, text) in [
+            (vec![SpanishLatam, SpanishSpain], "Latino y España"),
+            (vec![SpanishSpain, SpanishLatam], "España y latino"),
+            (vec![SpanishLatam, English], "Latino e inglés"),
+        ] {
+            assert_eq!(languages_text(&chosen), text);
+        }
     }
 }
