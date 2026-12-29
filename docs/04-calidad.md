@@ -8,7 +8,7 @@
 
 Cada atributo sale de un requisito no funcional de `docs/02-requisitos.md`, con su característica de ISO/IEC 25010:2023.
 
-- **Flexibilidad (adaptabilidad), RNF-01:** el núcleo compila y pasa sus pruebas en Windows, Linux y macOS. Lo mide el CI.
+- **Flexibilidad (adaptabilidad), RNF-01:** el núcleo compila y pasa sus pruebas en Windows, Linux y macOS. El CI lo mide en Windows y Linux; en macOS nada lo mide por ahora (AD-216).
 - **Adecuación funcional (corrección), RNF-02:** una instalación nueva no trae addons y tiene el motor de torrents apagado (AD-34).
 - **Mantenibilidad, RNF-03:** cobertura de líneas de `domain` y `application` de al menos 80 % y CI sin advertencias de formato ni de análisis estático.
 - **Fiabilidad (tolerancia a fallos), RNF-04:** tiempos de espera a un addon y error sin cierre de la aplicación.
@@ -684,7 +684,7 @@ Observado con una copia de los datos y vídeo sintético, a 1598 × 892 píxeles
 | HU-83 | CA-83.3: Control de autoría. | blocked | 2026-12-24 | En local, `check-authorship.sh` falla con un coautor de IA en un repositorio temporal. Falta observarlo en GitHub. |
 | HU-83 | CA-83.4: Versiones fijadas. | pass | 2026-12-24 | Revisado `ci.yml`: las 11 acciones usan SHA completo, y Rust, Gitleaks y las herramientas de Cargo llevan versión. |
 | HU-83 | CA-83.5: Núcleo en Linux. | pass | 2026-12-24 | El job `núcleo (ubuntu-latest)` pasó en la [ejecución 51547275109](https://github.com/vttvteam/vttvBox/actions/runs/51547275109). |
-| HU-83 | CA-83.6: macOS sin bloquear. | pass | 2026-12-24 | Con `c698cec`, `CI gate` terminó en verde mientras macOS seguía en cola, y después el núcleo pasó en macOS ([ejecución 51550566652](https://github.com/vttvteam/vttvBox/actions/runs/51550566652)). |
+| HU-83 | CA-83.6 (retirado, AD-216): macOS sin bloquear. | pass | 2026-12-24 | Con `c698cec`, `CI gate` terminó en verde mientras macOS seguía en cola, y después el núcleo pasó en macOS ([ejecución 51550566652](https://github.com/vttvteam/vttvBox/actions/runs/51550566652)). |
 | HU-84 | CA-84.1: Funciones de seguridad activas. | pass | 2026-12-24 | Activadas en el navegador y confirmadas por la API de GitHub. |
 | HU-84 | CA-84.2: Aprobación de workflows externos. | pass | 2026-12-24 | La API devuelve `all_external_contributors`. |
 | HU-84 | CA-84.3: Visibilidad, borrado y traslado solo para propietarios. | pass | 2026-12-24 | GitHub confirmó los dos cambios en la página de permisos de miembros. |

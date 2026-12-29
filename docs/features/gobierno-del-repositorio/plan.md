@@ -12,7 +12,7 @@
 
 ## Pospuesto
 
-- Exigir macOS para fusionar (2026-12-24, decisión del usuario). Mientras tanto se prueba en `macos.yml`, sin bloquear.
+- Probar macOS en la CI (2026-12-29, decisión del usuario, AD-216). Hay que comprobarlo antes de publicar para macOS.
 
 ## Features siguientes
 

@@ -66,7 +66,7 @@ Decision: A (aceptada por el usuario).
 Consequences:
 - Subir de versión de Rust o de una herramienta es un cambio explícito. `rust-toolchain.toml` también fija la versión local.
 - `cargo audit` y `cargo deny` se ejecutan directamente.
-- `domain` y `application` se prueban además en Linux. macOS se prueba en `macos.yml`, un workflow aparte e informativo que no afecta a `CI gate` (decisión del usuario, 2026-12-24): su trabajo pasó más de 11 minutos en cola y retenía la CI. Un fallo en macOS no impide fusionar, así que hay que mirarlo a mano. RNF-01 sigue sin cubrirse en móvil, y la aplicación completa solo se ha comprobado en Windows.
+- `domain` y `application` se prueban además en Linux. (Lo de macOS, superseded by AD-216.) macOS se prueba en `macos.yml`, un workflow aparte e informativo que no afecta a `CI gate` (decisión del usuario, 2026-12-24): su trabajo pasó más de 11 minutos en cola y retenía la CI. Un fallo en macOS no impide fusionar, así que hay que mirarlo a mano. RNF-01 sigue sin cubrirse en móvil, y la aplicación completa solo se ha comprobado en Windows.
 - La cobertura se mide en el trabajo de Linux, que ya ejecuta las pruebas del núcleo, y no en el de Windows. Los dos son obligatorios.
 - `clippy::undocumented_unsafe_blocks` pasa a ser un error.
 Status: active
@@ -140,4 +140,16 @@ Alternatives considered:
 Decision: B, por indicación del usuario.
 Consequences:
 - La regla se aplica desde la maqueta hasta la revisión de la interfaz. AD-160 sigue vigente para los textos.
+Status: active
+
+## AD-216: La CI no prueba macOS
+
+Date: 2026-12-29
+Context: el trabajo de macOS era informativo (AD-136). GitHub a veces no asigna equipo y lo cancela a los 15 minutos, y el push queda marcado como fallido sin haber probado nada.
+Alternatives considered:
+- A) Quitarlo.
+- B) Mantenerlo solo a mano, con `workflow_dispatch`.
+- C) Dejarlo como estaba.
+Decision: A, por indicación del usuario.
+Consequences: sustituye la parte de AD-136 sobre macOS y retira CA-83.6. RNF-01 sigue pidiendo que el núcleo funcione en macOS, pero ya nada lo mide: un error que solo ocurra allí no se verá hasta probarlo en un equipo. Antes de publicar para macOS hay que volver a comprobarlo.
 Status: active

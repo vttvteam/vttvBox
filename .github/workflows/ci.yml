@@ -141,7 +141,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --locked --workspace
 
-  # RNF-01: el núcleo, sin interfaz, en Linux. macOS va en macos.yml y no bloquea (AD-136).
+  # RNF-01: el núcleo, sin interfaz, en Linux. macOS no se prueba en la CI (AD-216).
   rust-core:
     name: núcleo + cobertura (Linux)
     runs-on: ubuntu-latest

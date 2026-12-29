@@ -275,4 +275,5 @@ Según ISO/IEC/IEEE 42010. La lista la propuso el asistente a partir de `00-cont
 - [AD-212](features/elegir-fuente/decisiones.md#ad-212-un-globo-para-el-idioma-sin-bandera) Un globo para el idioma sin bandera
 - [AD-214](features/elegir-fuente/decisiones.md#ad-214-bandera-partida-para-el-español-sin-precisar) Bandera partida para el español sin precisar (sustituye a AD-212)
 - [AD-215](features/elegir-fuente/decisiones.md#ad-215-la-fila-señalada-es-el-botón) La fila señalada es el botón (sustituye a AD-199, AD-200 y AD-202)
+- [AD-216](features/gobierno-del-repositorio/decisiones.md#ad-216-la-ci-no-prueba-macos) La CI no prueba macOS
 - [AD-213](features/descarga-de-peliculas/decisiones.md#ad-213-la-descarga-usa-el-panel-de-elegir-fuente-con-filtros-propios) La descarga usa el panel de «Elegir fuente» con filtros propios

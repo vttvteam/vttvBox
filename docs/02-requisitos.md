@@ -242,7 +242,7 @@ Cada requisito no funcional indica su característica de ISO/IEC 25010:2023, com
 
 Característica ISO/IEC 25010: flexibilidad (adaptabilidad).
 
-La lógica del núcleo, sin la interfaz, debe compilar y pasar sus pruebas en Windows, Linux y macOS, y debe compilar para dispositivos móviles (Android e iOS), medido por el CI en cada pull request. Ejecutar las pruebas en móvil no forma parte del umbral. [inferido: los sistemas concretos y el umbral de compilación en móvil los fijó el asistente para hacerlo verificable; el usuario confirmó Windows, Linux, macOS y dispositivos móviles en general]
+La lógica del núcleo, sin la interfaz, debe compilar y pasar sus pruebas en Windows, Linux y macOS, y debe compilar para dispositivos móviles (Android e iOS). El CI lo mide en Windows y Linux; macOS se comprueba antes de publicar para ese sistema (AD-216). Ejecutar las pruebas en móvil no forma parte del umbral. [inferido: los sistemas concretos y el umbral de compilación en móvil los fijó el asistente para hacerlo verificable; el usuario confirmó Windows, Linux, macOS y dispositivos móviles en general]
 Fuente: declaración del usuario (compatible con cualquier sistema operativo, hasta dispositivos móviles, a largo plazo; primer objetivo Windows).
 
 ### RNF-02: Neutralidad de la distribución
