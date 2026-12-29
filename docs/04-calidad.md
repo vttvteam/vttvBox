@@ -1091,7 +1091,7 @@ Observado en Windows con la compilación de desarrollo en una copia portable ais
 
 | Historia | Criterio | Resultado | Fecha | Evidencia |
 | --- | --- | --- | --- | --- |
-| HU-156 | CA-156.1: Barra con lo que está puesto. | blocked | 2026-12-28 | Observado en la copia aislada, a 1280×720: el botón, «212 de 1587» y las etiquetas «1080p», «Latino» y «Mayor tamaño»; el ✕ quitó la de calidad con clic y la de idiomas con flecha y Enter. Falta quitar una con el mando. |
+| HU-156 | CA-156.1: Barra con lo que está puesto. | pass | 2026-12-28 | Observado en la copia aislada: el botón, «212 de 1587» y las etiquetas; el ✕ quitó una con clic y otra con flecha y Enter. Observado por el usuario en la aplicación: con un mando también se quita. |
 | HU-156 | CA-156.2: Varias calidades y «Sin indicar». | pass | 2026-12-28 | Observado: 4K, 1080p, 720p, SD y «Sin indicar»; con dos elegidas quedaron rellenas. `several_qualities_can_be_chosen` comprueba además que «Sin indicar» y lo menor de 720 filtran lo suyo. |
 | HU-156 | CA-156.3: «Todos», tres idiomas y la lista entera. | pass | 2026-12-28 | Observado: «Todos», latino, España e inglés con casilla y «Ver todos los idiomas» con la lista y sus cuentas. `choosing_languages_keeps_the_focus_and_the_list_returns_to_the_top` comprueba que un cuarto idioma queda en la lista entera. |
 | HU-156 | CA-156.4: Orden por semillas o tamaño. | pass | 2026-12-28 | Observado con «Más semillas»: 122, 26, 22, 4, 4, 4, 3 y la columna «Semillas». `sources_can_be_ordered_by_seeds_or_size` recorre los dos sentidos de semillas y tamaño, con la fuente sin datos al final. |

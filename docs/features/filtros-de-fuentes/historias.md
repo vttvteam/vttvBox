@@ -20,7 +20,7 @@ Cubre: RF-04.11. Sustituye CA-148.1 a CA-148.3 y CA-155.2.
 6. CA-156.6: «Quitar filtros» es un icono cuyo nombre sale con el ratón encima o con el foco. Quita calidad e idiomas sin borrar los idiomas guardados en el perfil.
 7. CA-156.7: Sin ninguna fuente con los filtros, se dice y «Ver las M fuentes» las muestra sin borrar los idiomas guardados.
 
-**Estado.** en curso.
+**Estado.** verificada (2026-12-28).
 
 ## HU-157: Leer los datos sin que se amontonen
 
@@ -33,4 +33,4 @@ Cubre: RF-04.12. Cambia la forma de CA-147.1 y CA-147.5.
 1. CA-157.1: La tarjeta titula con el motivo («Última usada», «Respuesta más rápida») o con calidad y audio; debajo da subtítulos, tamaño y semillas o respuesta, separados y cada uno reconocible sin rótulo («Subtítulos ES», «9,9 GB», «274 semillas»). El botón va a su lado.
 2. CA-157.2: El pie da el archivo y, con su nombre cada uno, audio, subtítulos, addon y semillas.
 
-**Estado.** en curso.
+**Estado.** verificada (2026-12-28).

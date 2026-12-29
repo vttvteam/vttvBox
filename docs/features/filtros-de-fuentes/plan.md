@@ -1,4 +1,4 @@
-> Estado: en curso
+> Estado: aprobado; HU-156 y HU-157 verificadas
 > Última actualización: 2026-12-28
 > Modo: new-feature
 
@@ -10,6 +10,4 @@
 
 El orden va de lo que cambia el comportamiento a lo que solo cambia la forma.
 
-Los tres pasos están hechos. Falta, para cerrar:
-
-- CA-156.1: quitar una etiqueta con el mando.
+Los tres pasos están hechos y todos los criterios, en `pass`.
