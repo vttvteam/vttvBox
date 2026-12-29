@@ -323,9 +323,8 @@ fn each_addon_is_shown_when_it_answers_and_the_untouched_focus_stays_first(
     let last = it.row("source-1-1");
     it.advance(15);
     assert!(!it.painted("sources-more"));
-    // Al terminar, la tarjeta se lleva la primera fila y las demás suben ese alto (AD-199).
-    let (before, after) = (last.unwrap(), it.row("source-1-1").unwrap());
-    assert_eq!(before.top() - after.top(), before.size.height);
+    // Al terminar, ninguna fila se mueve (AD-215).
+    assert_eq!(it.row("source-1-1"), last);
     assert!(!it.painted("sources-silent"));
     assert!(!it.painted("sources-error"));
 }
@@ -385,6 +384,33 @@ fn a_click_right_after_the_list_moved_does_not_choose_another_source(cx: &mut Te
     assert_eq!(it.loads(), 0);
     it.advance(1);
     it.cx.simulate_click(at, Modifiers::default());
+    assert_eq!(it.loads(), 1);
+}
+
+/// CA-161.7: si el foco acaba de pasar solo a otra fuente, Enter no la reproduce.
+#[gpui::test]
+fn enter_right_after_the_first_row_changed_does_not_play_it(cx: &mut TestAppContext) {
+    let mut it = open(cx, &[(5, Some(1)), (1, Some(2))]);
+    it.advance(1);
+    focus_is("sources/row/1-0", it.cx);
+    it.advance(4);
+    focus_is("sources/row/0-0", it.cx);
+    it.cx.simulate_keystrokes("enter");
+    assert_eq!(it.loads(), 0);
+    it.advance(1);
+    it.cx.simulate_keystrokes("enter");
+    assert_eq!(it.loads(), 1);
+}
+
+/// CA-161.7: si la persona mueve el foco, su Enter cuenta desde el primer momento.
+#[gpui::test]
+fn enter_on_a_row_reached_by_hand_plays_at_once(cx: &mut TestAppContext) {
+    let mut it = open(cx, &[(5, Some(1)), (1, Some(2))]);
+    it.advance(1);
+    it.advance(4);
+    it.cx.simulate_keystrokes("down");
+    focus_is("sources/row/1-0", it.cx);
+    it.cx.simulate_keystrokes("enter");
     assert_eq!(it.loads(), 1);
 }
 

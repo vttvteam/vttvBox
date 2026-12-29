@@ -1,30 +1,27 @@
-//! El aspecto de «Elegir fuente» (HU-147 a HU-150, HU-156 y HU-157): la rejilla de la tabla, la
-//! tarjeta, los filtros, la espera y el panel sin fuentes. No decide qué se muestra.
+//! El aspecto de «Elegir fuente» (HU-147 a HU-150, HU-156, HU-157 y HU-161): la rejilla de la tabla, la
+//! fila señalada, los filtros, la espera y el panel sin fuentes. No decide qué se muestra.
 
 use crate::theme;
 use crate::widgets::icon::{self, glyph};
-use crate::widgets::{skeleton, waves};
+use crate::widgets::skeleton;
 use gpui::{Div, FontWeight, SharedString, Stateful, div, prelude::*, px, rems};
 
 /// Columnas de ancho fijo, en rem; la del audio ocupa lo que queda.
-pub(super) const QUALITY: f32 = 3.5;
+const QUALITY: f32 = 3.;
+/// Sitio del icono de la fila señalada, y lo que lo separa de la calidad.
+const MARK: f32 = 1.;
+const MARK_GAP: f32 = 0.25;
 const SUBTITLES: f32 = 4.25;
 const SIZE: f32 = 3.625;
 const KIND: f32 = 3.5;
 const RESPONSE: f32 = 4.125;
 const COLUMN_GAP: f32 = 0.5;
-/// Alto de la tarjeta y de su hueco mientras se espera: no mueve la tabla al llegar.
-pub(super) const CARD: f32 = 5.5;
 /// Alto de la zona del pie.
-pub(super) const DETAIL: f32 = 5.25;
-/// Los mismos en una pantalla baja, como la de Televisión: si no, no se vería ninguna fila.
-pub(super) const SHORT_CARD: f32 = 5.;
-pub(super) const SHORT_DETAIL: f32 = 3.25;
-/// Por debajo de este alto de ventana, en rem, la pantalla es baja.
-pub(super) const SHORT: f32 = 40.;
-
+pub(super) const DETAIL: f32 = 3.25;
 /// El contenido de cada columna de una fila, ya centrado.
 pub(super) struct Cells {
+    /// El icono de la fila señalada; en las demás, el hueco.
+    pub mark: Option<gpui::Svg>,
     pub quality: Div,
     pub audio: Div,
     pub subtitles: Div,
@@ -46,7 +43,20 @@ fn column(width: f32) -> Div {
 }
 
 fn grid(row: Div, cells: Cells) -> Div {
-    row.child(column(QUALITY).child(cells.quality))
+    let mark = div()
+        .w(rems(MARK))
+        .flex()
+        .flex_none()
+        .justify_center()
+        .children(cells.mark);
+    let quality = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(rems(MARK_GAP))
+        .child(mark)
+        .child(column(QUALITY).child(cells.quality));
+    row.child(quality)
         .child(
             div()
                 .flex_1()
@@ -82,8 +92,11 @@ pub(super) fn heading(kind: Option<&'static str>) -> Div {
         .items_center()
         .gap(rems(COLUMN_GAP))
         .flex_shrink_0()
-        .px_3()
+        .pl_1()
+        .pr_3()
         .pb_1()
+        // La fila señalada no toca la línea.
+        .mb_1()
         .border_b_1()
         .border_color(theme::hover())
         .text_size(rems(0.8125))
@@ -91,28 +104,24 @@ pub(super) fn heading(kind: Option<&'static str>) -> Div {
     grid(
         row,
         Cells {
+            mark: None,
             quality: title("Calidad"),
             audio: title("Audio"),
             subtitles: title("Subtítulos"),
             size: title("Tamaño"),
-            kind: kind.map(title),
+            kind: kind.map(|kind| title(kind).debug_selector(|| "sources-kind".into())),
             response: title("Respuesta"),
         },
     )
 }
 
-/// Botón redondo pequeño de una celda.
+/// Botón redondo pequeño de una celda, con el icono en `tint`.
 pub(super) fn round(
     id: SharedString,
     data: &'static [u8],
     filled: bool,
-    dim: bool,
+    tint: gpui::Rgba,
 ) -> Stateful<Div> {
-    let tint = if dim {
-        theme::border()
-    } else {
-        theme::text_secondary()
-    };
     let side = if filled { 1. } else { 1.25 };
     theme::pointer(div().id(id))
         .size(rems(1.75))
@@ -126,14 +135,14 @@ pub(super) fn round(
 }
 
 /// Audio que no se sabe y que no se puede comprobar: el mismo icono, sin botón.
-pub(super) fn unknown() -> Div {
+pub(super) fn unknown(tint: gpui::Rgba) -> Div {
     div()
         .size(rems(1.75))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
-        .child(glyph(icon::UNKNOWN, theme::text_secondary()).size_5())
+        .child(glyph(icon::UNKNOWN, tint).size_5())
 }
 
 /// Botón de filtro en píldora; el elegido va en marfil.
@@ -160,63 +169,6 @@ pub(super) fn filter(id: SharedString, on: bool) -> Stateful<Div> {
                     .hover(|chip| chip.bg(theme::hover()))
             }
         })
-}
-
-/// La tarjeta de la fuente destacada: lo que es a la izquierda y su botón al lado.
-pub(super) fn card(
-    title: impl IntoElement,
-    what: Option<Div>,
-    facts: impl Iterator<Item = Div>,
-    button: Stateful<Div>,
-    extra: Option<Stateful<Div>>,
-    short: bool,
-) -> Div {
-    let text = div()
-        .flex_1()
-        .min_w_0()
-        .overflow_hidden()
-        .child(
-            div()
-                .map(|title| {
-                    if short {
-                        title.text_base()
-                    } else {
-                        title.text_xl()
-                    }
-                })
-                .line_height(rems(1.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(title),
-        )
-        .children(what)
-        .child(
-            div()
-                .flex()
-                .gap_4()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_sm()
-                .text_color(theme::text_secondary())
-                .children(facts),
-        );
-    // El rótulo largo del botón va en dos líneas.
-    let button = button
-        .max_w(rems(11.5))
-        .whitespace_normal()
-        .text_center()
-        .line_height(rems(1.125));
-    div()
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .gap_3()
-        .h(rems(if short { SHORT_CARD } else { CARD }))
-        .px_3()
-        .rounded_xl()
-        .bg(theme::surface_2())
-        .child(text)
-        .child(button)
-        .children(extra)
 }
 
 /// Una opción del panel de filtros; la elegida de una calidad va en marfil.
@@ -254,7 +206,7 @@ pub(super) fn circle(id: SharedString) -> Stateful<Div> {
         .bg(theme::surface_2())
 }
 
-/// El botón principal de la tarjeta.
+/// El botón principal de los filtros.
 pub(super) fn play(id: SharedString) -> Stateful<Div> {
     div()
         .id(id)
@@ -273,94 +225,29 @@ pub(super) fn play(id: SharedString) -> Stateful<Div> {
         .hover(|button| button.bg(theme::ivory_hover()))
 }
 
-/// El hueco de la tarjeta mientras se busca; `answered` son los addons que han respondido y
-/// cuántos hay, si ya se sabe.
-pub(super) fn waiting(answered: Option<(usize, usize)>, still: bool, short: bool) -> Div {
-    let side = if short { 3. } else { 4.5 };
-    let mark = if still {
-        div().size(rems(side)).flex_none()
-    } else {
-        waves::waves(side, answered.is_some_and(|(of, _)| of > 0))
-    };
-    let meta = answered.map(|(of, total)| {
-        let noun = if total == 1 { "addon" } else { "addons" };
-        let verb = if of == 1 {
-            "respondió"
-        } else {
-            "respondieron"
-        };
-        format!("{of} de {total} {noun} {verb}")
-    });
-    let segments = answered.map(|(of, total)| {
-        div()
-            .flex()
-            .gap_1()
-            .mt(rems(if short { 0.25 } else { 0.875 }))
-            .children((0..total).map(|i| {
-                div().flex_1().h_1().rounded(px(2.)).bg(if i < of {
-                    theme::ivory()
-                } else {
-                    theme::border()
-                })
-            }))
-    });
-    div()
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .gap_5()
-        .h(rems(if short { SHORT_CARD } else { CARD }))
-        .px_5()
-        .rounded_xl()
-        .bg(theme::surface_2())
-        .child(mark)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .map(|title| {
-                            if short {
-                                title.text_base()
-                            } else {
-                                title.text_xl()
-                            }
-                        })
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("Buscando fuentes"),
-                )
-                .children(meta.map(|meta| {
-                    div()
-                        .text_sm()
-                        .text_color(theme::text_secondary())
-                        .child(meta)
-                }))
-                .children(segments),
-        )
-}
-
 /// Filas por venir, cada una más tenue que la anterior.
 pub(super) fn ghosts(count: usize, kind: bool) -> Div {
     const WIDTHS: [f32; 6] = [4., 5.5, 3.25, 4.75, 3.75, 4.375];
-    let bar = |width: f32| skeleton::line(width, 0.75);
+    let bar = |width: f32| skeleton::on_panel(width, 0.75);
     let rows = (0..count).map(|i| {
         let row = div()
             .flex()
             .items_center()
             .gap(rems(COLUMN_GAP))
             .h(rems(super::ROW))
-            .px_3()
+            .pl_1()
+            .pr_3()
             .opacity(1. - i as f32 * 0.8 / count as f32);
         grid(
             row,
             Cells {
+                mark: None,
                 quality: bar(2.375),
                 audio: div()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(skeleton::block().w(px(24.)).h(px(18.)))
+                    .child(skeleton::on_panel(1.5, 1.125))
                     .child(bar(WIDTHS[i % WIDTHS.len()])),
                 subtitles: bar(2.125),
                 size: bar(2.875),

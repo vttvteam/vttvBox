@@ -173,7 +173,7 @@ impl Panel<'_> {
     /// El botón, lo que está puesto y cuántas fuentes quedan (CA-156.1).
     pub(super) fn filter_bar(&self, cx: &mut Context<MovieView>) -> Div {
         let total = self.table.total;
-        let count = (total > 0).then(|| format!("{} de {total}", self.table.all().count()));
+        let count = (total > 0).then(|| format!("{} de {total}", self.table.rows.len()));
         let quality = (!self.qualities.is_empty()).then(|| qualities_text(&self.qualities));
         let languages = self.tab.languages();
         let language =
@@ -207,7 +207,7 @@ impl Panel<'_> {
             Chip::Order => ("sources/filters/chip/order", "sources-chip-order"),
         };
         let mut spot = Spot::new(key).in_dialog(DIALOG);
-        if let Some(first) = self.table.all().next() {
+        if let Some(first) = self.table.rows.first() {
             spot = spot.toward(Dir::Down, row_key(first.id));
         }
         input::clickable(
@@ -227,7 +227,7 @@ impl Panel<'_> {
 
     pub(super) fn filters_button(&self, cx: &mut Context<MovieView>) -> Stateful<Div> {
         let mut spot = Spot::new(FILTERS).in_dialog(DIALOG);
-        if let Some(first) = self.table.all().next() {
+        if let Some(first) = self.table.rows.first() {
             spot = spot.toward(Dir::Down, row_key(first.id));
         }
         input::clickable(

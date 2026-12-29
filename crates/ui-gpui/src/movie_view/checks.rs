@@ -4,7 +4,7 @@
 use super::MovieView;
 use crate::player::view::PlayerView;
 use crate::screens::library::{Languages, TestCount, TestSources};
-use crate::screens::sources::{self, StreamsState};
+use crate::screens::sources::{self, Order, StreamsState};
 use crate::torrent_panel::{Engine, category};
 use application::{
     SourceLanguages, SourceProbe, SourceTab, TorrentError, Torrents, Track, TrackInfo, Tracks,
@@ -13,7 +13,7 @@ use application::{
 use domain::{Language, Stream, StreamSource, TorrentFile};
 use futures::channel::oneshot;
 use gpui::{App, ClickEvent, Context, Entity, Task};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -23,6 +23,8 @@ use std::time::{Duration, Instant};
 const AT_ONCE: usize = 5;
 /// Cuántas se comprueban solas al abrir las fuentes (CA-65.1).
 const AUTOMATIC: usize = 5;
+/// Con cuántos torrents se intenta como mucho, si no se piden más (CA-158.1).
+const ATTEMPTS: usize = 40;
 /// Cuántos enlaces directos se comprueban siempre (CA-152.1).
 const DIRECT: usize = 20;
 
@@ -181,11 +183,75 @@ pub(crate) struct Checks {
     pub(crate) probes: HashMap<LinkKey, SourceProbe>,
     link_queue: VecDeque<StreamSource>,
     link_running: HashMap<LinkKey, Job>,
-    /// Las que se prueban solas y los idiomas con que se eligieron.
-    first: Option<(SourceTab, Vec<StreamSource>)>,
+    /// Las que se prueban solas.
+    plan: Option<Plan>,
+}
+
+/// De qué depende qué se prueba: idiomas, calidades y orden (CA-158.5).
+type PlanKey = (SourceTab, Vec<u16>, Order);
+
+/// Las fuentes que se prueban solas, elegidas para una lista (AD-211).
+struct Plan {
+    key: PlanKey,
+    /// En el orden en que se prueban, sin repetir.
+    sources: Vec<(LinkKey, StreamSource)>,
+    /// Las que ya se habían probado con otra lista: no gastan intentos.
+    before: HashSet<LinkKey>,
+    /// Las que este equipo no pudo probar: no se insiste.
+    skipped: HashSet<LinkKey>,
+    /// Cuántas deben responder. Al descargar, sin contar las HLS (CA-140.6).
+    wanted: usize,
+    /// Con cuántos torrents se intenta como mucho en esta tanda.
+    attempts: usize,
+    download: bool,
+    /// Cuántos enlaces directos se comprueban.
+    direct: usize,
+    /// Los torrents se pueden probar.
+    torrents: bool,
+}
+
+impl Plan {
+    fn new(
+        key: PlanKey,
+        sources: Vec<StreamSource>,
+        tested: impl Iterator<Item = LinkKey>,
+    ) -> Self {
+        let mut seen = HashSet::new();
+        let sources = (sources.into_iter())
+            .map(|source| (LinkKey::from(&source), source))
+            .filter(|(key, _)| seen.insert(key.clone()))
+            .collect();
+        Self {
+            key,
+            sources,
+            before: tested.collect(),
+            skipped: HashSet::new(),
+            wanted: 0,
+            attempts: ATTEMPTS,
+            download: false,
+            direct: DIRECT,
+            torrents: false,
+        }
+    }
 }
 
 impl Checks {
+    /// Con un plan que busca una respuesta y puede probar torrents.
+    #[cfg(test)]
+    pub(super) fn for_test(sources: Vec<StreamSource>) -> Self {
+        let mut plan = Plan::new(
+            (SourceTab::All, Vec::new(), Order::Default),
+            sources,
+            std::iter::empty(),
+        );
+        plan.wanted = 1;
+        plan.torrents = true;
+        Self {
+            plan: Some(plan),
+            ..Self::default()
+        }
+    }
+
     fn cancel(&mut self) {
         self.cancel_torrents();
         self.cancel_links(|_| true);
@@ -195,8 +261,133 @@ impl Checks {
     fn cancel_torrents(&mut self) {
         self.queue.clear();
         self.running.clear();
+        // Con el motor otra vez encendido se vuelven a intentar; hasta entonces no faltan.
+        if let Some(plan) = &mut self.plan {
+            plan.torrents = false;
+            plan.skipped.clear();
+        }
         self.states.retain(|_, check| *check != Check::Checking);
         self.cancel_links(|key| matches!(key, LinkKey::File(_)));
+    }
+
+    /// Lo que falta del plan: los enlaces directos y los torrents que se pueden probar, cuántos
+    /// torrents más caben y cuántos a la vez.
+    fn left(&self) -> (Vec<&StreamSource>, Vec<&StreamSource>, usize, usize) {
+        let Some(plan) = &self.plan else {
+            return Default::default();
+        };
+        let direct = |key: &LinkKey| matches!(key, LinkKey::Url(_));
+        let fresh = |key: &LinkKey| !self.links.contains_key(key) && !plan.skipped.contains(key);
+        let alive = self.alive(plan);
+        let (mut testing, mut tried, mut failed) = (0, 0, false);
+        for (key, _) in &plan.sources {
+            let link = self.links.get(key);
+            if !direct(key) {
+                testing += usize::from(matches!(link, Some(Link::Testing { .. })));
+                let spent = link.is_some() || plan.skipped.contains(key);
+                tried += usize::from(spent && !plan.before.contains(key));
+                failed |= link.is_some_and(|link| link.failed());
+            }
+        }
+        let urls = (plan.sources.iter())
+            .filter(|(key, _)| direct(key))
+            .take(plan.direct)
+            .filter(|(key, _)| fresh(key))
+            .map(|(_, source)| source)
+            .collect();
+        let missing = plan.wanted.saturating_sub(alive);
+        // Si alguna falló se prueban de más, para no esperar a las muertas de una en una.
+        let at_once = if failed {
+            AT_ONCE
+        } else {
+            AT_ONCE.min(missing)
+        };
+        let attempts = match missing {
+            0 => 0,
+            _ => plan.attempts.saturating_sub(tried),
+        };
+        let torrents = (plan.sources.iter())
+            .filter(|(key, _)| plan.torrents && !direct(key) && fresh(key))
+            .map(|(_, source)| source)
+            .collect();
+        (urls, torrents, attempts, at_once.saturating_sub(testing))
+    }
+
+    /// Las que toca probar ya para que respondan las pedidas (CA-158.1). Los enlaces directos no
+    /// gastan intentos (CA-158.2).
+    pub(super) fn next(&self) -> Vec<StreamSource> {
+        let (urls, torrents, attempts, room) = self.left();
+        // Un torrent no espera turno: al quedar sitio puede que ya no haga falta (CA-158.1).
+        let testing = |link: &&Link| matches!(link, Link::Testing { .. });
+        let busy = self.links.values().filter(testing).count() + urls.len();
+        let room = room.min(AT_ONCE.saturating_sub(busy));
+        let torrents = torrents.into_iter().take(attempts.min(room));
+        urls.into_iter().chain(torrents).cloned().collect()
+    }
+
+    /// Cuántas quedan por probar como mucho en esta tanda, contando las que están en curso.
+    pub(crate) fn pending(&self) -> usize {
+        let testing = |link: &&Link| matches!(link, Link::Testing { .. });
+        let (urls, torrents, attempts, _) = self.left();
+        self.links.values().filter(testing).count() + urls.len() + torrents.len().min(attempts)
+    }
+
+    /// Las siguientes en probarse, tantas como respuestas falten (CA-158.8).
+    pub(crate) fn upcoming(&self) -> HashSet<LinkKey> {
+        let (urls, torrents, attempts, _) = self.left();
+        let testing = |link: &&Link| matches!(link, Link::Testing { .. });
+        let testing = self.links.values().filter(testing).count();
+        let missing = self.answers().map_or(0, |(of, wanted)| wanted - of);
+        let missing = missing.saturating_sub(testing);
+        let torrents = torrents.into_iter().take(attempts.min(missing));
+        (urls.into_iter().chain(torrents))
+            .map(LinkKey::from)
+            .collect()
+    }
+
+    /// Cuántas de las pedidas respondieron ya, y cuántas se piden (CA-158.9). Sin probar
+    /// torrents no se busca un número.
+    pub(crate) fn answers(&self) -> Option<(usize, usize)> {
+        let plan = self.plan.as_ref().filter(|plan| plan.torrents)?;
+        Some((self.alive(plan).min(plan.wanted), plan.wanted))
+    }
+
+    /// Las de la lista que respondieron; al descargar, sin las HLS.
+    fn alive(&self, plan: &Plan) -> usize {
+        (plan.sources.iter())
+            .filter(|(key, _)| {
+                let hls = plan.download && self.probes.get(key).is_some_and(|probe| probe.hls);
+                matches!(self.links.get(key), Some(Link::Alive(_))) && !hls
+            })
+            .count()
+    }
+
+    /// Si con otra tanda se probaría algo más de esta lista.
+    pub(crate) fn more_left(&self) -> bool {
+        (self.plan.iter()).any(|plan| {
+            (plan.sources.iter()).any(|(key, _)| {
+                let testable = plan.torrents || matches!(key, LinkKey::Url(_));
+                testable && !self.links.contains_key(key)
+            })
+        })
+    }
+
+    /// Empieza otra tanda con la misma lista: `more` respuestas más (CA-160.5).
+    pub(super) fn another_batch(&mut self, more: usize) {
+        let alive = self.plan.as_ref().map_or(0, |plan| self.alive(plan));
+        let Some(plan) = &mut self.plan else {
+            return;
+        };
+        plan.wanted = alive + more;
+        plan.before = self.links.keys().cloned().collect();
+        plan.skipped.clear();
+        plan.attempts = ATTEMPTS.max(more);
+        // Hasta incluir otros tantos sin probar, aunque los primeros de la lista ya lo estén.
+        let urls = plan.sources.iter().map(|(key, _)| key);
+        let urls = urls.filter(|key| matches!(key, LinkKey::Url(_)));
+        let fresh = |(_, key): &(usize, &LinkKey)| !self.links.contains_key(*key);
+        let last = urls.enumerate().filter(fresh).take(DIRECT).last();
+        plan.direct = last.map_or(plan.direct, |(at, _)| plan.direct.max(at + 1));
     }
 
     fn cancel_links(&mut self, which: impl Fn(&LinkKey) -> bool) {
@@ -303,49 +494,49 @@ impl MovieView {
         }
     }
 
-    /// Prueba las primeras de la lista, tal como la dejan los filtros, con todas las respuestas ya
-    /// recibidas (CA-122.2). Las de torrent, solo con el motor encendido.
+    /// Prueba fuentes de la lista, tal como la dejan los filtros, hasta que respondan las pedidas,
+    /// con todas las respuestas de los addons ya recibidas (HU-158). Se llama también con cada
+    /// resultado. Las de torrent, solo con el motor encendido. Para descargar se prueban aunque
+    /// el ajuste esté apagado (CA-160.5).
     pub(super) fn auto_test(&mut self, cx: &mut Context<Self>) {
-        if self.download.is_some() {
-            return self.test_downloads(cx);
-        }
         if !self.sources_open || self.filtering.is_some() || !self.unanswered.is_empty() {
             return;
         }
-        let key = self.table_key(cx);
-        let tab = key.tab.clone();
-        if !matches!(self.streams, StreamsState::Ready(_)) {
+        let table = self.table_key(cx);
+        let download = self.download.is_some();
+        let StreamsState::Ready(found) = &mut self.streams else {
             return;
-        }
-        if self.checks.first.as_ref().is_none_or(|(of, _)| *of != tab) {
+        };
+        let wanted = TestCount::get(cx) as usize;
+        let key = (table.tab.clone(), table.qualities.clone(), table.order);
+        if self.checks.plan.as_ref().is_none_or(|plan| plan.key != key) {
+            let sources = found.candidates(&table, &self.checks);
             // Las que esperaban turno eran de la lista anterior.
             let running: Vec<_> = self.checks.link_running.keys().cloned().collect();
             self.checks.cancel_links(|key| !running.contains(key));
             self.streams.forget();
-            let StreamsState::Ready(found) = &mut self.streams else {
-                return;
-            };
-            let table = found.table(key, &self.checks);
-            // Con la prueba apagada, solo los enlaces directos (AD-203).
-            let count = if TestSources::on(cx) {
-                TestCount::get(cx) as usize
-            } else {
-                0
-            };
-            let mut direct = 0;
-            let first = (table.all().enumerate())
-                .filter(|(at, source)| {
-                    let url = matches!(source.stream.source, StreamSource::Url(_));
-                    direct += usize::from(url);
-                    *at < count || (url && direct <= DIRECT)
-                })
-                .map(|(_, source)| source.stream.source.clone())
-                .collect();
-            self.checks.first = Some((tab, first));
+            let tested = self.checks.links.keys().cloned();
+            let mut plan = Plan::new(key, sources, tested);
+            plan.download = download;
+            plan.wanted = wanted;
+            plan.attempts = ATTEMPTS.max(wanted);
+            self.checks.plan = Some(plan);
         }
-        let first = self.checks.first.iter().flat_map(|(_, first)| first);
-        for source in first.cloned().collect::<Vec<_>>() {
-            if !self.checks.links.contains_key(&(&source).into()) {
+        let torrents = self.torrents_on(cx).is_some() && (download || TestSources::on(cx));
+        if let Some(plan) = &mut self.checks.plan {
+            plan.torrents = torrents;
+            if !download {
+                plan.wanted = wanted;
+                plan.attempts = ATTEMPTS.max(wanted);
+            }
+        }
+        // Cada vuelta deja sus fuentes probándose u omitidas, así que termina.
+        loop {
+            let next = self.checks.next();
+            if next.is_empty() {
+                break;
+            }
+            for source in next {
                 self.test(source, cx);
             }
         }
@@ -359,6 +550,9 @@ impl MovieView {
             StreamSource::Url(_) => self.service.is_ok(),
         };
         let key = LinkKey::from(&source);
+        if !possible && let Some(plan) = &mut self.checks.plan {
+            plan.skipped.insert(key.clone());
+        }
         let before = self.checks.links.get(&key);
         if !possible || matches!(before, Some(Link::Testing { .. })) {
             return;
@@ -435,10 +629,24 @@ impl MovieView {
                 Some(Link::Alive(after))
             }
             Tested::Silent => Some(Link::Silent),
-            Tested::Untested => before.and_then(Link::cancelled),
+            Tested::Untested => {
+                if let Some(plan) = &mut self.checks.plan {
+                    plan.skipped.insert(key.clone());
+                }
+                before.and_then(Link::cancelled)
+            }
         };
         self.checks.links.extend(link.map(|link| (key, link)));
         self.streams.forget();
+        // La propuesta de una descarga se elige con cada respuesta: antes de pintar pueden llegar
+        // dos (CA-160.6).
+        if self.download.is_some() {
+            let table = self.table_key(cx);
+            if let StreamsState::Ready(found) = &mut self.streams {
+                found.table(table, &self.checks);
+            }
+        }
+        self.auto_check(cx);
         self.pump(cx);
         cx.notify();
     }
@@ -455,6 +663,11 @@ impl MovieView {
             return;
         };
         if !self.sources_open || !self.unanswered.is_empty() || !Languages::on(cx) {
+            return;
+        }
+        // Mientras se prueban fuentes no se sabe a cuáles les tocará (CA-122.6).
+        let testing = |link: &Link| matches!(link, Link::Testing { .. });
+        if TestSources::on(cx) && self.checks.links.values().any(testing) {
             return;
         }
         if !self

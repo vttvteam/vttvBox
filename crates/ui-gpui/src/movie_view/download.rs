@@ -4,7 +4,7 @@
 use super::checks::LinkKey;
 use super::{MovieView, Step as Next, Switch, Watch};
 use crate::input::{self, Spot, actions::GoBack};
-use crate::screens::library::ActiveLibrary;
+use crate::screens::library::{ActiveLibrary, TestCount};
 use crate::screens::sources::{StreamsState, video_size};
 use crate::theme;
 use crate::widgets::button::{button, icon_button, plain_button};
@@ -14,17 +14,13 @@ use application::{
     DownloadError, DownloadState, DownloadedEpisode, Extras, ManageDownloads, ManageStorage,
     NewDownload, SavedTitle,
 };
-use domain::{Episode, Stream, StreamSource, Title};
+use domain::{Episode, Stream, Title};
 use gpui::{
     AnyElement, App, Context, Div, FontWeight, Global, Image, PathPromptOptions, Window, div,
     prelude::*,
 };
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
-
-/// Cuántas se prueban al abrir y con cada «Probar más» (CA-140.3, CA-140.4).
-const BATCH: usize = 20;
 
 /// Las carpetas de la aplicación, para saber cuánto espacio queda.
 pub(crate) struct Disk(pub ManageStorage);
@@ -121,8 +117,6 @@ enum Step {
 /// Lo del panel mientras se elige qué descargar.
 #[derive(Clone, Copy)]
 pub(crate) struct Download {
-    /// Cuántas fuentes se prueban.
-    limit: usize,
     /// Espacio libre al abrir el panel, en bytes.
     pub free: Option<u64>,
 }
@@ -130,7 +124,6 @@ pub(crate) struct Download {
 impl Download {
     fn new(cx: &App) -> Self {
         Self {
-            limit: BATCH,
             free: cx.try_global::<Disk>().and_then(|disk| disk.0.free_space()),
         }
     }
@@ -143,38 +136,19 @@ impl MovieView {
         self.show_sources(cx);
     }
 
-    /// Prueba otra tanda.
+    /// Prueba otra tanda (CA-160.5).
     pub(crate) fn test_more(&mut self, cx: &mut Context<Self>) {
-        if let Some(download) = &mut self.download {
-            download.limit += BATCH;
-        }
+        self.checks.another_batch(TestCount::get(cx) as usize);
+        self.streams.forget();
         // El botón desaparece mientras se prueban.
         input::refocus("sources/close", cx);
-        self.test_downloads(cx);
+        self.auto_test(cx);
         cx.notify();
     }
 
-    /// Prueba las primeras que falten, sin contar las que ahora no se pueden probar.
-    pub(super) fn test_downloads(&mut self, cx: &mut Context<Self>) {
-        let (Some(download), StreamsState::Ready(found)) = (self.download, &self.streams) else {
-            return;
-        };
-        if !self.sources_open || !self.unanswered.is_empty() {
-            return;
-        }
-        let engine_on = self.torrents_on(cx).is_some();
-        let mut seen = HashSet::new();
-        let wanted: Vec<_> = (found.report.streams())
-            .map(|stream| &stream.source)
-            .filter(|source| engine_on || matches!(source, StreamSource::Url(_)))
-            .filter(|source| seen.insert(LinkKey::from(*source)))
-            .take(download.limit)
-            .filter(|source| !self.checks.links.contains_key(&(*source).into()))
-            .cloned()
-            .collect();
-        for source in wanted {
-            self.test(source, cx);
-        }
+    /// Pide encender el motor sin elegir ninguna fuente, con el aviso de siempre (CA-140.7).
+    pub(crate) fn ask_engine(&mut self, cx: &mut Context<Self>) {
+        self.torrents.update(cx, |panel, cx| panel.ask(cx));
     }
 
     /// La persona eligió una fila: se reproduce o, en el panel de descargas, se guarda.

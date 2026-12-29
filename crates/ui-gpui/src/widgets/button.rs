@@ -18,7 +18,7 @@ pub(crate) const RING_ROOM: f32 = 5.;
 const GROUP: &str = "pill";
 
 /// Triángulo de reproducir, pintado como máscara con el color del texto.
-const PLAY: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="white"><path d="M6 3l15 9-15 9z"/></svg>"#;
+pub(crate) const PLAY: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="white"><path d="M6 3l15 9-15 9z"/></svg>"#;
 
 /// Acción principal: píldora marfil con texto oscuro e icono de reproducir. Se envuelve en
 /// `input::clickable` como cualquier botón.

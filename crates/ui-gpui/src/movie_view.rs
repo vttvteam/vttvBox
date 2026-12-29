@@ -628,7 +628,11 @@ impl MovieView {
             None => None,
         };
         self.title_language = held.flatten();
-        self.tab = ActiveLibrary::source_prefs(cx).tab;
+        // Al descargar se empieza con todos los idiomas (CA-160.2).
+        self.tab = match self.download {
+            Some(_) => Some(SourceTab::All),
+            None => ActiveLibrary::source_prefs(cx).tab,
+        };
         // Solo aquí: al volver del reproductor a la lista, las filas no cambian de sitio.
         let own = self.saved().ok().flatten().and_then(|entry| entry.source);
         self.last_source = own
@@ -761,22 +765,27 @@ impl MovieView {
             original: self.title_language,
             subtitles: self.subtitles,
             languages,
-            last: self.last_source.clone(),
+            last: self.last_source.clone().filter(|_| self.download.is_none()),
+            preferred: self.preferred(cx),
             discard: DiscardSilent::on(cx),
-            by_speed: TestSources::on(cx) && self.order == sources::Order::Default,
+            by_speed: (TestSources::on(cx) || self.download.is_some())
+                && self.order == sources::Order::Default,
             download: self.download.map(|_| self.torrents_on(cx).is_some()),
-            qualities: if self.download.is_none() {
-                self.qualities.clone()
-            } else {
-                Vec::new()
-            },
-            order: if self.download.is_none() {
-                self.order
-            } else {
-                sources::Order::Default
-            },
+            qualities: self.qualities.clone(),
+            order: self.order,
             searching: !self.unanswered.is_empty(),
         }
+    }
+
+    /// Los que van primero al descargar: los de «Elegir fuente» y el audio del perfil (CA-160.2).
+    fn preferred(&self, cx: &gpui::App) -> Vec<Language> {
+        if self.download.is_none() || !Languages::on(cx) {
+            return Vec::new();
+        }
+        let saved = ActiveLibrary::source_prefs(cx).shown(self.language);
+        (saved.languages().iter().copied())
+            .chain(self.language)
+            .collect()
     }
 
     /// Los idiomas que se ven: los guardados o el del audio del perfil.
@@ -885,7 +894,8 @@ impl MovieView {
         if shown != draft.tab || draft.languages_changed {
             self.tab = Some(draft.tab);
         }
-        if draft.languages_changed {
+        // Los de una descarga rigen solo hasta cerrarla (CA-160.3).
+        if draft.languages_changed && self.download.is_none() {
             let tab = self.tab.clone();
             ActiveLibrary::set_source_prefs(SourcePrefs { tab }, cx);
         }
@@ -921,6 +931,7 @@ impl MovieView {
         self.tab = Some(SourceTab::All);
         self.listing.reorder(cx.background_executor().now());
         self.streams_scroll.set_offset(Default::default());
+        self.auto_test(cx);
         cx.notify();
     }
 
@@ -1958,7 +1969,7 @@ impl Render for MovieView {
         };
         let key = self.table_key(cx);
         let (languages, tab, profile) = (key.languages, key.tab.clone(), key.profile);
-        let (qualities, order) = (key.qualities.clone(), key.order);
+        let (qualities, order, download) = (key.qualities.clone(), key.order, key.download);
         let searching = !self.unanswered.is_empty();
         let (table, answered) = match &mut self.streams {
             StreamsState::Ready(found) if self.sources_open => {
@@ -1976,22 +1987,21 @@ impl Render for MovieView {
         let near = profile.unwrap_or(Language::Spanish);
         new.sort_by_key(|&language| near.distance(&[language]));
         self.tabs.append(&mut new);
-        let tabs = if languages && self.download.is_none() {
+        let tabs = if languages {
             sources::tabs(profile, &self.tabs, &tab, &table)
         } else {
             Vec::new()
         };
-        let notice = self.download.is_none() && table.none_in(&tab, searching);
+        let notice = table.none_in(&tab, searching);
         let matches = match (&mut self.streams, &self.filtering) {
-            (StreamsState::Ready(found), Some(draft)) => found.matching(draft, &self.checks),
+            (StreamsState::Ready(found), Some(draft)) => {
+                found.matching(draft, download, &self.checks)
+            }
             _ => 0,
         };
         let anchor = match &self.streams {
             StreamsState::Ready(_) if self.sources_open => self.listing.sync(
-                (
-                    table.card.as_ref().map(|(_, source)| source.id),
-                    table.rows.iter().map(|source| source.id).collect(),
-                ),
+                table.rows.iter().map(|source| source.id).collect(),
                 (table.slots(notice), notice, table.failed()),
                 &self.streams_scroll,
                 self.filtering.is_some(),
@@ -2001,8 +2011,8 @@ impl Render for MovieView {
             _ => None,
         };
         let engine_on = *self.torrents.read(cx).engine() == Engine::On;
-        let mut focused = None;
-        for source in table.all() {
+        let (mut focused, mut on_button) = (None, false);
+        for source in &table.rows {
             let id = source.id;
             if input::is_focused(&sources::row_key(id), window, cx) {
                 focused = Some(id);
@@ -2011,6 +2021,8 @@ impl Render for MovieView {
                 // Si el resultado quitó el botón enfocado, el foco va a su fila.
                 if !source.has_button(engine_on) {
                     input::refocus(sources::row_key(id), cx);
+                } else {
+                    on_button = true;
                 }
             }
         }
@@ -2033,10 +2045,12 @@ impl Render for MovieView {
                 touched: self.listing.touched(),
                 engine: self.torrents.read(cx).engine().clone(),
                 focused,
+                on_button,
                 pointed: self.listing.pointed(),
                 waiting: self.waiting.is_some(),
                 error: self.message.as_deref(),
                 download: self.download,
+                batch: self.batch.is_some(),
                 answered,
                 qualities,
                 order,

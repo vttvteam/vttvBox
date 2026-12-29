@@ -98,7 +98,7 @@ impl DiscardSilent {
     }
 }
 
-/// Cuántas fuentes se prueban solas (CA-122.10).
+/// Cuántas fuentes deben responder al probarlas solas (CA-122.10 y CA-158.1).
 pub(crate) struct TestCount(pub u32);
 
 impl Global for TestCount {}

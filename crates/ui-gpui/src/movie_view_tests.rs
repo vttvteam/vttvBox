@@ -456,9 +456,55 @@ fn the_list_cannot_be_scrolled_past_its_last_row(cx: &mut TestAppContext) {
     assert!(last.bottom() > list.top() && last.top() < list.bottom());
 }
 
-/// CA-147.6: la tarjeta y cinco filas sin desplazar.
+/// Fila que lleva el icono de la señalada.
+fn lit(cx: &mut VisualTestContext) -> Option<usize> {
+    let mark = cx.debug_bounds("sources-lit")?.center();
+    (0..9).find(|n| {
+        cx.debug_bounds(format!("source-0-{n}").leak())
+            .is_some_and(|row| row.contains(&mark))
+    })
+}
+
+/// CA-161.1 y CA-161.2: con teclado se señala la enfocada; con ratón, la propuesta aunque el foco
+/// esté en los filtros.
 #[gpui::test]
-fn the_card_and_five_rows_fit_at_1280_by_720(cx: &mut TestAppContext) {
+fn the_lit_row_is_the_one_enter_plays(cx: &mut TestAppContext) {
+    let (page, cx, _) = movie_page(cx);
+    cx.simulate_keystrokes("enter");
+    update_sources(&page, ready(copies(torrent_stream(), 3)), cx);
+    focus_is("sources/row/0-0", cx);
+    assert_eq!(lit(cx), Some(0));
+    cx.simulate_keystrokes("down");
+    focus_is("sources/row/0-1", cx);
+    assert_eq!(lit(cx), Some(1));
+    cx.simulate_keystrokes("up up");
+    focus_is(sources::FILTERS, cx);
+    assert_eq!(lit(cx), None, "Enter abriría los filtros");
+    // El primer movimiento solo dice dónde estaba el ratón.
+    for x in [1., 2.] {
+        cx.simulate_mouse_move(point(px(x), px(1.)), None, Modifiers::default());
+    }
+    cx.run_until_parked();
+    assert_eq!(lit(cx), Some(0));
+}
+
+/// CA-161.5: con el motor apagado se puede activar sin elegir ninguna fuente.
+#[gpui::test]
+fn the_engine_can_be_turned_on_above_the_table(cx: &mut TestAppContext) {
+    let (page, cx, _) = movie_page(cx);
+    click(sources::TRIGGER, cx);
+    let direct = stream(StreamSource::Url("http://127.0.0.1/a.mkv".into()));
+    update_sources(&page, ready(vec![direct]), cx);
+    assert!(cx.debug_bounds("sources-engine-off").is_none());
+    update_sources(&page, ready(copies(torrent_stream(), 2)), cx);
+    assert!(cx.debug_bounds("sources-engine-off").is_some());
+    click("sources/engine", cx);
+    cx.update(|_, cx| assert_eq!(input::top_dialog(cx), Some(torrent_panel::DIALOG)));
+}
+
+/// CA-161.8: seis filas sin desplazar.
+#[gpui::test]
+fn six_rows_fit_at_1280_by_720(cx: &mut TestAppContext) {
     let (page, cx, _) = movie_page(cx);
     cx.simulate_resize(gpui::size(px(1280.), px(720.)));
     cx.simulate_keystrokes("enter");
@@ -471,15 +517,19 @@ fn the_card_and_five_rows_fit_at_1280_by_720(cx: &mut TestAppContext) {
         cx.debug_bounds("sources-panel").unwrap().size.height,
         px(720.)
     );
-    for n in 1..6 {
-        assert!(cx.debug_bounds(format!("source-0-{n}").leak()).is_some());
+    let list = cx.debug_bounds("sources-list").unwrap();
+    for n in 0..6 {
+        let row = cx.debug_bounds(format!("source-0-{n}").leak()).unwrap();
+        assert!(
+            row.top() >= list.top() && row.bottom() <= list.bottom(),
+            "{n}: {row:?} {list:?}"
+        );
     }
-    let fifth = cx.debug_bounds("source-0-5").unwrap();
-    let detail = cx.debug_bounds("sources-detail").unwrap();
+    // Queda lista por debajo: su borde se difumina.
+    assert!(cx.debug_bounds("list-more").is_some());
     let panel = cx.debug_bounds("sources-panel").unwrap();
     assert_eq!(panel.size.width, px(520.));
-    assert!(cx.debug_bounds("sources-card").is_some());
-    assert!(fifth.bottom() <= detail.top(), "{fifth:?} {detail:?}");
+    assert!(cx.debug_bounds("sources-lit").is_some());
 }
 
 /// Filas enteras con idioma, en el peor caso: pie del mando y aviso de que ninguna fuente lo
@@ -512,9 +562,7 @@ fn rows_with_a_language(
     assert_eq!(panel.size.height, px(height));
     assert!(cx.debug_bounds("sources-no-language").is_some());
     let list = cx.debug_bounds("sources-list").unwrap();
-    // La de la tarjeta está siempre a la vista; las demás, si caben enteras en la lista.
-    assert!(cx.debug_bounds("sources-card").is_some());
-    1 + (1..9)
+    (0..9)
         .filter_map(|n| cx.debug_bounds(format!("source-0-{n}").leak()))
         .filter(|row| row.top() >= list.top() && row.bottom() <= list.bottom())
         .count()
@@ -1237,8 +1285,8 @@ fn the_profile_tab_shows_with_nothing_and_says_so_once_all_answered(cx: &mut Tes
     assert!(cx.debug_bounds("sources-more").is_none());
     above("sources-no-language", "source-0-2", cx);
     above("sources-unknown", "source-0-2", cx);
-    // Arriba del todo no hay desplazamiento que compense: la tarjeta se lleva una fila y la
-    // enfocada sube como mucho ese alto (AD-199).
+    // Arriba del todo no hay desplazamiento que compense: la
+    // enfocada se mueve como mucho una fila.
     let moved = row.top() - cx.debug_bounds("source-0-2").unwrap().top();
     assert!(moved >= px(0.) && moved <= row.size.height, "{moved:?}");
     focus_is("sources/row/0-2", cx);
@@ -1311,7 +1359,6 @@ fn the_fullest_row_fits(cx: &mut TestAppContext, engine_on: bool) {
         url: "http://127.0.0.1/prueba.srt".into(),
         lang: "spa".into(),
     });
-    // La primera va a la tarjeta: la segunda es la fila.
     update_sources(&page, ready(copies(full, 2)), cx);
     let row = cx.debug_bounds("source-0-1").unwrap();
     assert_eq!(row.size.height, px(55.));
@@ -1596,7 +1643,7 @@ fn the_last_source_used_respects_the_languages_and_the_dead_torrents(cx: &mut Te
     let movie = page.read_with(cx, |page, _| page.movie.clone());
     for (last, marked, first) in [
         ("👤 5 Sin decir", true, "source-0-1"),
-        // Sin semillas no sube a la tarjeta: lo dice el pie al estar en ella (AD-200).
+        // Sin semillas no se propone: lo dice el pie al estar en ella (AD-200).
         ("👤 0 Sin decir", false, "source-0-0"),
         ("👤 5 English", false, "source-0-0"),
     ] {
@@ -1743,7 +1790,7 @@ fn sources_can_be_ordered_by_seeds_or_size(cx: &mut TestAppContext) {
         "Sin datos",
     ];
     update_sources(&page, ready(found.map(seeded).into()), cx);
-    // De arriba abajo; la primera es la de la tarjeta.
+    // De arriba abajo; la primera es la propuesta.
     let order = |cx: &mut VisualTestContext| {
         let mut rows: Vec<_> = (0..4)
             .map(|n| {

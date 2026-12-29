@@ -138,8 +138,9 @@ impl AddonsPanel {
             .gap_3()
             .child(
                 label(
-                    "Fuentes que se prueban",
-                    "De 1 a 99. Cuantas más, más tarda y más datos gasta.",
+                    "Fuentes que deben responder",
+                    "De 1 a 99. Se prueban fuentes hasta que respondan estas, con 40 torrents como \
+                     máximo, o los que indique este número si es mayor.",
                 )
                 .min_w(rems(15.)),
             )

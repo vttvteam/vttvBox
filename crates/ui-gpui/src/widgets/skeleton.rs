@@ -39,24 +39,27 @@ fn beat(cx: &mut App) -> Option<f32> {
     alpha(now - since)
 }
 
-fn shape(round: bool) -> Div {
+fn shape(round: bool, color: gpui::Rgba) -> Div {
     let paint = canvas(
         |_, _, _| {},
         move |bounds, (), window: &mut Window, cx: &mut App| {
             if !bounds.intersects(&window.content_mask().bounds) {
                 return;
             }
-            window.request_animation_frame();
-            let Some(alpha) = beat(cx) else { return };
+            let alpha = beat(cx);
+            // Con movimiento reducido se queda quieto en cuanto aparece.
+            let still = cx.reduce_motion();
+            if !still || alpha.is_none() {
+                window.request_animation_frame();
+            }
+            let Some(alpha) = alpha else { return };
+            let alpha = if still { 1. } else { alpha };
             let radius = if round {
                 bounds.size.height / 2.
             } else {
                 px(f32::from(window.rem_size()) * 0.375)
             };
-            let color = gpui::Rgba {
-                a: alpha,
-                ..theme::surface_2()
-            };
+            let color = gpui::Rgba { a: alpha, ..color };
             window.paint_quad(fill(bounds, color).corner_radii(radius));
         },
     )
@@ -69,17 +72,29 @@ fn shape(round: bool) -> Div {
 
 /// Bloque con las esquinas de las tarjetas; el tamaño lo pone quien lo usa.
 pub fn block() -> Div {
-    shape(false)
+    shape(false, theme::surface_2())
 }
 
 /// Bloque redondo: retratos, píldoras y botones.
 pub fn pill() -> Div {
-    shape(true)
+    shape(true, theme::surface_2())
 }
 
 /// Renglón de texto por venir.
 pub fn line(width: f32, height: f32) -> Div {
     block().w(rems(width)).h(rems(height))
+}
+
+/// Bloque sobre un panel, donde el de siempre no se distingue del fondo (CA-158.8).
+pub fn on_panel(width: f32, height: f32) -> Div {
+    shape(false, theme::border()).w(rems(width)).h(rems(height))
+}
+
+/// El mismo, sobre la fila señalada, que es marfil (CA-161.2).
+pub fn on_ivory(width: f32, height: f32) -> Div {
+    shape(false, theme::ivory_rest())
+        .w(rems(width))
+        .h(rems(height))
 }
 
 /// Alto de un renglón respecto a su letra: el que pone GPUI por defecto.

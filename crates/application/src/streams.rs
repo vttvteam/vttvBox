@@ -389,6 +389,12 @@ impl ReadSource {
 #[derive(Debug, Default)]
 pub struct ReadSources(Vec<ReadSource>);
 
+impl FromIterator<ReadSource> for ReadSources {
+    fn from_iter<I: IntoIterator<Item = ReadSource>>(sources: I) -> Self {
+        Self(sources.into_iter().collect())
+    }
+}
+
 /// Las fuentes de una pestaña, en dos grupos (CA-66.3 y 66.4).
 #[derive(Debug, Default)]
 pub struct TabSources<'a> {
