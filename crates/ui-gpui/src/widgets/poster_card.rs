@@ -135,6 +135,7 @@ fn render<V: 'static>(
     let name = SharedString::from(title.name.clone());
     const POSTER: &str = "download-poster";
     let is_download = download.is_some();
+    let keyboard = is_download && input::ring_visible(cx);
     let card = theme::pointer(div().id(id))
         .when(is_download, |card| card.group(POSTER))
         .role(gpui::accesskit::Role::Button)
@@ -171,8 +172,12 @@ fn render<V: 'static>(
                             .rounded_md()
                             .border(px(3.))
                             .border_color(gpui::transparent_black())
-                            .when(focused, |ring| ring.border_color(theme::ivory()))
-                            .group_hover(POSTER, |style| style.border_color(theme::ivory())),
+                            .when(keyboard && focused, |ring| {
+                                ring.border_color(theme::ivory())
+                            })
+                            .when(!keyboard, |ring| {
+                                ring.group_hover(POSTER, |style| style.border_color(theme::ivory()))
+                            }),
                     )
                 }),
         )

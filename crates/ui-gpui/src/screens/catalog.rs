@@ -781,10 +781,11 @@ impl CatalogView {
                 .flex()
                 .items_center(),
         };
-        let in_bar = input::focused(window, cx).is_some_and(|key| key.starts_with("shell/"));
+        let quiet = self.mode == DisplayMode::Television
+            && !input::is_focused(&self.destination.spot_key(), window, cx);
         strip.child(shell::topbar(
             self.destination,
-            self.mode == DisplayMode::Television && !in_bar,
+            quiet,
             &self.profile,
             cx,
             |this, to, _, cx| this.go(to, cx),
@@ -1190,8 +1191,7 @@ mod tests {
 
     use crate::screens::outage::TestDownloads;
 
-    fn install_downloads(entries: Vec<application::Download>, cx: &mut gpui::App) {
-        let store = Arc::new(TestDownloads(entries));
+    fn install_downloads(store: Arc<TestDownloads>, cx: &mut gpui::App) {
         let links = Arc::new(infra_addons::StremioAddons);
         let downloads = application::ManageDownloads::new(store, links).unwrap();
         cx.set_global(crate::movie_view::download::Downloads(downloads));
@@ -1205,7 +1205,7 @@ mod tests {
 
         cx.update(|cx| {
             cx.bind_keys(input::actions::bindings());
-            install_downloads(Vec::new(), cx);
+            install_downloads(Arc::new(TestDownloads::default()), cx);
         });
         let (view, cx) = cx.add_window_view(catalog(1));
         click("shell/library", cx);
@@ -1234,7 +1234,13 @@ mod tests {
                 cx.simulate_resize(gpui::size(px(1920.), px(1080.)));
             }
             view.update(cx, |view, cx| {
-                install_downloads(entries.clone(), cx);
+                install_downloads(
+                    Arc::new(TestDownloads {
+                        entries: entries.clone(),
+                        ..Default::default()
+                    }),
+                    cx,
+                );
                 if television {
                     view.television_for_test(cx);
                 }
@@ -1278,6 +1284,244 @@ mod tests {
     }
 
     #[gpui::test]
+    fn downloads_play_a_local_episode_and_delete_only_the_confirmed_file(cx: &mut TestAppContext) {
+        use crate::player::view::tests::{Call, FakePlayer};
+        use application::DownloadedEpisode;
+        use std::{fs, path::PathBuf};
+
+        struct TestDirectory(PathBuf);
+        impl Drop for TestDirectory {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let path = std::env::temp_dir().join(format!("vttvbox-episode-ui-{}", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        let directory = TestDirectory(path);
+        let entries = (2..=3)
+            .map(|id| {
+                let mut episode = TestDownloads::film();
+                episode.id = id;
+                episode.imdb = "tt2".into();
+                episode.title.kind = TitleKind::Series;
+                episode.episode = Some(DownloadedEpisode {
+                    season: 1,
+                    number: id as u16,
+                    name: format!("El faro {id}"),
+                });
+                episode.file = format!("{id}.mp4");
+                fs::write(directory.0.join(&episode.file), b"\0\0\0 ftyp-").unwrap();
+                episode
+            })
+            .collect();
+        let store = Arc::new(TestDownloads {
+            entries,
+            directory: Some(directory.0.clone()),
+            ..Default::default()
+        });
+        cx.update(|cx| {
+            cx.bind_keys(input::actions::bindings());
+            install_downloads(store.clone(), cx);
+        });
+        let (view, cx) = cx.add_window_view(catalog(1));
+        let player = Arc::new(FakePlayer::default());
+        view.update(cx, |view, _| view.player = Ok(player.clone()));
+        click("shell/library", cx);
+        click("library/downloads", cx);
+        click("library/downloads/tt2/poster", cx);
+        cx.update(|window, cx| input::focus_for_test("library/downloads/2/play", window, cx));
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(*store.calls.lock().unwrap(), [("open", 2)]);
+        assert!(player.calls.lock().unwrap().contains(&Call::Load));
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        store.calls.lock().unwrap().clear();
+
+        click("library/downloads/2/cancel", cx);
+        focused("collection-dialog/cancel", cx);
+        cx.simulate_keystrokes("enter");
+        assert!(store.calls.lock().unwrap().is_empty());
+        assert!(directory.0.join("2.mp4").is_file());
+        click("library/downloads/2/cancel", cx);
+        click("collection-dialog/submit", cx);
+        assert_eq!(*store.calls.lock().unwrap(), [("delete", 2)]);
+        assert!(!directory.0.join("2.mp4").exists());
+        assert!(directory.0.join("3.mp4").is_file());
+
+        click("library/downloads/3/cancel", cx);
+        click("collection-dialog/submit", cx);
+        cx.simulate_keystrokes("escape");
+        focused("library/downloads", cx);
+    }
+
+    #[gpui::test]
+    fn downloads_keep_the_total_visible_and_switch_the_poster_ring_with_input(
+        cx: &mut TestAppContext,
+    ) {
+        let entries = (1..=36)
+            .map(|id| {
+                let mut movie = TestDownloads::film();
+                movie.id = id;
+                movie.imdb = format!("tt{id}");
+                movie
+            })
+            .collect();
+        cx.update(|cx| {
+            cx.bind_keys(input::actions::bindings());
+            install_downloads(
+                Arc::new(TestDownloads {
+                    entries,
+                    ..Default::default()
+                }),
+                cx,
+            );
+        });
+        let (_, cx) = cx.add_window_view(catalog(1));
+        cx.simulate_resize(gpui::size(px(1024.), px(768.)));
+        click("shell/library", cx);
+        click("library/downloads", cx);
+        let total = cx.debug_bounds("downloads-total").unwrap();
+        let list = cx.debug_bounds("downloads-list").unwrap();
+        assert!(total.bottom() <= list.top());
+
+        let first = cx.debug_bounds("download-poster-1").unwrap();
+        let second = cx.debug_bounds("download-poster-2").unwrap();
+        let ring = |bounds: gpui::Bounds<gpui::Pixels>, cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, _| {
+                window.painted_quads().iter().any(|quad| {
+                    quad.border_color == theme::ivory().into()
+                        && bounds.scale(window.scale_factor()).intersects(&quad.bounds)
+                })
+            })
+        };
+        click("library/downloads/1/poster", cx);
+        cx.simulate_keystrokes("escape");
+        cx.simulate_mouse_move(first.center(), None, Modifiers::default());
+        assert!(ring(first, cx));
+        cx.simulate_keystrokes("right");
+        focused("library/downloads/2/poster", cx);
+        assert!(!ring(first, cx) && ring(second, cx));
+        cx.simulate_mouse_move(
+            first.center() + point(px(2.), px(0.)),
+            None,
+            Modifiers::default(),
+        );
+        assert!(ring(first, cx) && !ring(second, cx));
+
+        let before = cx.debug_bounds("download-poster-2").unwrap();
+        cx.simulate_keystrokes("down down down");
+        assert!(cx.debug_bounds("download-poster-2").unwrap().top() < before.top());
+        let key = cx.update(|window, cx| input::focused(window, cx).unwrap());
+        let center = cx.update(|_, cx| input::center_for_test(&key, cx));
+        assert!(list.contains(&center));
+        assert_eq!(cx.debug_bounds("downloads-total"), Some(total));
+    }
+
+    #[gpui::test]
+    fn download_details_recover_metadata_on_reopen(cx: &mut TestAppContext) {
+        use crate::screens::library::{ActiveLibrary, LibrarySession};
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        #[derive(Default)]
+        struct UnstableCatalog {
+            online: AtomicBool,
+            offline: std::sync::Mutex<Vec<&'static str>>,
+            recovered: std::sync::Mutex<Vec<&'static str>>,
+        }
+
+        impl UnstableCatalog {
+            fn request(&self, key: &'static str) -> Result<(), MetadataError> {
+                if self.online.load(Ordering::SeqCst) {
+                    self.recovered.lock().unwrap().push(key);
+                    Ok(())
+                } else {
+                    self.offline.lock().unwrap().push(key);
+                    Err(MetadataError::Offline("sin conexión".into()))
+                }
+            }
+        }
+
+        impl application::MetadataProvider for UnstableCatalog {
+            fn list(&self, _: TitleKind) -> Result<Vec<Title>, MetadataError> {
+                Ok(Vec::new())
+            }
+            fn imdb_id(&self, _: TitleKind, _: u64) -> Result<Option<String>, MetadataError> {
+                Ok(None)
+            }
+            fn poster(&self, _: &str) -> Result<Vec<u8>, MetadataError> {
+                self.request("miniatura")?;
+                Ok(white_jpeg())
+            }
+            fn details(
+                &self,
+                kind: TitleKind,
+                id: u64,
+            ) -> Result<domain::TitleDetails, MetadataError> {
+                self.request("película")?;
+                application::MetadataProvider::details(&Covers(Default::default()), kind, id)
+            }
+            fn episodes(&self, _: u64, season: u16) -> Result<Vec<domain::Episode>, MetadataError> {
+                self.request("temporada")?;
+                Ok(vec![domain::Episode {
+                    season,
+                    number: 1,
+                    name: "La señal".into(),
+                    runtime_minutes: Some(42),
+                    thumbnail: Some("miniatura".into()),
+                    aired: true,
+                }])
+            }
+        }
+
+        let mut episode = TestDownloads::film();
+        episode.id = 2;
+        episode.imdb = "tt2".into();
+        episode.title.id = 2;
+        episode.title.kind = TitleKind::Series;
+        episode.episode = Some(application::DownloadedEpisode {
+            season: 1,
+            number: 1,
+            name: "La señal".into(),
+        });
+        let provider = Arc::new(UnstableCatalog::default());
+        cx.update(|cx| {
+            cx.bind_keys(input::actions::bindings());
+            install_downloads(
+                Arc::new(TestDownloads {
+                    entries: vec![TestDownloads::film(), episode],
+                    ..Default::default()
+                }),
+                cx,
+            );
+            cx.set_global(ActiveLibrary(Some(LibrarySession {
+                profile: domain::ProfileId(1),
+                preferences: Default::default(),
+                service: Err("sin listas".into()),
+                collections: Err("sin colecciones".into()),
+                catalog: Some(BrowseCatalog::new(provider.clone())),
+                settings: None,
+            })));
+        });
+        let (_, cx) = cx.add_window_view(catalog(1));
+        click("shell/library", cx);
+        click("library/downloads", cx);
+        click("library/downloads/tt2/poster", cx);
+        cx.run_until_parked();
+        assert_eq!(*provider.offline.lock().unwrap(), ["película", "temporada"]);
+        provider.online.store(true, Ordering::SeqCst);
+        cx.simulate_keystrokes("escape");
+        click("library/downloads/tt2/poster", cx);
+        cx.run_until_parked();
+        let mut recovered = provider.recovered.lock().unwrap().clone();
+        recovered.sort_unstable();
+        assert_eq!(recovered, ["miniatura", "película", "temporada"]);
+        cx.simulate_keystrokes("escape");
+        click("library/downloads/tt2/poster", cx);
+        assert_eq!(provider.recovered.lock().unwrap().len(), 3);
+    }
+
+    #[gpui::test]
     fn offline_the_library_is_one_step_away(cx: &mut TestAppContext) {
         cx.update(|cx| cx.bind_keys(input::actions::bindings()));
         let (view, cx) = cx.add_window_view(catalog(0));
@@ -1300,10 +1544,13 @@ mod tests {
 
         // CA-145.7: con algo descargado va directo a «Descargas».
         cx.update(|_, cx| {
-            let store = Arc::new(TestDownloads(vec![TestDownloads::film()]));
-            let links = Arc::new(infra_addons::StremioAddons);
-            let downloads = application::ManageDownloads::new(store, links).unwrap();
-            cx.set_global(crate::movie_view::download::Downloads(downloads));
+            install_downloads(
+                Arc::new(TestDownloads {
+                    entries: vec![TestDownloads::film()],
+                    ..Default::default()
+                }),
+                cx,
+            );
         });
         click("shell/home", cx);
         click("outage/library", cx);
@@ -1948,17 +2195,29 @@ mod tests {
     }
 
     #[gpui::test]
-    fn on_television_the_current_destination_is_ivory_only_from_the_bar(cx: &mut TestAppContext) {
+    fn on_television_the_current_destination_is_ivory_only_when_focused(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.bind_keys(input::actions::bindings()));
         let database =
             Arc::new(infra_store::SqliteStore::open(std::path::Path::new(":memory:")).unwrap());
         let settings = ManageSettings::new(database);
         settings.set_display_mode(DisplayMode::Television).unwrap();
-        let (_, cx) = cx.add_window_view(catalog_with(&settings));
-        cx.update(|window, cx| input::focus_for_test("shell/search", window, cx));
+        let (view, cx) = cx.add_window_view(catalog_with(&settings));
+        view.update(cx, |view, cx| view.go(Destination::Settings, cx));
         cx.run_until_parked();
+        cx.update(|window, cx| input::focus_for_test("shell/settings", window, cx));
+        cx.run_until_parked();
+        focused("shell/settings", cx);
         assert!(cx.debug_bounds("nav-active-ivory").is_some());
-        cx.update(|window, cx| window.blur(cx));
-        cx.run_until_parked();
+        cx.simulate_keystrokes("left");
+        focused("shell/library", cx);
+        assert!(cx.debug_bounds("nav-active-quiet").is_some());
+        assert!(cx.debug_bounds("nav-active-ivory").is_none());
+        cx.simulate_keystrokes("right");
+        focused("shell/settings", cx);
+        assert!(cx.debug_bounds("nav-active-ivory").is_some());
+        cx.simulate_keystrokes("down");
+        let at = cx.update(|window, cx| input::focused(window, cx)).unwrap();
+        assert!(at.starts_with("settings/"), "{at}");
         assert!(cx.debug_bounds("nav-active-quiet").is_some());
         assert!(cx.debug_bounds("nav-active-ivory").is_none());
     }

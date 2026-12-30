@@ -448,6 +448,9 @@ impl Library {
                     move |view, _, _, cx| {
                         if view.library.tab != tab {
                             view.library.leave_collections(cx);
+                            if tab == Tab::Downloads {
+                                view.library.retry_download_covers();
+                            }
                             view.library.tab = tab;
                             view.library.scroll = ScrollHandle::new();
                             view.library.reload();

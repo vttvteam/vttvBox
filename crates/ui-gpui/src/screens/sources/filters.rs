@@ -213,7 +213,7 @@ impl Panel<'_> {
             blocks.push(self.quality_block(draft, blocks.len(), cx));
         }
         if !self.tabs.is_empty() {
-            blocks.push(self.language_block(draft, blocks.len(), cx));
+            blocks.push(self.language_block(draft, cx));
         }
         blocks.push(self.order_block(draft, blocks.len(), cx));
         // En la tarjeta mide lo que sus opciones; en Televisión, todo el alto del panel.
@@ -292,7 +292,6 @@ impl Panel<'_> {
         &self,
         language: Option<Language>,
         draft: &Draft,
-        block: usize,
         cx: &mut Context<MovieView>,
     ) -> AnyElement {
         let key = tab_key(language);
@@ -317,24 +316,25 @@ impl Panel<'_> {
             .child(look::checkbox(on));
         input::clickable(
             option(tile, name, on),
-            self.spot(key, block),
+            self.language_spot(key),
             cx,
             move |view, _, _, cx| view.choose_tab(language, cx),
         )
         .into_any_element()
     }
 
-    fn language_block(
-        &self,
-        draft: &Draft,
-        block: usize,
-        cx: &mut Context<MovieView>,
-    ) -> AnyElement {
+    fn language_spot(&self, key: impl Into<SharedString>) -> Spot {
+        Spot::new(key)
+            .in_dialog(DIALOG)
+            .in_list_by_bounds(self.tabs_scroll)
+    }
+
+    fn language_block(&self, draft: &Draft, cx: &mut Context<MovieView>) -> AnyElement {
         let offered: Vec<Language> = self.tabs.iter().filter_map(|&(of, _)| of).collect();
         let profile = self.profile.then(|| {
             let name = "Usar idiomas del perfil";
             switch_at(
-                self.spot(PROFILE, block),
+                self.language_spot(PROFILE),
                 PROFILE,
                 name,
                 div().child(name),
@@ -342,6 +342,8 @@ impl Panel<'_> {
                 cx,
                 |view, on, cx| view.follow_profile(on, cx),
             )
+            // El anillo del interruptor también debe quedar dentro del recorte.
+            .mx_0()
         });
         // Tres sitios: antes los elegidos y después los demás. Con más de tres elegidos, todos.
         let chosen = draft.tab.languages();
@@ -361,7 +363,7 @@ impl Panel<'_> {
         for pair in tiles.chunks(2) {
             let mut row = div().flex().gap_2();
             for &language in pair {
-                row = row.child(self.language_tile(language, draft, block, cx));
+                row = row.child(self.language_tile(language, draft, cx));
             }
             if pair.len() == 1 {
                 row = row.child(div().flex_1());
@@ -378,7 +380,7 @@ impl Panel<'_> {
                 .child(glyph(icon::CHEVRON_RIGHT, theme::text_secondary()));
             input::clickable(
                 row,
-                self.spot(ALL_LANGUAGES, block),
+                self.language_spot(ALL_LANGUAGES),
                 cx,
                 |view, _, _, cx| view.show_all_languages(cx),
             )

@@ -197,9 +197,14 @@ impl CatalogView {
     }
 }
 
-/// Una descarga terminada, sin tocar el disco.
+/// Almacén de prueba con registro de operaciones y archivos opcionales.
 #[cfg(test)]
-pub(super) struct TestDownloads(pub Vec<application::Download>);
+#[derive(Default)]
+pub(super) struct TestDownloads {
+    pub(super) entries: Vec<application::Download>,
+    pub(super) calls: std::sync::Mutex<Vec<(&'static str, i64)>>,
+    pub(super) directory: Option<std::path::PathBuf>,
+}
 
 #[cfg(test)]
 impl TestDownloads {
@@ -227,7 +232,7 @@ impl TestDownloads {
 #[cfg(test)]
 impl application::DownloadStore for TestDownloads {
     fn list(&self) -> Result<Vec<application::Download>, application::DownloadError> {
-        Ok(self.0.clone())
+        Ok(self.entries.clone())
     }
     fn add(
         &self,
@@ -253,20 +258,36 @@ impl application::DownloadStore for TestDownloads {
     ) -> Result<(String, u64), application::DownloadError> {
         unreachable!()
     }
-    fn discard(&self, _: &application::Download) -> Result<(), application::DownloadError> {
+    fn discard(&self, of: &application::Download) -> Result<(), application::DownloadError> {
+        self.calls.lock().unwrap().push(("discard", of.id));
         Ok(())
     }
-    fn delete(&self, _: &application::Download) -> Result<(), application::DownloadError> {
+    fn delete(&self, of: &application::Download) -> Result<(), application::DownloadError> {
+        self.calls.lock().unwrap().push(("delete", of.id));
+        if let Some(directory) = &self.directory {
+            std::fs::remove_file(directory.join(&of.file))
+                .map_err(|error| application::DownloadError::Storage(error.to_string()))?;
+        }
         Ok(())
     }
     fn file(&self, of: &application::Download) -> Option<std::path::PathBuf> {
-        Some(std::path::PathBuf::from(&of.file))
+        match &self.directory {
+            Some(directory) => {
+                let file = directory.join(&of.file);
+                file.is_file().then_some(file)
+            }
+            None => Some(std::path::PathBuf::from(&of.file)),
+        }
     }
     fn open(
         &self,
-        _: &application::Download,
+        of: &application::Download,
     ) -> Result<Box<dyn application::MediaSource>, application::DownloadError> {
-        unreachable!()
+        self.calls.lock().unwrap().push(("open", of.id));
+        let path = self.file(of).ok_or(application::DownloadError::NotYet)?;
+        let bytes = std::fs::read(path)
+            .map_err(|error| application::DownloadError::Storage(error.to_string()))?;
+        Ok(Box::new(TestMedia(std::io::Cursor::new(bytes))))
     }
     fn keep(
         &self,
@@ -280,6 +301,28 @@ impl application::DownloadStore for TestDownloads {
     }
     fn free_space(&self, _: Option<&std::path::Path>) -> Option<u64> {
         None
+    }
+}
+
+#[cfg(test)]
+struct TestMedia(std::io::Cursor<Vec<u8>>);
+
+#[cfg(test)]
+impl application::MediaSource for TestMedia {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        std::io::Read::read(&mut self.0, buf)
+    }
+
+    fn seek(&mut self, offset: u64) -> std::io::Result<u64> {
+        std::io::Seek::seek(&mut self.0, std::io::SeekFrom::Start(offset))
+    }
+
+    fn size(&self) -> Option<u64> {
+        Some(self.0.get_ref().len() as u64)
+    }
+
+    fn canceller(&self) -> Box<dyn Fn() + Send + Sync> {
+        Box::new(|| {})
     }
 }
 

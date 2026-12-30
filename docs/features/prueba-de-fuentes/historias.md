@@ -56,6 +56,6 @@ Cubre: RF-35.4. Sustituye CA-122.2 y cambia CA-122.10 (qué cuenta el número) y
 6. CA-158.6 (sustituido por HU-161: la propuesta es una fila y su tiempo va en Respuesta): Si la fuente de la tarjeta respondió, la tarjeta dice siempre cuánto tardó, también mientras quedan pruebas. Sin respuesta, dice sus semillas.
 7. CA-158.7: En Configuración → Fuentes, el número se llama «Fuentes que deben responder» y su texto dice el máximo de intentos.
 8. CA-158.8: En la tabla, la fuente que se está probando y las siguientes que tocan, tantas como respuestas falten, llevan un bloque de carga en Respuesta y, si es un torrent sin subtítulos conocidos, en Subtítulos. Con el orden predeterminado van justo después de las que respondieron, para que se vean. Al terminar queda el dato, o «—» si se miró y no se sabe. Las que no se han probado dejan esas dos celdas vacías, sin «—». Con movimiento reducido el bloque no late.
-9. CA-158.9: Con la prueba y el motor encendidos, mientras se prueba, la cabecera de «Elegir fuente» dice «Probando: respondieron X de N».
+9. CA-158.9: Con la prueba y el motor encendidos, mientras se prueba, el pie de «Filtros y orden» de «Otra versión» dice «Respondieron: X de N» (cambiado el 2026-12-30 por AD-239 y AD-248: la cabecera técnica dejó de verse).
 
 **Estado.** aprobada por el usuario (2026-12-28); implementada (2026-12-28), en verificación. CA-158.8 y CA-158.9, pedidos por el usuario (2026-12-29). Decisión [AD-211](decisiones.md#ad-211-el-número-elegido-son-respuestas-y-no-intentos).

@@ -30,7 +30,7 @@ Cubre: RF-41.14.
 **Criterios de aceptación.**
 
 1. CA-189.1: La página de una serie descargada muestra su póster y, a su lado, el título, «año · Serie · N episodios descargados». Debajo, agrupados por temporada, los episodios en filas, cada una con miniatura, «EPISODIO N», título, duración, estado («Descargado», «Descargando · N %» o «En pausa») y un botón de quitar.
-2. CA-189.2: Quitar abre la confirmación «¿Quitar la descarga de “Título”?», con «Se liberan N GB en el disco.», «Quitar descarga» y «Cancelar», y el foco empieza en «Cancelar». Al confirmar se borra la descarga, como ya hace la app.
+2. CA-189.2: Quitar abre la confirmación «¿Quitar la descarga de “Título”?», con «Se liberan N GB en el disco.» si está completa o «Se detiene y se borra lo recibido.» si aún se descarga (2026-12-30, la cifra cambiaría mientras tanto), «Quitar descarga» y «Cancelar», y el foco empieza en «Cancelar». Al confirmar se borra la descarga, como ya hace la app.
 3. CA-189.3: Aceptar sobre una fila descargada la reproduce sin conexión.
 
 **Estado.** en progreso: implementada (Nico, 2026-12-30); criterios en `docs/04-calidad.md`.

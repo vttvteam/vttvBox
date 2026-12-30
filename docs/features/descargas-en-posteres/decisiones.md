@@ -11,4 +11,9 @@ Context: la dirección de AD-231 muestra Descargas como pósteres agrupados (pan
 Alternatives considered: la lista actual; la franja de pósteres de D3, que se descartó; una rejilla agrupada por Películas y Series.
 Decision: rejilla agrupada, en PC y en TV.
 Consequences: sustituye la lista de la pestaña. Pausar, reanudar y cancelar quedan en la página de la película o de la serie y en «Actividad» (HU-186).
+Revisión del commit 8319644 (9 hallazgos), aplicada por Lía y Pablo el 2026-12-30, cada arreglo con su prueba:
+- El resumen aclara que cuenta solo lo disponible sin conexión.
+- El borrado elimina el archivo y solo el del episodio elegido.
+- Una descarga completa en otra carpeta dice «Se liberan N GB».
+- Sigue sin confirmación «Quitar de la lista», que es un comportamiento heredado.
 Status: active

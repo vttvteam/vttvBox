@@ -1013,11 +1013,6 @@ fn downloadable(read: &ReadSources, checks: &Checks) -> (ReadSources, usize) {
     (files.into_iter().collect(), hls)
 }
 
-/// Cuántas van comprobadas de las que se piden (CA-158.9).
-fn checked_so_far(of: usize, wanted: usize) -> String {
-    format!("Comprobadas: {of} de {wanted}")
-}
-
 /// Puesto de una fuente en su grupo: las que respondieron, de la más rápida a la más lenta, y las
 /// demás. Sin `discard`, las que fallan van tras las probadas y antes que las otras (CA-124.3).
 fn place(link: Option<Link>, discard: bool) -> (u8, Duration) {
@@ -1656,7 +1651,10 @@ impl Panel<'_> {
             .children(count)
             .children(self.progress().map(|note| {
                 div()
+                    .id("sources-progress")
                     .debug_selector(|| "sources-progress".into())
+                    .role(gpui::accesskit::Role::Status)
+                    .aria_label(note.clone())
                     .child(note)
             }))
     }
@@ -1665,11 +1663,11 @@ impl Panel<'_> {
         if self.television { TV_ROW } else { ROW }
     }
 
-    /// Lo que dice la cabecera mientras faltan addons (CA-149.2) o pruebas (CA-158.9).
+    /// Lo que dice la cabecera mientras faltan addons (CA-149.2) o el pie durante las pruebas.
     fn progress(&self) -> Option<SharedString> {
         if !self.searching {
             let (of, wanted) = self.table.answers?;
-            return Some(checked_so_far(of, wanted).into());
+            return Some(format!("Respondieron: {of} de {wanted}").into());
         }
         let (of, total) = self.answered.filter(|_| self.table.found > 0)?;
         Some(searching_more(total.saturating_sub(of)).into())
@@ -3279,10 +3277,5 @@ mod tests {
         let chosen = SourceTab::Languages(vec![Language::SpanishLatam, Language::English]);
         let row = Source::new(&read, None, &key(chosen));
         assert_eq!(row.heard.unwrap().1, "Español +1");
-    }
-
-    #[test]
-    fn the_checks_are_counted_apart_from_the_sources() {
-        assert_eq!(checked_so_far(1, 10), "Comprobadas: 1 de 10");
     }
 }

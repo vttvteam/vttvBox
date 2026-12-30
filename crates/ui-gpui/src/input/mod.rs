@@ -40,7 +40,7 @@ type Listener = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 /// Lo que hace falta para enfocar un elemento sin seguir prestando `Nav`.
 struct Target {
     handle: FocusHandle,
-    list: Option<(ScrollHandle, usize)>,
+    list: Option<(ScrollHandle, Option<usize>, Rect)>,
     page: Option<(ScrollHandle, Rect)>,
 }
 
@@ -69,7 +69,11 @@ impl Item {
         }
         Target {
             handle: self.handle.clone(),
-            list: self.spot.list.clone(),
+            list: self
+                .spot
+                .list
+                .as_ref()
+                .map(|(list, ix)| (list.clone(), *ix, self.rect)),
             page: self.page.clone().map(|page| (page, rect)),
         }
     }
@@ -94,8 +98,18 @@ impl Item {
 /// Enfoca el elemento y lo hace visible en su lista y en su página.
 fn focus(target: Target, window: &mut Window, cx: &mut App) {
     window.focus(&target.handle, cx);
-    if let Some((list, ix)) = target.list {
-        list.scroll_to_item(ix);
+    if let Some((list, ix, rect)) = target.list {
+        if let Some(ix) = ix {
+            list.scroll_to_item(ix);
+        } else {
+            let bounds = list.bounds();
+            let offset = -f32::from(list.offset().y);
+            let top = rect.y - f32::from(bounds.top());
+            // Deja fuera del control el medio rem del difuminado al navegar con flechas.
+            let bottom = top + rect.h + f32::from(window.rem_size()) * 0.5;
+            let delta = 0.0_f32.clamp((bottom - f32::from(bounds.size.height)).min(top), top);
+            scroll_page(&list, offset + delta);
+        }
     }
     if let Some((page, rect)) = target.page {
         let rem = f32::from(window.rem_size());
@@ -425,7 +439,8 @@ impl Nav {
 /// Rasgos de un elemento enfocable.
 pub struct Spot {
     key: SharedString,
-    list: Option<(ScrollHandle, usize)>,
+    /// El índice del hijo, o `None` si se revela el propio control dentro de un grupo.
+    list: Option<(ScrollHandle, Option<usize>)>,
     dialog: Option<&'static str>,
     initial: bool,
     own_ring: bool,
@@ -482,7 +497,13 @@ impl Spot {
 
     /// Hijo número `ix` de una lista con desplazamiento: al enfocarlo se hace visible.
     pub fn in_list(mut self, list: &ScrollHandle, ix: usize) -> Self {
-        self.list = Some((list.clone(), ix));
+        self.list = Some((list.clone(), Some(ix)));
+        self
+    }
+
+    /// Control dentro de un grupo desplazable que puede ser más alto que la lista.
+    pub(crate) fn in_list_by_bounds(mut self, list: &ScrollHandle) -> Self {
+        self.list = Some((list.clone(), None));
         self
     }
 
@@ -1112,12 +1133,20 @@ pub(crate) fn focus_for_test(key: &str, window: &mut Window, cx: &mut App) {
 /// Centro del elemento pintado con esa clave, para hacerle clic en las pruebas.
 #[cfg(test)]
 pub(crate) fn center_for_test(key: &str, cx: &mut App) -> gpui::Point<gpui::Pixels> {
+    bounds_for_test(key, cx).center()
+}
+
+#[cfg(test)]
+pub(crate) fn bounds_for_test(key: &str, cx: &mut App) -> Bounds<Pixels> {
     let nav = cx.default_global::<Nav>();
     let item = nav.items.iter().find(|i| i.spot.key == key);
     let rect = item
         .map(|i| i.rect)
         .unwrap_or_else(|| panic!("{key} no está pintado"));
-    point(px(rect.x + rect.w / 2.), px(rect.y + rect.h / 2.))
+    Bounds::new(
+        point(px(rect.x), px(rect.y)),
+        gpui::size(px(rect.w), px(rect.h)),
+    )
 }
 
 #[cfg(test)]

@@ -1903,13 +1903,11 @@ fn removing_the_filters_keeps_the_saved_languages(cx: &mut TestAppContext) {
     assert_eq!(saved(cx), before);
 }
 
-/// Con todo lo que puede ofrecer, y también ordenando por tamaño, el pie de los filtros no tapa
-/// nada en Escritorio; en Televisión las opciones se desplazan sobre él.
+/// En Escritorio las opciones caben a la altura de la maqueta y el ancho mínimo.
 #[gpui::test]
 fn the_filter_panel_never_runs_under_its_footer(cx: &mut TestAppContext) {
     let (page, cx, _) = movie_page(cx);
-    // El interior de una ventana de 1600 × 900.
-    cx.simulate_resize(gpui::size(px(1582.), px(853.)));
+    cx.simulate_resize(gpui::size(px(960.), px(853.)));
     speaks(Some(Language::SpanishLatam), cx);
     click(sources::TRIGGER, cx);
     let streams = [
@@ -1940,18 +1938,169 @@ fn the_filter_panel_never_runs_under_its_footer(cx: &mut TestAppContext) {
     click("sources/filters/order/size", cx);
     fits(sources::order_key(sources::Order::Smallest), cx);
 
-    let movie = page.read_with(cx, |page, _| page.movie.clone());
-    cx.simulate_resize(gpui::size(px(1920.), px(1080.)));
+    cx.simulate_resize(gpui::size(px(960.), px(600.)));
+    cx.run_until_parked();
+    let options = cx.debug_bounds("sources-filter-options").unwrap();
+    for key in [
+        "sources/filters/quality/2160",
+        "sources/filters/quality/1080",
+        "sources/filters/quality/720",
+        "sources/filters/quality/480",
+        "sources/filters/quality/0",
+        sources::PROFILE,
+        ALL_TAB,
+        LATINO_TAB,
+        "sources/tab/es-ES",
+        ENGLISH_TAB,
+        sources::ALL_LANGUAGES,
+        "sources/filters/order/default",
+        "sources/filters/order/seeds",
+        "sources/filters/order/size",
+        sources::order_key(sources::Order::Largest),
+        sources::order_key(sources::Order::Smallest),
+    ] {
+        cx.update(|window, cx| {
+            input::refocus(key, cx);
+            window.refresh();
+        });
+        cx.run_until_parked();
+        focus_is(key, cx);
+        let bounds = cx.update(|_, cx| input::bounds_for_test(key, cx));
+        assert!(
+            options.left() <= bounds.left()
+                && bounds.right() <= options.right()
+                && options.top() <= bounds.top()
+                && bounds.bottom() <= options.bottom(),
+            "{key}: {bounds:?} fuera de {options:?}"
+        );
+    }
+    assert!(options.bottom() <= cx.debug_bounds("sources-apply").unwrap().top());
+    assert!(cx.debug_bounds("sources-panel").unwrap().bottom() < px(600.));
+}
+
+/// Con muchos idiomas, el mando lleva cada fila a la vista y permite elegir al final.
+#[gpui::test]
+fn television_filter_focus_scrolls_to_the_end(cx: &mut TestAppContext) {
+    let (page, cx, _) = movie_page(cx);
+    cx.simulate_resize(gpui::size(px(960.), px(1000.)));
     cx.update(|window, _| window.set_rem_size(px(20.)));
+    speaks(Some(Language::SpanishLatam), cx);
+    let movie = page.read_with(cx, |page, _| page.movie.clone());
     movie.update(cx, |movie, cx| {
         movie.set_mode(DisplayMode::Television, cx);
     });
+    click(sources::TRIGGER, cx);
+    update_sources(&page, ready(two_languages()), cx);
+    click(sources::FILTERS, cx);
+    movie.update(cx, |movie, cx| {
+        let draft = movie.filtering.as_mut().unwrap();
+        draft.tab = SourceTab::Languages(Language::MORE_AUDIO_CHOICES[..20].to_vec());
+        draft.order = sources::Order::Largest;
+        cx.notify();
+    });
     cx.run_until_parked();
+    // La leyenda del mando aparece con la primera tecla y ocupa parte del panel.
+    cx.simulate_keystrokes("down up");
     let options = cx.debug_bounds("sources-filter-options").expect("opciones");
     let apply = cx.debug_bounds("sources-apply").expect("aplicar");
-    assert!(options.bottom() <= apply.top(), "{options:?} {apply:?}");
-    let unsaid = cx.debug_bounds(sources::quality_key(0).leak());
-    let unsaid = unsaid.expect("Sin indicar");
-    assert!(unsaid.right() <= options.right(), "{unsaid:?} {options:?}");
-    assert!(apply.bottom() < px(1080.), "{apply:?}");
+    let totals = cx.debug_bounds("sources-totals").expect("contadores");
+    assert!(options.bottom() <= apply.top() && apply.bottom() <= totals.top());
+    assert!(totals.bottom() < px(1000.), "{totals:?}");
+    assert!(cx.debug_bounds("list-more").is_some());
+
+    let visible = |key: &str, cx: &mut VisualTestContext| {
+        let bounds = cx.update(|_, cx| input::bounds_for_test(key, cx));
+        assert!(
+            options.top() <= bounds.top()
+                && bounds.bottom() <= options.bottom()
+                && options.left() <= bounds.left()
+                && bounds.right() <= options.right(),
+            "{key}: {bounds:?} fuera de {options:?}"
+        );
+        assert_eq!(cx.debug_bounds("sources-apply"), Some(apply), "{key}");
+        assert_eq!(cx.debug_bounds("sources-totals"), Some(totals));
+    };
+    let largest = sources::order_key(sources::Order::Largest);
+    let smallest = sources::order_key(sources::Order::Smallest);
+    let mut opened_languages = false;
+    let mut reached_end = false;
+    for _ in 0..18 {
+        cx.simulate_keystrokes("down");
+        let at = cx.update(|window, cx| input::focused(window, cx)).unwrap();
+        visible(&at, cx);
+        if at == sources::ALL_LANGUAGES {
+            cx.simulate_keystrokes("enter");
+            assert!(movie.read_with(cx, |movie, _| {
+                movie.filtering.as_ref().unwrap().all_languages
+            }));
+            cx.simulate_keystrokes("escape");
+            focus_is(sources::ALL_LANGUAGES, cx);
+            visible(sources::ALL_LANGUAGES, cx);
+            opened_languages = true;
+        }
+        if at == largest || at == smallest {
+            if at == largest {
+                cx.simulate_keystrokes("right");
+            }
+            reached_end = true;
+            break;
+        }
+    }
+    assert!(
+        opened_languages,
+        "el foco no pasó por «Ver todos los idiomas»"
+    );
+    assert!(reached_end, "el foco no llegó al último renglón del orden");
+    focus_is(smallest, cx);
+    visible(smallest, cx);
+    assert!(cx.debug_bounds("list-more").is_none());
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        movie.read_with(cx, |movie, _| movie.filtering.as_ref().unwrap().order),
+        sources::Order::Smallest
+    );
+}
+
+#[gpui::test]
+fn filter_footer_counts_sources_that_answered(cx: &mut TestAppContext) {
+    use checks::{Checks, Link, LinkKey};
+
+    let (page, cx, _) = movie_page(cx);
+    click(sources::TRIGGER, cx);
+    let streams = ["👤 9", "👤 8", "👤 7"].map(seeded);
+    let movie = page.read_with(cx, |page, _| page.movie.clone());
+    movie.update(cx, |movie, _| {
+        movie.checks =
+            Checks::for_test(streams.iter().map(|stream| stream.source.clone()).collect());
+        for (stream, result) in streams.iter().zip([
+            Link::Silent,
+            Link::Testing { again: false },
+            Link::Testing { again: false },
+        ]) {
+            movie
+                .checks
+                .links
+                .insert(LinkKey::from(&stream.source), result);
+        }
+    });
+    update_sources(&page, ready(streams.into()), cx);
+    click(sources::FILTERS, cx);
+    cx.simulate_accessibility_activation();
+    cx.run_until_parked();
+    let assert_progress = |expected: &str, cx: &mut VisualTestContext| {
+        let (nodes, _) = cx.update(|window, _| input::accessible_for_test(window));
+        assert!(cx.debug_bounds("sources-progress").is_some());
+        assert!(nodes.iter().any(|node| node == expected), "{nodes:?}");
+    };
+    assert_progress("Status Respondieron: 0 de 1", cx);
+    movie.update(cx, |movie, cx| {
+        movie.checks.links.insert(
+            LinkKey::from(&seeded("👤 8").source),
+            Link::Alive(Duration::from_millis(50)),
+        );
+        movie.streams.forget();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_progress("Status Respondieron: 1 de 1", cx);
 }
