@@ -91,6 +91,12 @@ pub(crate) const PLUS: &[u8] =
 pub(crate) const UNKNOWN: &[u8] = line_icon!(
     r#"<circle cx="12" cy="12" r="9.5"/><path d="M9.3 9.3a2.8 2.8 0 0 1 5.4 1c0 1.8-2.7 2.3-2.7 3.9M12 17.2h.01"/>"#
 );
+/// Los tres puntos de «más acciones».
+pub(crate) const ELLIPSIS: &[u8] = line_icon!(
+    r#"<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>"#
+);
+/// La flecha de «ir a».
+pub(crate) const ARROW_RIGHT: &[u8] = line_icon!(r#"<path d="M5 12h13.5m-5-5 5 5-5 5"/>"#);
 /// Elegido.
 pub(crate) const CHECK: &[u8] = line_icon!(r#"<path d="M5 14L8.5 17.5L19 6.5"/>"#);
 /// Eliminar.
@@ -166,3 +172,41 @@ pub(crate) const GEAR: &[u8] = line_icon!(
 pub(crate) const RING: &[u8] = line_icon!(
     r#"<circle cx="12" cy="12" r="9" stroke-opacity="0.3"/><path d="M12 3A9 9 0 0 1 21 12"/>"#
 );
+
+/// Anillo que se llena según `part` (0 a 1), desde arriba y hacia la derecha (CA-185.1).
+pub(crate) fn progress_ring(part: f32, size: f32, ink: gpui::Rgba) -> impl gpui::IntoElement {
+    use gpui::{PathBuilder, Styled, canvas, point, px, rems};
+    let part = part.clamp(0., 0.999);
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            let width = bounds.size.width / 9.;
+            let radius = bounds.size.width / 2. - width / 2.;
+            let centre = bounds.center();
+            let at = |turn: f32| {
+                let angle = (turn - 0.25) * std::f32::consts::TAU;
+                point(
+                    centre.x + radius * angle.cos(),
+                    centre.y + radius * angle.sin(),
+                )
+            };
+            let arc = |to: f32, ink: gpui::Rgba, window: &mut gpui::Window| {
+                let mut path = PathBuilder::stroke(width);
+                path.move_to(at(0.));
+                // En dos tramos: un arco que acaba donde empieza no se dibuja.
+                for end in [to / 2., to] {
+                    path.arc_to(point(radius, radius), px(0.), false, true, at(end));
+                }
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, ink);
+                }
+            };
+            arc(0.999, gpui::Rgba { a: 0.28, ..ink }, window);
+            if part > 0. {
+                arc(part, ink, window);
+            }
+        },
+    )
+    .size(rems(size))
+    .flex_none()
+}

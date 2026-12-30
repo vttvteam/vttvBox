@@ -139,6 +139,21 @@ impl ActiveLibrary {
             .and_then(|s| s.settings.as_ref()?.playback(s.profile).ok())
             .unwrap_or_default()
     }
+    /// Dónde se descarga: la última carpeta elegida o, sin ella, la aplicación (AD-245).
+    pub(crate) fn download_folder(cx: &App) -> Option<std::path::PathBuf> {
+        let settings = Self::session(cx)?.settings.as_ref()?;
+        settings.download_folder().unwrap_or_default()
+    }
+
+    /// Recuerda dónde descargar.
+    pub(crate) fn set_download_folder(folder: Option<&std::path::Path>, cx: &App) {
+        if let Some(settings) = Self::session(cx).and_then(|session| session.settings.as_ref())
+            && let Err(error) = settings.set_download_folder(folder)
+        {
+            tracing::warn!(%error, "no se pudo guardar la carpeta de descargas");
+        }
+    }
+
     /// Pestaña guardada en el perfil activo.
     pub(crate) fn source_prefs(cx: &App) -> SourcePrefs {
         let saved = Self::session(cx).and_then(|session| {

@@ -11,7 +11,8 @@ use crate::widgets::icon::{glyph, line_icon};
 use application::NavPlace;
 use domain::Profile;
 use gpui::{
-    ClickEvent, Context, Div, Stateful, Window, accesskit::Role, div, prelude::*, px, rems,
+    AnyElement, ClickEvent, Context, Div, Stateful, Window, accesskit::Role, div, prelude::*, px,
+    rems,
 };
 
 const GROUP: &str = "topbar-item";
@@ -111,12 +112,13 @@ fn item<V: 'static>(
     )
 }
 
-/// Los destinos y el avatar. `select` recibe el elegido, por clic, Enter o mando. Con `quiet`, el
+/// Los destinos, `activity` si hay descargas y el avatar. `select` recibe el elegido, por clic, Enter o mando. Con `quiet`, el
 /// actual no va en marfil: en Televisión, así solo brilla lo que tiene el foco.
 pub fn topbar<V: 'static>(
     active: Destination,
     quiet: bool,
     profile: &Profile,
+    activity: Option<AnyElement>,
     cx: &mut Context<V>,
     select: impl Fn(&mut V, Destination, &mut Window, &mut Context<V>) + Clone + 'static,
     on_avatar: impl Fn(&mut V, &ClickEvent, &mut Window, &mut Context<V>) + 'static,
@@ -146,5 +148,6 @@ pub fn topbar<V: 'static>(
                 .children(items),
         )
         .children(next)
+        .children(activity)
         .child(avatar(profile, cx, on_avatar))
 }

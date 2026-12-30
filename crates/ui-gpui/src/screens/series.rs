@@ -8,9 +8,12 @@
 mod download;
 pub(crate) use download::TRIGGER as DOWNLOAD;
 
-use crate::input::{self, Spot};
+use crate::input::{self, Dir, Spot};
 use crate::movie_view::ficha::{Stage, line_height};
-use crate::movie_view::{Back, MovieView, OpenAddons, OpenKey, OpenTitle, PlaybackChanged, Watch};
+use crate::movie_view::{
+    Back, MovieView, OpenActivity, OpenAddons, OpenDownloads, OpenKey, OpenTitle, PlaybackChanged,
+    Watch,
+};
 use crate::player::view::PlayerView;
 use crate::screens::movie::{Controls, Curtain, Detail, Show, back_arrow, runtime};
 use crate::theme;
@@ -37,6 +40,8 @@ impl EventEmitter<OpenAddons> for SeriesView {}
 impl EventEmitter<OpenKey> for SeriesView {}
 impl EventEmitter<PlaybackChanged> for SeriesView {}
 impl EventEmitter<OpenTitle> for SeriesView {}
+impl EventEmitter<OpenActivity> for SeriesView {}
+impl EventEmitter<OpenDownloads> for SeriesView {}
 
 /// Diálogo de la lista de temporadas.
 const SEASONS: &str = "seasons";
@@ -86,8 +91,12 @@ pub struct SeriesView {
     /// que se reproduce algo.
     asked: Option<(u16, u16)>,
     add_to: AddToPanel,
-    /// Las temporadas que se van a descargar, con su panel abierto (HU-144).
-    download: Option<download::Choice>,
+    /// Posición del episodio con el menú «…» abierto.
+    menu: Option<usize>,
+    /// Lo último que se pidió descargar sin abrir su ficha, para decir cómo va.
+    order: Option<Entity<MovieView>>,
+    /// No quedaba nada de la temporada por descargar.
+    nothing_new: bool,
     /// Episodio abierto, que ocupa el lugar de la ficha.
     episode: Option<Entity<MovieView>>,
     /// El episodio que toca, con su temporada y número: busca sus fuentes para la ficha
@@ -141,10 +150,18 @@ impl SeriesView {
             saved: Vec::new(),
             asked: None,
             add_to: AddToPanel::default(),
-            download: None,
+            menu: None,
+            order: None,
+            nothing_new: false,
             episode: None,
             next: None,
         }
+    }
+
+    /// Cuántos episodios emitidos tiene la temporada a la vista.
+    #[cfg(test)]
+    pub(crate) fn aired_count(&self) -> usize {
+        self.season.map_or(0, |season| self.aired(season).count())
     }
 
     #[cfg(test)]
@@ -364,6 +381,7 @@ impl SeriesView {
     fn pick_season(&mut self, number: u16, cx: &mut Context<Self>) {
         self.season = Some(number);
         self.following = false;
+        self.forget_order();
         self.episodes = Load::Loading;
         self.episodes_scroll = ScrollHandle::new();
         let (service, series) = (self.catalog.clone(), self.series.clone());
@@ -451,6 +469,11 @@ impl SeriesView {
         cx: &mut Context<Self>,
     ) {
         input::open_screen(window, cx);
+        self.enter_episode(episode, window, cx);
+    }
+
+    /// `open_episode` para quien ya dijo a qué foco se vuelve.
+    fn enter_episode(&mut self, episode: Episode, window: &mut Window, cx: &mut Context<Self>) {
         // El que propone la ficha ya se buscó: se abre el mismo.
         match &self.next {
             Some((at, next)) if *at == (episode.season, episode.number) => {
@@ -573,6 +596,10 @@ impl SeriesView {
         cx.subscribe(&view, |_, _, _: &OpenAddons, cx| cx.emit(OpenAddons))
             .detach();
         cx.subscribe(&view, |_, _, _: &OpenKey, cx| cx.emit(OpenKey))
+            .detach();
+        cx.subscribe(&view, |_, _, _: &OpenActivity, cx| cx.emit(OpenActivity))
+            .detach();
+        cx.subscribe(&view, |_, _, _: &OpenDownloads, cx| cx.emit(OpenDownloads))
             .detach();
         cx.subscribe(&view, |this, _, _: &PlaybackChanged, cx| {
             this.asked = None;
@@ -926,6 +953,8 @@ impl SeriesView {
             .flex()
             .items_center()
             .gap_3()
+            // El sitio del «…».
+            .pr(rems(2.25))
             .child(
                 div()
                     .flex_1()
@@ -959,11 +988,23 @@ impl SeriesView {
             .gap_1()
             .child(thumbnail)
             .child(caption);
-        let spot = Spot::new(format!("series/episode/{i}")).in_list(&self.episodes_scroll, i);
-        input::clickable(card, spot, cx, move |view, _: &ClickEvent, window, cx| {
+        // De tarjeta a tarjeta sin pasar por los «…», que quedan debajo.
+        let mut spot = Spot::new(format!("series/episode/{i}"))
+            .in_list(&self.episodes_scroll, i)
+            .toward(Dir::Down, download::more_key(i))
+            .toward(Dir::Right, format!("series/episode/{}", i + 1));
+        if let Some(previous) = i.checked_sub(1) {
+            spot = spot.toward(Dir::Left, format!("series/episode/{previous}"));
+        }
+        let card = input::clickable(card, spot, cx, move |view, _: &ClickEvent, window, cx| {
             view.open_episode(opened.clone(), window, cx);
-        })
-        .into_any_element()
+        });
+        div()
+            .relative()
+            .flex_none()
+            .child(card)
+            .child(self.episode_more(i, episode, cx))
+            .into_any_element()
     }
 }
 
@@ -992,12 +1033,15 @@ impl Render for SeriesView {
         let television = self.television();
         let mut curtain = Curtain::default();
         let mut exit = None;
+        let mut download_button = None;
         let (play, badges, note) = match target {
             Some((episode, resuming)) => {
                 let label = play_label(resuming, episode.season, episode.number);
                 let view = self.next_view(episode, window, cx);
                 let (play, badges, note) =
                     view.update(cx, |view, cx| view.sheet_action(label, "series/play", cx));
+                download_button =
+                    Some(view.update(cx, |view, cx| view.sheet_download(download::TRIGGER, cx)));
                 curtain = view.read(cx).curtain(cx);
                 exit = view.update(cx, |view, cx| view.wait_exit(cx));
                 (Some(play), badges, note)
@@ -1021,7 +1065,12 @@ impl Render for SeriesView {
                     .ml_auto()
                     .max_w_full()
                     .min_w_0()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_3()
                     .child(self.season_picker(cx))
+                    .children(self.season_download(cx))
             }));
         let body = div()
             .debug_selector(|| "series-body".into())
@@ -1068,7 +1117,7 @@ impl Render for SeriesView {
                 false => div().into_any_element(),
             }),
             add: Some(add_button.into_any_element()),
-            download: self.download_button(cx),
+            download: download_button,
             resume,
             body: Some(body),
             television: self.television(),
@@ -1090,7 +1139,6 @@ impl Render for SeriesView {
             .relative()
             .child(page)
             .children(self.seasons_dialog(cx))
-            .children(self.download_dialog(cx))
             .children(add_panel)
     }
 }

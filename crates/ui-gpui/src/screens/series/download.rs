@@ -1,270 +1,306 @@
-//! Elegir las temporadas que se descargan (CA-144.1, CA-144.2). La fuente se elige después, en el
-//! panel del primer episodio.
+//! Descargar desde la ficha de serie, sin paneles (HU-187): el menú «…» de cada episodio y
+//! «Descargar temporada».
 
-use super::{Load, SeriesView, error_box, season_label};
-use crate::input::{self, Spot};
-use crate::movie_view::download::Downloads;
-use crate::movie_view::download::on_sheet;
+use super::{Load, SeriesView};
+use crate::input::{self, Dir, Spot, actions::GoBack};
+use crate::movie_view::download::{Order, status_of};
+use crate::movie_view::{OpenActivity, OpenDownloads};
 use crate::theme;
-use crate::widgets::button::{confirm_button, glass_icon_button, sheet_icon};
+use crate::widgets::button::{icon_button, icon_text_button, tall};
 use crate::widgets::icon;
-use crate::widgets::selectable::selectable;
-use crate::widgets::side_panel::{SidePanel, fading_list};
-use domain::{Episode, Season};
+use application::{DownloadState, ProgressEntry, SavedTitle};
+use domain::Episode;
 use gpui::{
-    AnyElement, App, Context, FontWeight, ScrollHandle, Task, Window,
-    accesskit::{Role, Toggled},
-    div,
-    prelude::*,
+    Anchor, AnyElement, Context, FontWeight, Stateful, Window, accesskit::Role, anchored, div,
+    prelude::*, rems,
 };
-use std::collections::HashSet;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Diálogo de las temporadas que se descargan.
-const DIALOG: &str = "download-seasons";
-/// Botón que lo abre, al que vuelve el foco.
+/// Foco del «Descargar» de la ficha, el del episodio que toca.
 pub(crate) const TRIGGER: &str = "series/download";
+/// Menú «…» de un episodio.
+const MENU: &str = "episode-menu";
+/// Foco de «Descargar temporada» y de lo que se dice en su lugar.
+const SEASON: &str = "series/season-download";
+const ORDER: &str = "series/order";
 
-/// Lo marcado mientras el panel está abierto.
-pub(super) struct Choice {
-    seasons: HashSet<u16>,
-    /// Temporada y número de los episodios que ya están en «Descargas».
-    listed: HashSet<(u16, u16)>,
-    scroll: ScrollHandle,
-    /// Se están pidiendo los episodios de lo marcado.
-    loading: Option<Task<()>>,
-    /// Por qué no se puede seguir.
-    message: Option<&'static str>,
+/// La clave de foco del «…» del episodio en la posición `i`.
+pub(super) fn more_key(i: usize) -> String {
+    format!("series/episode/{i}/more")
 }
 
 impl SeriesView {
-    pub(super) fn download_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let some = matches!(&self.seasons, Load::Ready(seasons) if !seasons.is_empty());
-        some.then(|| {
-            let television = self.television();
-            // En Televisión dice qué hace.
-            let button = if television {
-                glass_icon_button("series-download", icon::DOWNLOAD, "Descargar")
-            } else {
-                sheet_icon("series-download", icon::DOWNLOAD, "Descargar", TRIGGER)
-            };
-            let (button, spot) = on_sheet(button, TRIGGER, television);
-            input::clickable(button, spot, cx, |view, _, _, cx| view.choose_download(cx))
-                .into_any_element()
-        })
-    }
-
-    fn choose_download(&mut self, cx: &mut Context<Self>) {
-        let numbers = self.seasons().iter().map(|season| season.number);
-        self.download = Some(Choice {
-            // Los especiales no son parte de la historia: se marcan a mano.
-            seasons: numbers.filter(|&number| number > 0).collect(),
-            listed: listed(self.series.id, cx),
-            scroll: ScrollHandle::new(),
-            loading: None,
-            message: None,
+    /// El «…» de la tarjeta `i` y, abierto, su menú (CA-187.1).
+    pub(super) fn episode_more(
+        &self,
+        i: usize,
+        episode: &Episode,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let name = format!("Más acciones del episodio {}", episode.number);
+        let key = more_key(i);
+        let dots = icon_button(
+            ("episode-more", i),
+            icon::ELLIPSIS,
+            name,
+            Some(&key),
+            theme::text(),
+        )
+        .size(rems(2.))
+        .debug_selector(move || format!("episode-more-{i}"))
+        // Encima de la tarjeta: no la abre.
+        .occlude();
+        let mut spot = Spot::new(key)
+            .in_list(&self.episodes_scroll, i)
+            .toward(Dir::Up, format!("series/episode/{i}"))
+            .toward(Dir::Right, format!("series/episode/{}", i + 1));
+        spot = spot.toward(Dir::Left, format!("series/episode/{i}"));
+        let dots = input::clickable(dots, spot, cx, move |view, _, _, cx| {
+            cx.stop_propagation();
+            view.menu = Some(i);
+            input::open_dialog(MENU, cx);
+            cx.notify();
         });
-        input::open_dialog(DIALOG, cx);
-        cx.notify();
+        let menu = (self.menu == Some(i)).then(|| self.episode_menu(i, episode, cx));
+        div()
+            .absolute()
+            .right_1()
+            .bottom_0()
+            .children(menu)
+            .child(dots)
+            .into_any_element()
     }
 
-    fn close_download(&mut self, cx: &mut Context<Self>) {
-        self.download = None;
-        input::close_dialog(DIALOG, cx);
-        cx.notify();
+    fn episode_menu(&self, i: usize, episode: &Episode, cx: &mut Context<Self>) -> AnyElement {
+        let watched = self
+            .saved_episode(episode)
+            .is_some_and(|entry| entry.watched);
+        let television = self.television();
+        let item = |id: &'static str, glyph: &'static [u8], label: &'static str| {
+            let row = theme::pointer(div().id(id))
+                .debug_selector(move || id.into())
+                .role(Role::Button)
+                .aria_label(label)
+                .flex()
+                .items_center()
+                .gap_3()
+                .px_3()
+                .py_2()
+                .rounded_md()
+                .whitespace_nowrap()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(icon::glyph(glyph, theme::text()).size_5())
+                .child(label);
+            if television { tall(row) } else { row }
+        };
+        let spot = |id: &'static str| Spot::new(format!("series/menu/{id}")).in_dialog(MENU);
+        let chosen = episode.clone();
+        let download: Stateful<_> = item("menu-download", icon::DOWNLOAD, "Descargar")
+            .when(!episode.aired, |row| row.opacity(0.4));
+        let download = input::clickable(
+            download,
+            spot("download").initial(),
+            cx,
+            move |view, _, window, cx| view.download_episode(chosen.clone(), window, cx),
+        );
+        let chosen = episode.clone();
+        let open = input::clickable(
+            item("menu-open", icon::ARROW_RIGHT, "Ir al episodio"),
+            spot("open"),
+            cx,
+            move |view, _, window, cx| {
+                view.close_menu(cx);
+                input::open_screen_from(format!("series/episode/{i}"), cx);
+                view.enter_episode(chosen.clone(), window, cx);
+            },
+        );
+        let chosen = episode.clone();
+        let label = if watched {
+            "Marcar como no visto"
+        } else {
+            "Marcar como visto"
+        };
+        let mark = input::clickable(
+            item("menu-watched", icon::CHECK, label),
+            spot("watched"),
+            cx,
+            move |view, _, _, cx| view.mark(&chosen, !watched, cx),
+        );
+        let menu = div()
+            .debug_selector(|| "episode-menu".into())
+            .p_1()
+            .flex()
+            .flex_col()
+            .rounded_lg()
+            .bg(gpui::Rgba {
+                a: 1.,
+                ..theme::glass_panel()
+            })
+            .border_1()
+            .border_color(theme::border())
+            .shadow_lg()
+            .text_color(theme::text())
+            .child(download)
+            .child(open)
+            .child(mark)
+            .on_mouse_down_out(cx.listener(|view, _, _, cx| view.close_menu(cx)))
+            .on_action(cx.listener(|view, _: &GoBack, _, cx| view.close_menu(cx)));
+        // Sobre el «…», pegado a su borde derecho y sin salirse de la ventana.
+        let place = div().absolute().top_0().right_0().child(
+            anchored()
+                .anchor(Anchor::BottomRight)
+                .snap_to_window()
+                .child(menu),
+        );
+        input::dialog(MENU, place, cx)
     }
 
-    fn toggle_season(&mut self, number: u16, cx: &mut Context<Self>) {
-        if let Some(choice) = &mut self.download {
-            if !choice.seasons.remove(&number) {
-                choice.seasons.insert(number);
-            }
-            (choice.loading, choice.message) = (None, None);
+    pub(super) fn close_menu(&mut self, cx: &mut Context<Self>) {
+        if self.menu.take().is_some() {
+            input::close_dialog(MENU, cx);
+            cx.notify();
         }
-        cx.notify();
     }
 
-    /// Pide los episodios de lo marcado y abre las fuentes del primero que falte.
-    fn find_sources(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let order: Vec<_> = self.seasons().iter().map(|season| season.number).collect();
-        let known = self.known.clone();
-        let Some(choice) = (self.download.as_mut()).filter(|choice| choice.loading.is_none())
-        else {
+    /// Lo que ya está en «Descargas» se enseña; lo demás se pide con su propuesta (CA-187.2).
+    fn download_episode(&mut self, episode: Episode, window: &mut Window, cx: &mut Context<Self>) {
+        if !episode.aired {
+            return;
+        }
+        self.close_menu(cx);
+        let at = Some((episode.season, episode.number));
+        match status_of(&self.series, at, cx) {
+            Some(of) if of.download.state == DownloadState::Done => cx.emit(OpenDownloads),
+            Some(_) => cx.emit(OpenActivity),
+            None => self.place_order(episode, Order::One, window, cx),
+        }
+    }
+
+    /// Los emitidos de la temporada a la vista que no estén ya en «Descargas» (CA-187.3).
+    fn download_season(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Load::Ready(episodes) = &self.episodes else {
             return;
         };
-        let wanted: Vec<_> = (order.into_iter())
-            .filter(|number| choice.seasons.contains(number))
+        let missing: Vec<_> = (episodes.iter())
+            .filter(|of| of.aired)
+            .filter(|of| status_of(&self.series, Some((of.season, of.number)), cx).is_none())
+            .cloned()
             .collect();
-        if wanted.is_empty() {
-            choice.message = Some("Marca al menos una temporada.");
-            return cx.notify();
+        match missing.first().cloned() {
+            Some(first) => self.place_order(first, Order::Season(missing), window, cx),
+            None => {
+                (self.order, self.nothing_new) = (None, true);
+                cx.notify();
+            }
         }
-        choice.message = None;
-        let (catalog, series) = (self.catalog.clone(), self.series.clone());
-        choice.loading = Some(cx.spawn_in(window, async move |this, cx| {
-            let episodes = cx
-                .background_executor()
-                .spawn(async move {
-                    let mut all: Vec<Episode> = Vec::new();
-                    for number in wanted {
-                        match known.get(&number) {
-                            Some(episodes) => all.extend(episodes.iter().cloned()),
-                            None => all.extend(catalog.episodes(&series, number)?),
-                        }
-                    }
-                    Ok::<_, application::MetadataError>(all)
-                })
-                .await;
-            this.update_in(cx, |view, window, cx| {
-                view.episodes_to_download(episodes, window, cx);
-            })
-            .ok();
-        }));
-        cx.notify();
     }
 
-    fn episodes_to_download(
+    /// Una vista del episodio, que no se ve, busca su propuesta y la descarga.
+    fn place_order(
         &mut self,
-        episodes: Result<Vec<Episode>, application::MetadataError>,
+        episode: Episode,
+        order: Order,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(choice) = &mut self.download else {
+        let view = self.episode_view(episode, window, cx);
+        cx.observe(&view, |_, _, cx| cx.notify()).detach();
+        view.update(cx, |view, cx| view.order(order, cx));
+        (self.order, self.nothing_new) = (Some(view), false);
+        cx.notify();
+    }
+
+    /// Se quita de la pantalla al cambiar de temporada: la descarga sigue.
+    pub(super) fn forget_order(&mut self) {
+        (self.order, self.nothing_new) = (None, false);
+    }
+
+    /// «Descargar temporada» y, debajo de la barra, cómo va lo pedido.
+    pub(super) fn season_download(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let Load::Ready(episodes) = &self.episodes else {
+            return None;
+        };
+        if !episodes.iter().any(|of| of.aired) {
+            return None;
+        }
+        // Sin caja hasta el puntero, como en la maqueta.
+        let clear = gpui::Rgba {
+            a: 0.,
+            ..theme::surface_2()
+        };
+        let face = icon_text_button(
+            "season-download",
+            icon::DOWNLOAD,
+            "Descargar temporada",
+            clear,
+            theme::text(),
+        )
+        .flex_none();
+        let face = if self.television() { tall(face) } else { face };
+        let season = input::clickable(face, Spot::new(SEASON), cx, |view, _, window, cx| {
+            view.download_season(window, cx);
+        })
+        .debug_selector(|| "season-download".into());
+        let notice = (self.order.as_ref())
+            .and_then(|view| view.update(cx, |view, cx| view.download_notice(ORDER, false, cx)));
+        let nothing = self.nothing_new.then(|| {
+            div()
+                .debug_selector(|| "season-nothing".into())
+                .text_color(theme::text_secondary())
+                .child("No hay episodios nuevos que descargar.")
+        });
+        Some(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_3()
+                .child(season)
+                .children(notice)
+                .children(nothing)
+                .into_any_element(),
+        )
+    }
+
+    /// Guarda el episodio como visto, o lo olvida.
+    fn mark(&mut self, episode: &Episode, watched: bool, cx: &mut Context<Self>) {
+        self.close_menu(cx);
+        let Some((progress, profile)) = &self.progress else {
             return;
         };
-        choice.loading = None;
-        let mut episodes = match episodes {
-            Ok(episodes) => episodes,
-            Err(error) => {
-                tracing::warn!(%error, "no se pudieron pedir los episodios que se descargan");
-                choice.message = Some(crate::messages::metadata(
-                    &error,
-                    "No se pudieron cargar los episodios. Inténtalo de nuevo en unos minutos.",
-                ));
-                return cx.notify();
-            }
-        };
-        episodes.retain(|of| of.aired && !choice.listed.contains(&(of.season, of.number)));
-        let Some(first) = episodes.first().cloned() else {
-            choice.message = Some("No hay episodios nuevos que descargar en lo marcado.");
-            return cx.notify();
-        };
-        self.close_download(cx);
-        input::open_screen_from(TRIGGER, cx);
-        self.show_episode(first, window, cx, |view, cx| view.open_batch(episodes, cx));
-    }
-
-    pub(super) fn download_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let choice = self.download.as_ref()?;
-        let rows: Vec<_> = (self.seasons().iter().enumerate())
-            .map(|(index, season)| season_row(choice, index, season, cx))
-            .collect();
-        let list = div()
-            .id("download-seasons-list")
-            .track_scroll(&choice.scroll)
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap_1p5()
-            .children(rows);
-        let label = if choice.loading.is_some() {
-            "Cargando episodios…"
+        let (season, number) = (Some(episode.season), Some(episode.number));
+        let result = if watched {
+            let saved = self.saved_episode(episode);
+            // La posición al final: así tampoco queda en «Continuar viendo».
+            let length = saved
+                .and_then(|entry| entry.duration_secs)
+                .or_else(|| episode.runtime_minutes.map(|of| f64::from(of) * 60.))
+                .filter(|&length| length > 0.)
+                .unwrap_or(1.);
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |of| i64::try_from(of.as_millis()).unwrap_or(i64::MAX));
+            progress.save(
+                *profile,
+                &ProgressEntry {
+                    title: SavedTitle::from(&self.series),
+                    season,
+                    episode: number,
+                    position_secs: length,
+                    duration_secs: Some(length),
+                    updated_at_ms: now,
+                    watched: true,
+                    source: saved.and_then(|entry| entry.source.clone()),
+                },
+            )
         } else {
-            "Elegir fuente"
+            progress.remove(*profile, self.series.kind, self.series.id, season, number)
         };
-        let next = input::clickable(
-            confirm_button("download-next", label)
-                .role(Role::Button)
-                .flex_shrink_0()
-                .text_center(),
-            Spot::new("series/download/next")
-                .in_dialog(DIALOG)
-                .initial(),
-            cx,
-            |view, _, window, cx| view.find_sources(window, cx),
-        );
-        let help = "Elige la fuente del primer episodio. Los demás usan la más parecida que \
-                    responda.";
-        let mut body = vec![
-            div()
-                .text_color(theme::text_secondary())
-                .child(help)
-                .into_any_element(),
-            fading_list(&choice.scroll, list, cx).into_any_element(),
-        ];
-        body.extend(choice.message.map(|message| {
-            error_box(message.into())
-                .debug_selector(|| "download-seasons-message".into())
-                .into_any_element()
-        }));
-        body.push(next.into_any_element());
-        let panel = SidePanel {
-            width: crate::widgets::side_panel::WIDTH,
-            dialog: DIALOG,
-            subject: self.series.name.clone(),
-            title: "Descargar",
-            close_key: "series/download/close",
-            note: None,
-            below: false,
-            inset: false,
-            back: false,
-            frame: crate::widgets::side_panel::Frame::Side,
-            tools: None,
-        };
-        Some(panel.render(body, Self::close_download, cx))
+        if let Err(error) = result {
+            tracing::warn!(%error, "no se pudo marcar el episodio");
+        }
+        self.reload_progress();
+        cx.emit(crate::movie_view::PlaybackChanged);
+        cx.notify();
     }
-}
-
-/// Una temporada que se marca o desmarca, con sus episodios y los que ya se tienen.
-fn season_row(
-    choice: &Choice,
-    index: usize,
-    season: &Season,
-    cx: &mut Context<SeriesView>,
-) -> AnyElement {
-    let number = season.number;
-    let on = choice.seasons.contains(&number);
-    let have = (choice.listed.iter()).filter(|of| of.0 == number).count();
-    let mut count = match season.episode_count {
-        1 => "1 episodio".to_owned(),
-        count => format!("{count} episodios"),
-    };
-    if have > 0 {
-        count = format!("{count} · {have} en «Descargas»");
-    }
-    let name = season_label(season);
-    let row = selectable(("download-season", usize::from(number)), name.clone(), on)
-        .role(Role::CheckBox)
-        .aria_toggled(if on { Toggled::True } else { Toggled::False })
-        .aria_label(format!("{name}, {count}"))
-        .flex()
-        .items_center()
-        .flex_shrink_0()
-        .px_3()
-        .py_2()
-        .when(on, |row| row.font_weight(FontWeight::SEMIBOLD))
-        .when(!on, |row| row.bg(theme::surface_2()))
-        .child(
-            div()
-                .ml_auto()
-                .flex_none()
-                .font_weight(FontWeight::NORMAL)
-                .text_color(theme::text_secondary())
-                .child(count),
-        );
-    let spot = Spot::new(format!("series/download/{number}"))
-        .in_dialog(DIALOG)
-        .in_list(&choice.scroll, index);
-    input::clickable(row, spot, cx, move |view, _, _, cx| {
-        view.toggle_season(number, cx);
-    })
-    .into_any_element()
-}
-
-/// Los episodios de esa serie que ya están en «Descargas», terminados o no.
-fn listed(series: u64, cx: &App) -> HashSet<(u16, u16)> {
-    let list = Downloads::get(cx).map(|downloads| downloads.list());
-    (list.into_iter().flatten().map(|of| of.download))
-        .filter(|of| of.title.id == series)
-        .filter_map(|of| of.episode.map(|of| (of.season, of.number)))
-        .collect()
 }

@@ -694,17 +694,19 @@ impl ManageDownloads {
     /// [`DownloadError::Storage`] si no se puede escribir.
     pub fn add_episodes(&self, all: &[NewDownload]) -> Result<Vec<Option<i64>>, DownloadError> {
         let _adding = lock(&self.0.adding);
+        // Van todos al mismo sitio.
+        let folder = all.first().and_then(|new| new.folder.as_deref());
         let (needed, held) = {
             let queue = lock(&self.0.queue);
             let held: Vec<bool> = all.iter().map(|new| queue.holds(new)).collect();
             let pending = (queue.items.iter())
-                .filter(|of| of.folder.is_none() && of.state != DownloadState::Done)
+                .filter(|of| of.folder.as_deref() == folder && of.state != DownloadState::Done)
                 .map(|of| of.size.unwrap_or(0).saturating_sub(of.received));
             let new = (all.iter().zip(&held).filter(|(_, held)| !**held))
                 .map(|(new, _)| new.size.unwrap_or(0));
             (pending.chain(new).sum(), held)
         };
-        self.0.room(None, Some(needed), 0)?;
+        self.0.room(folder, Some(needed), 0)?;
         // Aparte hasta tenerlos todos: nada empieza si alguno falla.
         let mut fresh = Queue::default();
         let mut added = Vec::new();

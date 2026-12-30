@@ -1,5 +1,6 @@
 //! Pantalla principal: listas de películas y series, y la ficha abierta.
 
+mod activity;
 mod browse;
 #[path = "home.rs"]
 mod home;
@@ -9,7 +10,8 @@ use self::browse::Browse;
 use crate::compose::Services;
 use crate::input::{self, actions::GoBack};
 use crate::movie_view::{
-    Back, MovieView, OpenAddons, OpenDownloads, OpenKey, OpenTitle, PlaybackChanged, Watch,
+    Back, MovieView, OpenActivity, OpenAddons, OpenDownloads, OpenKey, OpenTitle, PlaybackChanged,
+    Watch,
 };
 use crate::player::controls::{NextEpisode, PreviousEpisode, Step};
 use crate::player::monitor::Monitor;
@@ -135,6 +137,8 @@ pub struct CatalogView {
     /// Modo de pantalla (HU-10), leído al abrir y cambiado sin reiniciar.
     mode: DisplayMode,
     settings: Result<ManageSettings, String>,
+    /// El indicador de descargas y «Actividad» (HU-186).
+    activity: activity::Activity,
 }
 
 /// Lo que ocupa el lugar de las listas al elegir un título.
@@ -285,8 +289,10 @@ impl CatalogView {
             section: Section::default(),
             mode,
             settings,
+            activity: Default::default(),
         };
         view.start_load(cx);
+        Self::watch_downloads(cx);
         view
     }
 
@@ -525,6 +531,14 @@ impl CatalogView {
                     .detach();
                 cx.subscribe(&series, |this, _, _: &OpenKey, cx| this.open_key(cx))
                     .detach();
+                cx.subscribe(&series, |this, _, _: &OpenDownloads, cx| {
+                    this.show_downloads(cx)
+                })
+                .detach();
+                cx.subscribe(&series, |this, _, _: &OpenActivity, cx| {
+                    this.open_activity(cx)
+                })
+                .detach();
                 cx.subscribe(&series, |this, _, _: &Back, cx| this.close(cx))
                     .detach();
                 cx.subscribe(&series, |_, _, _: &PlaybackChanged, cx| cx.notify())
@@ -564,9 +578,11 @@ impl CatalogView {
         cx.subscribe(&movie, |this, _, _: &OpenKey, cx| this.open_key(cx))
             .detach();
         cx.subscribe(&movie, |this, _, _: &OpenDownloads, cx| {
-            this.library.show_downloads();
-            this.go(Destination::Library, cx);
-            input::focus_initial(cx);
+            this.show_downloads(cx)
+        })
+        .detach();
+        cx.subscribe(&movie, |this, _, _: &OpenActivity, cx| {
+            this.open_activity(cx)
         })
         .detach();
         cx.subscribe(&movie, |this, _, _: &Back, cx| this.close(cx))
@@ -783,10 +799,12 @@ impl CatalogView {
         };
         let quiet = self.mode == DisplayMode::Television
             && !input::is_focused(&self.destination.spot_key(), window, cx);
+        let activity = self.activity_indicator(cx);
         strip.child(shell::topbar(
             self.destination,
             quiet,
             &self.profile,
+            activity,
             cx,
             |this, to, _, cx| this.go(to, cx),
             |this, _, _, cx| this.switch_profile(cx),
@@ -1054,6 +1072,7 @@ impl Render for CatalogView {
                 )
             },
         );
+        let root = root.children(self.activity_panel(window, cx));
         input::root(root.child(self.torrents.clone()), cx)
     }
 }
@@ -1195,6 +1214,48 @@ mod tests {
         let links = Arc::new(infra_addons::StremioAddons);
         let downloads = application::ManageDownloads::new(store, links).unwrap();
         cx.set_global(crate::movie_view::download::Downloads(downloads));
+    }
+
+    /// HU-186: el indicador, «Actividad», «Reanudar» y «Pausar todo», y el foco al cerrar.
+    #[gpui::test]
+    fn the_activity_indicator_opens_the_list_and_pauses_everything(cx: &mut TestAppContext) {
+        use application::DownloadState;
+
+        let mut film = TestDownloads::film();
+        film.state = DownloadState::Paused(None);
+        film.received /= 2;
+        let (_, downloads) = crate::movie_view::download::fake::queue(vec![film]);
+        cx.update(|cx| {
+            cx.bind_keys(input::actions::bindings());
+            cx.set_global(crate::movie_view::download::Downloads(downloads.clone()));
+        });
+        let (_view, cx) = cx.add_window_view(catalog(1));
+        assert!(cx.debug_bounds("activity-indicator").is_some());
+        cx.update(|window, cx| input::focus_for_test("shell/activity", window, cx));
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("activity-panel").is_some());
+        assert!(cx.debug_bounds("activity-row-1").is_some());
+        focused("activity/close", cx);
+        click("activity/all", cx);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("activity-pause").is_some());
+        click("activity/all", cx);
+        for _ in 0..3000 {
+            cx.run_until_parked();
+            if downloads.list()[0].download.state == DownloadState::Paused(None) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(
+            downloads.list()[0].download.state,
+            DownloadState::Paused(None)
+        );
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("activity-panel").is_none());
+        focused("shell/activity", cx);
     }
 
     #[gpui::test]

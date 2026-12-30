@@ -81,6 +81,8 @@ pub(crate) enum Stage {
     Other,
     /// «Ir a Catálogo» de un título que no se puede buscar.
     Leave,
+    /// Elegir a mano qué se descarga, si no hay propuesta o no se deja.
+    Download,
 }
 
 /// Lo que hace el botón principal cuando no puede reproducir (HU-177).
@@ -121,7 +123,7 @@ pub(super) struct Trouble {
     /// Además del botón principal, «Ir a Fuentes» (CA-177.1).
     addons_too: bool,
     /// No hay ninguna fuente: tampoco qué descargar.
-    no_sources: bool,
+    pub(super) no_sources: bool,
 }
 
 impl EventEmitter<Stage> for MovieView {}
@@ -170,6 +172,7 @@ impl MovieView {
         match stage {
             Stage::Play => self.play_revealed(window, cx),
             Stage::Other => self.open_sources(cx),
+            Stage::Download => self.open_download(cx),
             // La serie sale de su ficha sin pasar por aquí.
             Stage::Leave => {}
         }
@@ -705,9 +708,21 @@ impl MovieView {
         !self.preview
     }
 
+    /// Calidad y audio de la propuesta, para «Actividad».
+    pub(super) fn revealed_traits(&self) -> Option<String> {
+        let badges = &self.revealed.as_ref()?.badges;
+        let audio = badges.audio.as_ref().map(|(_, name)| name.to_string());
+        let traits: Vec<_> = badges.quality.iter().cloned().chain(audio).collect();
+        (!traits.is_empty()).then(|| traits.join(" · "))
+    }
+
     /// La persona eligió otra versión en el panel: pasa a ser la de la ficha.
     pub(super) fn chose(&mut self, stream: &Stream, cx: &mut Context<Self>) {
         (self.from_sheet, self.failed) = (false, None);
+        // Lo que no se pudo descargar era de la anterior.
+        if !self.sources_open || self.download.is_none() {
+            self.saving = None;
+        }
         self.clicked(cx);
         let at = self.asked_at;
         let at = at.unwrap_or_else(|| cx.background_executor().now());
@@ -751,7 +766,7 @@ impl MovieView {
     }
 
     /// Si aún puede llegar una propuesta. Sin ella y sin nada en marcha, la ficha dice por qué.
-    fn proposing(&self) -> bool {
+    pub(super) fn proposing(&self) -> bool {
         self.revealed.is_none()
             && self.search_live
             && match &self.streams {

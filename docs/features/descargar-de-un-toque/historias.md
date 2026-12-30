@@ -17,7 +17,7 @@ Cubre: RF-41.11. Sustituye en la ficha la revisión previa de CA-172.1, HU-140 y
 3. CA-185.3: Al terminar, el botón dice «Descargado». Con la descarga en curso, pulsarlo abre «Actividad».
 4. CA-185.4: Mientras se busca, «Descargar» sigue atenuado (CA-175.2).
 
-**Estado.** pendiente.
+**Estado.** en progreso: implementada (Marta, 2026-12-30); criterios en `docs/04-calidad.md`.
 
 ## HU-186: Ver la actividad de las descargas
 
@@ -31,7 +31,7 @@ Cubre: RF-41.12.
 2. CA-186.2: Al pulsarlo se abre «Actividad», un panel bajo el indicador. Por cada descarga se ve una miniatura, el título, el detalle («Película · 1080p · Latino» o «Serie · T1 E1») y el estado, con barra y porcentaje si avanza y «Completada» si terminó. Debajo va «Pausar todo», o «Reanudar todo» si todo está en pausa.
 3. CA-186.3: Esc, «✕» o volver lo cierran y devuelven el foco al indicador. Funciona con ratón, teclado y mando.
 
-**Estado.** pendiente.
+**Estado.** en progreso: implementada (Marta, 2026-12-30); criterios en `docs/04-calidad.md`.
 
 ## HU-187: Descargar episodios desde su menú
 
@@ -46,4 +46,4 @@ Cubre: RF-41.13.
 3. CA-187.3: Junto al selector «Temporada N ▾» está «Descargar temporada». Descarga los episodios emitidos de esa temporada que no estén ya descargados, con la elección de fuente que ya hace el lote de hoy (HU-144), y avisa si no caben.
 4. CA-187.4: El menú se cierra con Esc o volver y el foco vuelve a «…».
 
-**Estado.** pendiente.
+**Estado.** en progreso: implementada (Marta, 2026-12-30); criterios en `docs/04-calidad.md`.

@@ -182,6 +182,22 @@ pub trait SettingsStore: Send + Sync {
     ///
     /// [`SettingsError::Storage`] si falla el almacenamiento.
     fn set_nav_place(&self, place: NavPlace) -> Result<(), SettingsError>;
+    /// La última carpeta elegida para descargar; `None` es dentro de la aplicación (AD-245).
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsError::Storage`] si falla el almacenamiento.
+    fn download_folder(&self) -> Result<Option<std::path::PathBuf>, SettingsError> {
+        Ok(None)
+    }
+    /// Guarda dónde se descarga.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsError::Storage`] si falla el almacenamiento.
+    fn set_download_folder(&self, _folder: Option<&std::path::Path>) -> Result<(), SettingsError> {
+        Ok(())
+    }
     /// Disco para ver torrents, en GB; `None` si no se ha elegido (HU-43).
     ///
     /// # Errors
@@ -403,6 +419,27 @@ impl ManageSettings {
     /// [`SettingsError::Storage`] si falla el almacenamiento.
     pub fn set_nav_place(&self, place: NavPlace) -> Result<(), SettingsError> {
         self.0.set_nav_place(place)
+    }
+
+    /// Dónde se descarga; `None` es dentro de la aplicación.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsError::Storage`] si falla el almacenamiento.
+    pub fn download_folder(&self) -> Result<Option<std::path::PathBuf>, SettingsError> {
+        self.0.download_folder()
+    }
+
+    /// Guarda dónde se descarga.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsError::Storage`] si falla el almacenamiento.
+    pub fn set_download_folder(
+        &self,
+        folder: Option<&std::path::Path>,
+    ) -> Result<(), SettingsError> {
+        self.0.set_download_folder(folder)
     }
 
     /// Disco para ver torrents, en GB; `None` si no se ha elegido.

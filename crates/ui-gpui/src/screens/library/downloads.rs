@@ -705,6 +705,16 @@ impl Library {
         Some((watch, poster))
     }
 
+    /// El póster de una descarga, que se pide si aún no está.
+    pub(in crate::screens) fn download_picture(
+        &mut self,
+        download: &Download,
+        cx: &mut Context<CatalogView>,
+    ) -> Option<Arc<Image>> {
+        self.load_cover(download, cx);
+        self.downloads.posters.get(&download.id).cloned().flatten()
+    }
+
     /// Carga el póster guardado o el del catálogo, y la duración de la película.
     fn load_cover(&mut self, download: &Download, cx: &mut Context<CatalogView>) {
         let id = download.id;

@@ -203,15 +203,11 @@ pub(crate) fn glass_button_sized(
 /// Acción secundaria de cristal con su dibujo.
 pub(crate) fn glass_icon_button(
     id: impl Into<ElementId>,
-    data: &'static [u8],
+    icon: impl IntoElement,
     label: impl Into<SharedString>,
 ) -> Stateful<Div> {
     let label = label.into();
-    let face = glass()
-        .px_6()
-        .gap_3()
-        .child(glyph(data, theme::text()))
-        .child(label.clone());
+    let face = glass().px_6().gap_3().child(icon).child(label.clone());
     ringed(id, label, face)
 }
 
@@ -463,7 +459,7 @@ pub(crate) fn sheet_primary(
 /// Su acción secundaria, de cristal.
 pub(crate) fn sheet_glass(
     id: impl Into<ElementId>,
-    data: &'static [u8],
+    icon: impl IntoElement,
     label: impl Into<SharedString>,
 ) -> Stateful<Div> {
     let label = label.into();
@@ -473,7 +469,7 @@ pub(crate) fn sheet_glass(
         .border_color(theme::glass_border())
         .text_color(theme::text())
         .group_hover(GROUP, |style| style.bg(theme::hover()))
-        .child(sheet_glyph(data, theme::text()))
+        .child(icon)
         .child(label.clone());
     ringed(id, label, face).rounded(px(SHEET_RADIUS + RING_ROOM))
 }

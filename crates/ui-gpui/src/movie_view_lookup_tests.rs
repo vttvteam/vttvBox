@@ -23,6 +23,8 @@ struct Fakes {
     sheets: Mutex<usize>,
     /// El addon declara su fuente equivalente en todos los episodios.
     grouped: Mutex<bool>,
+    /// Cada episodio tiene su propio enlace directo.
+    numbered: Mutex<bool>,
     /// Las fuentes son torrents.
     torrents: Mutex<bool>,
     /// Cada episodio viene en un torrent distinto.
@@ -151,6 +153,12 @@ impl StreamProvider for Fakes {
             if *self.other_torrent.lock().unwrap() {
                 file.info_hash = format!("{episode:040}");
             }
+        }
+        if *self.numbered.lock().unwrap()
+            && let (StreamSource::Url(url), &StreamTarget::Episode { episode, .. }) =
+                (&mut stream.source, target)
+        {
+            *url = format!("http://127.0.0.1/{episode}.mp4");
         }
         stream.binge_group = self.grouped.lock().unwrap().then(|| "g".into());
         stream.subtitles.push(Subtitle {
@@ -318,6 +326,7 @@ fn fake_service(
         original,
         sheets: Mutex::default(),
         grouped: Mutex::default(),
+        numbered: Mutex::default(),
         torrents: Mutex::default(),
         other_torrent: Mutex::default(),
         // Los enlaces responden, salvo en las pruebas de la conexión, que dicen cuándo.
@@ -1971,7 +1980,7 @@ fn the_download_panel_reuses_what_the_list_already_knows(cx: &mut TestAppContext
         *it.fakes.alive.lock().unwrap() = false;
     };
     close(&mut it);
-    click(download::TRIGGER, it.cx);
+    movie.update(it.cx, MovieView::open_download);
     it.checked();
     assert!(it.painted("source-0-0") && it.painted("sources-sizes"));
     assert!(!it.painted("sources-quiet"));
@@ -1979,7 +1988,7 @@ fn the_download_panel_reuses_what_the_list_already_knows(cx: &mut TestAppContext
 
     close(&mut it);
     it.advance(601);
-    click(download::TRIGGER, it.cx);
+    movie.update(it.cx, MovieView::open_download);
     it.checked();
     assert_eq!(asked(&it), (2, 3));
 }
@@ -1998,30 +2007,27 @@ fn an_untested_link_is_checked_before_downloading_it(cx: &mut TestAppContext) {
     assert_eq!(size(), Err("La fuente no responde.".into()));
 }
 
-/// CA-140.6: si el primer episodio elegido no se puede descargar, la serie no ofrece «Descargar».
+/// CA-140.6: si el primer episodio no se puede descargar, la temporada no se busca y se dice.
 #[gpui::test]
 fn a_series_without_its_first_source_cannot_be_downloaded(cx: &mut TestAppContext) {
     let it = open(cx, &[(0, Some(1))]);
     let movie = it.page.read_with(it.cx, |page, _| page.movie.clone());
-    let plan = |alive: bool, focus: &str, cx: &mut VisualTestContext| {
-        *it.fakes.alive.lock().unwrap() = alive;
-        movie.update(cx, |movie, cx| {
-            movie.batch = Some(vec![episode(1, 1)]);
-            movie.checks.probes.clear();
-            movie.plan_batch(&http(), cx);
-        });
-        for _ in 0..1000 {
-            cx.run_until_parked();
-            if cx.update(|window, cx| input::is_focused(focus, window, cx)) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(1));
+    *it.fakes.alive.lock().unwrap() = false;
+    movie.update(it.cx, |movie, cx| {
+        movie.batch = Some(vec![episode(1, 1)]);
+        movie.checks.probes.clear();
+        movie.plan_batch(&http(), cx);
+    });
+    let mut note = None;
+    for _ in 0..1000 {
+        it.cx.run_until_parked();
+        note = movie.read_with(it.cx, |movie, _| movie.batch_notice());
+        if matches!(&note, Some((_, Some(text))) if !text.starts_with("Buscando")) {
+            break;
         }
-        focus_is(focus, cx);
-    };
-    plan(false, "batch/close", it.cx);
-    it.cx.simulate_keystrokes("enter");
-    plan(true, "batch/submit", it.cx);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(note, Some((None, Some("La fuente no responde.".into()))));
 }
 
 /// CA-141.1: de un torrent sin probar, el tamaño anunciado basta para saber si cabe.

@@ -1,45 +1,39 @@
-//! Descargar una serie de una vez (HU-144, HU-138): con la fuente elegida para el primer episodio
-//! se buscan las de los demás, se dice cuánto suman y se añaden juntos.
+//! Descargar una temporada de una vez (CA-187.3, HU-138): con la fuente propuesta para el primer
+//! episodio se buscan las de los demás y se añaden juntos, sin preguntar.
 
 use super::checks::LinkKey;
-use super::download::{DownloadCard, Downloads, file_size, why_not};
+use super::download::{Downloads, file_size, keep_alive, let_go, why_not};
 use super::{MovieView, StreamsState};
-use crate::input::{self, Spot, actions::GoBack};
-use crate::screens::sources::video_size;
-use crate::theme;
-use crate::widgets::button::{button, plain_button};
-use crate::widgets::collection_name::scrim;
 use application::{
-    DownloadedEpisode, Extras, ManageDownloads, NewDownload, PlannedEpisode, SavedTitle,
-    SeriesPlan, plan_series,
+    DownloadError, DownloadedEpisode, Extras, ManageDownloads, NewDownload, PlannedEpisode,
+    SavedTitle, SeriesPlan, plan_series,
 };
 use domain::{Episode, Stream};
 use futures::{StreamExt, channel::mpsc, channel::oneshot};
-use gpui::{AnyElement, Context, accesskit::Role, div, prelude::*};
+use gpui::Context;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Diálogo con el avance de la búsqueda y su resultado.
-const PLAN: &str = "download-plan";
 /// Cuántos episodios se nombran; de los demás se dice cuántos son.
 const NAMED: usize = 12;
 
-/// La búsqueda de las fuentes de una serie y lo que encontró. Al soltarla se cancela.
+/// La búsqueda de las fuentes de una temporada y lo que encontró. Al soltarla se cancela.
 pub(crate) struct Planning {
     total: usize,
     done: usize,
-    size: u64,
     step: Step,
-    /// Se están creando los archivos: los botones siguen a la vista sin hacer nada.
-    busy: bool,
     stop: Arc<AtomicBool>,
 }
 
 enum Step {
     Searching,
-    /// Con el fallo del intento anterior de añadirla.
-    Ready(SeriesPlan, Option<String>),
-    Added(usize),
+    /// Se están creando los archivos.
+    Adding,
+    /// No caben: faltan esos bytes (CA-187.3).
+    Short(SeriesPlan, u64),
+    /// Ya está; con lo que haya que decir.
+    Done(Option<String>),
 }
 
 impl Drop for Planning {
@@ -49,12 +43,6 @@ impl Drop for Planning {
 }
 
 impl MovieView {
-    /// Abre el panel de descargas para `episodes`, que empiezan por el que se ve.
-    pub(crate) fn open_batch(&mut self, episodes: Vec<Episode>, cx: &mut Context<Self>) {
-        self.batch = Some(episodes);
-        self.open_download(cx);
-    }
-
     /// Busca la fuente de los demás episodios a partir de la elegida para el primero.
     pub(super) fn plan_batch(&mut self, stream: &Stream, cx: &mut Context<Self>) {
         let (Some((first, rest)), Ok(service)) = (
@@ -75,9 +63,7 @@ impl MovieView {
         self.planning = Some(Planning {
             total: rest.len() + 1,
             done: usize::from(probed),
-            size: chosen.size.unwrap_or(0),
             step: Step::Searching,
-            busy: false,
             stop: stop.clone(),
         });
         let (rest, series) = (rest.to_vec(), self.watch.title().clone());
@@ -112,11 +98,10 @@ impl MovieView {
             tracing::warn!(%error, "no se pudo preparar la descarga de una serie");
         }
         cx.spawn(async move |this, cx| {
-            while let Some(size) = told.next().await {
+            while told.next().await.is_some() {
                 let current = this.update(cx, |view, cx| {
                     let planning = view.planning_of(&stop)?;
                     planning.done += 1;
-                    planning.size += size.unwrap_or(0);
                     cx.notify();
                     Some(())
                 });
@@ -136,18 +121,22 @@ impl MovieView {
                 let Some(planning) = view.planning_of(&stop) else {
                     return;
                 };
-                let next = match plan.found.is_empty() {
-                    true => "batch/close",
-                    false => "batch/submit",
-                };
-                planning.step = Step::Ready(plan, error);
-                input::refocus(next, cx);
-                cx.notify();
+                if plan.found.is_empty() {
+                    let why = error.unwrap_or_else(|| "Sin fuentes para esta temporada.".into());
+                    planning.step = Step::Done(Some(why));
+                    let_go(cx);
+                    return cx.notify();
+                }
+                planning.step = Step::Short(plan, 0);
+                view.save_batch(
+                    crate::screens::library::ActiveLibrary::download_folder(cx),
+                    cx,
+                );
             })
             .ok();
         })
         .detach();
-        input::open_dialog(PLAN, cx);
+        keep_alive(cx);
         cx.notify();
     }
 
@@ -156,40 +145,26 @@ impl MovieView {
         (self.planning.as_mut()).filter(|planning| Arc::ptr_eq(&planning.stop, stop))
     }
 
-    /// Cierra el diálogo y cancela la búsqueda. Si ya se añadió, vuelve a la serie.
-    fn close_batch(&mut self, cx: &mut Context<Self>) {
-        let Some(planning) = &self.planning else {
-            return;
-        };
-        let added = matches!(planning.step, Step::Added(_));
-        if planning.busy {
-            return;
-        }
-        self.planning = None;
-        input::close_dialog(PLAN, cx);
-        if added {
-            self.dismiss_sources(cx);
-        }
-        cx.notify();
-    }
-
-    /// Añade a la cola todos los episodios encontrados.
-    fn save_batch(&mut self, cx: &mut Context<Self>) {
+    /// Añade a la cola todos los episodios encontrados, en `folder` o en la aplicación.
+    pub(super) fn save_batch(&mut self, folder: Option<PathBuf>, cx: &mut Context<Self>) {
         let title = self.watch.title().clone();
         let imdb = (self.query.as_ref()).and_then(|query| query.imdb_id().map(str::to_owned));
         let downloads = Downloads::get(cx);
-        let Some(planning) = (self.planning.as_mut()).filter(|planning| !planning.busy) else {
+        let Some(planning) = self.planning.as_mut() else {
             return;
         };
-        let Step::Ready(plan, error) = &mut planning.step else {
-            return;
+        let plan = match &planning.step {
+            Step::Short(plan, _) => plan.clone(),
+            _ => return,
         };
         let (Some(imdb), Some(downloads)) = (imdb, downloads) else {
-            *error = Some("Las descargas no están disponibles. Reinicia vttvBox.".into());
+            let why = "Las descargas no están disponibles. Reinicia vttvBox.";
+            planning.step = Step::Done(Some(why.into()));
+            let_go(cx);
             return cx.notify();
         };
-        let (plan, stop) = (plan.clone(), planning.stop.clone());
-        planning.busy = true;
+        let stop = planning.stop.clone();
+        planning.step = Step::Adding;
         let new: Vec<_> = (plan.found.iter())
             .map(|of| NewDownload {
                 imdb: imdb.clone(),
@@ -202,9 +177,10 @@ impl MovieView {
                 year: title.year,
                 size: of.size,
                 source: of.stream.source.clone(),
-                folder: None,
+                folder: folder.clone(),
             })
             .collect();
+        keep_alive(cx);
         cx.spawn(async move |this, cx| {
             let queue = downloads.clone();
             let added = cx
@@ -214,25 +190,40 @@ impl MovieView {
             this.update(cx, |view, cx| {
                 let step = match added {
                     Ok(ids) => {
-                        let count = ids.iter().flatten().count();
+                        let note = gaps(&plan);
                         view.keep_batch(downloads, plan.found, ids, cx);
-                        input::refocus("batch/close", cx);
-                        Step::Added(count)
+                        Step::Done(note)
                     }
+                    Err(DownloadError::NoSpace { missing }) => Step::Short(plan, missing),
                     Err(error) => {
                         tracing::warn!(%error, "no se pudo añadir una serie");
-                        Step::Ready(plan, Some(why_not(&error)))
+                        Step::Done(Some(why_not(&error)))
                     }
                 };
                 if let Some(planning) = view.planning_of(&stop) {
-                    (planning.step, planning.busy) = (step, false);
+                    planning.step = step;
                 }
+                let_go(cx);
                 cx.notify();
             })
             .ok();
         })
         .detach();
         cx.notify();
+    }
+
+    /// Lo que la temporada tiene que decir: cuánto falta de espacio o un texto.
+    pub(super) fn batch_notice(&self) -> Option<(Option<u64>, Option<String>)> {
+        let planning = self.planning.as_ref()?;
+        match &planning.step {
+            Step::Searching => {
+                let text = format!("Buscando fuentes… {} de {}", planning.done, planning.total);
+                Some((None, Some(text)))
+            }
+            Step::Adding => Some((None, Some("Añadiendo…".into()))),
+            Step::Short(_, missing) => Some((Some(*missing), None)),
+            Step::Done(note) => note.clone().map(|note| (None, Some(note))),
+        }
     }
 
     /// Guarda el póster y los subtítulos de cada episodio, de uno en uno (CA-139.1). Un fallo solo
@@ -303,112 +294,20 @@ impl MovieView {
         }
         cx.notify();
     }
-
-    /// El avance de la búsqueda, lo que se descargaría y, después, dónde seguirlo.
-    pub(super) fn batch_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let planning = self.planning.as_ref()?;
-        let free = (self.download.and_then(|download| download.free))
-            .map(|free| format!("Espacio libre: {}", video_size(free)));
-        let mut lines = Vec::new();
-        let mut warnings = Vec::new();
-        let (mut failure, mut ready) = (None, false);
-        let title = match &planning.step {
-            Step::Searching => {
-                lines.push(format!(
-                    "{} de {} episodios · {}",
-                    planning.done,
-                    planning.total,
-                    video_size(planning.size)
-                ));
-                "Buscando fuentes…"
-            }
-            Step::Ready(plan, error) => {
-                lines.push(format!("{} · {}", count(plan.found.len()), size_of(plan)));
-                lines.extend(free);
-                if !plan.missing.is_empty() {
-                    warnings.push(format!("Sin fuente: {}.", names(plan.missing.iter())));
-                }
-                let other = (plan.found.iter()).filter(|of| of.other_language);
-                let other: Vec<_> = other.map(|of| &of.episode).collect();
-                if !other.is_empty() {
-                    warnings.push(format!("En otro idioma: {}.", names(other.into_iter())));
-                }
-                // Sin ningún episodio no hay nada que añadir.
-                (failure, ready) = (error.clone(), !plan.found.is_empty());
-                match ready {
-                    true => "¿Descargar la serie?",
-                    false => "No se puede descargar",
-                }
-            }
-            Step::Added(added) => {
-                lines.push(format!(
-                    "{}. Su avance está en Biblioteca, en «Descargas».",
-                    count(*added)
-                ));
-                "Descarga añadida"
-            }
-        };
-        let submit = ready.then(|| {
-            let cancel = input::clickable(
-                button("batch-cancel", "Cancelar", theme::surface_2())
-                    .role(Role::Button)
-                    .flex_1()
-                    .py_2()
-                    .text_center(),
-                Spot::new("batch/cancel").in_dialog(PLAN),
-                cx,
-                |view, _, _, cx| view.close_batch(cx),
-            );
-            let submit = input::clickable(
-                plain_button("batch-submit", "Descargar", theme::ivory())
-                    .role(Role::Button)
-                    .flex_1()
-                    .py_2()
-                    .text_center()
-                    .text_color(theme::on_ivory())
-                    .cursor_pointer()
-                    .hover(|style| style.bg(theme::ivory_hover())),
-                Spot::new("batch/submit").in_dialog(PLAN).initial(),
-                cx,
-                |view, _, _, cx| view.save_batch(cx),
-            );
-            let row = div().flex().gap_3().mt_2().child(cancel).child(submit);
-            row.into_any_element()
-        });
-        let body = DownloadCard {
-            dialog: PLAN,
-            close_key: "batch/close",
-            title,
-            lines,
-            warnings,
-            error: failure,
-            buttons: submit,
-        }
-        .render(Self::close_batch, cx);
-        let el = scrim()
-            .on_action(cx.listener(|view, _: &GoBack, _, cx| view.close_batch(cx)))
-            .child(body);
-        Some(input::dialog(PLAN, el, cx))
-    }
 }
 
-fn count(episodes: usize) -> String {
-    match episodes {
-        1 => "1 episodio".into(),
-        count => format!("{count} episodios"),
+/// Lo que no salió como se pidió (CA-144.4).
+fn gaps(plan: &SeriesPlan) -> Option<String> {
+    let mut lines = Vec::new();
+    if !plan.missing.is_empty() {
+        lines.push(format!("Sin fuente: {}.", names(plan.missing.iter())));
     }
-}
-
-/// La suma, que es un mínimo si alguna fuente no dice su tamaño.
-fn size_of(plan: &SeriesPlan) -> String {
-    let known: u64 = plan.found.iter().filter_map(|of| of.size).sum();
-    if plan.found.iter().all(|of| of.size.is_some()) {
-        video_size(known)
-    } else if known == 0 {
-        "tamaño desconocido".into()
-    } else {
-        format!("más de {}", video_size(known))
+    let other = (plan.found.iter()).filter(|of| of.other_language);
+    let other: Vec<_> = other.map(|of| &of.episode).collect();
+    if !other.is_empty() {
+        lines.push(format!("En otro idioma: {}.", names(other.into_iter())));
     }
+    (!lines.is_empty()).then(|| lines.join(" "))
 }
 
 fn names<'a>(episodes: impl ExactSizeIterator<Item = &'a Episode>) -> String {

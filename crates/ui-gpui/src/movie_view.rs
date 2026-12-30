@@ -21,8 +21,7 @@ use crate::timing::Timing;
 use crate::torrent_panel::{Engine, TorrentPanel, category};
 use crate::widgets::{
     add_to_panel::AddToPanel,
-    button::{glass_icon_button, sheet_glass},
-    continue_row, icon,
+    continue_row,
     side_panel::{self, Zoomed},
 };
 use application::{
@@ -324,6 +323,10 @@ impl EventEmitter<OpenKey> for MovieView {}
 pub(crate) struct OpenDownloads;
 impl EventEmitter<OpenDownloads> for MovieView {}
 
+/// Pide abrir «Actividad» (CA-185.3).
+pub(crate) struct OpenActivity;
+impl EventEmitter<OpenActivity> for MovieView {}
+
 /// Avisa de que empezó o terminó una reproducción.
 pub(crate) struct PlaybackChanged;
 
@@ -405,6 +408,10 @@ pub struct MovieView {
     download: Option<download::Download>,
     /// Se eligió qué descargar y falta decir dónde (HU-141).
     saving: Option<download::Saving>,
+    /// Se pidió descargar sin propuesta aún (CA-187.2).
+    ordered: Option<download::Order>,
+    /// Torrent que se descarga si se enciende el motor (CA-185.1).
+    awaiting: Option<Stream>,
     /// Los episodios de una serie que se van a descargar juntos (HU-144).
     batch: Option<Vec<Episode>>,
     /// La búsqueda de sus fuentes.
@@ -526,6 +533,8 @@ impl MovieView {
             from_sheet: false,
             download: None,
             saving: None,
+            ordered: None,
+            awaiting: None,
             batch: None,
             planning: None,
             film: None,
@@ -1295,6 +1304,14 @@ impl MovieView {
             }
             if let Some(switch) = &mut self.switch {
                 switch.ahead = None;
+            }
+        }
+        if let Some(stream) = self.awaiting.take() {
+            match panel.read(cx).engine().clone() {
+                Engine::On => self.fetch_stream(stream, cx),
+                Engine::Off => download::let_go(cx),
+                Engine::Failed(why) => self.fail_download(why, cx),
+                _ => self.awaiting = Some(stream),
             }
         }
         match &panel.read(cx).engine().clone() {
@@ -2347,7 +2364,6 @@ impl Render for MovieView {
                 waiting: self.waiting.is_some(),
                 error: self.message.as_deref(),
                 download: self.download,
-                batch: self.batch.is_some(),
                 answered,
                 qualities,
                 mascot: &self.mascot,
@@ -2364,7 +2380,7 @@ impl Render for MovieView {
         } else {
             "Reproducir"
         };
-        let (play, badges, off_download) = self.main_action(label.into(), ficha::START, cx);
+        let (play, badges, _) = self.main_action(label.into(), ficha::START, cx);
         let curtain = self.curtain(cx);
         let controls = Controls {
             back: input::clickable(
@@ -2392,31 +2408,8 @@ impl Render for MovieView {
             curtain,
             television,
             add: add_button.map(IntoElement::into_any_element),
-            download: matches!(self.watch, Watch::Movie(_)).then(|| {
-                let done = download::in_app(self.watch.title(), cx);
-                let (glyph, name) = if done {
-                    (icon::DOWNLOADED, "Descargada. Ver en «Descargas»")
-                } else {
-                    (icon::DOWNLOAD, "Descargar")
-                };
-                // Sin propuesta aún no hay qué descargar (CA-175.2), ni sin fuentes.
-                let off = off_download && !done;
-                let button = if television {
-                    glass_icon_button("movie-download", glyph, name)
-                } else {
-                    sheet_glass("movie-download", glyph, name)
-                }
-                .when(off, |button| button.opacity(0.4));
-                let (button, spot) = download::on_sheet(button, download::TRIGGER, television);
-                input::clickable(button, spot, cx, move |view, _, _, cx| {
-                    if done {
-                        cx.emit(OpenDownloads);
-                    } else if !off {
-                        view.open_download(cx);
-                    }
-                })
-                .into_any_element()
-            }),
+            download: matches!(self.watch, Watch::Movie(_))
+                .then(|| self.sheet_download(download::TRIGGER, cx)),
             resume: (self.resume).and_then(|at| continue_row::resume(at, self.resume_total)),
             body: None,
             show: Show::All,
@@ -2438,7 +2431,6 @@ impl Render for MovieView {
             .child(page)
             .children(dialog)
             .children(self.saving_dialog(cx))
-            .children(self.batch_dialog(cx))
             .children(add_panel)
     }
 }

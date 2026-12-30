@@ -2,23 +2,27 @@
 //! dónde se guarda (HU-141).
 
 use super::checks::LinkKey;
-use super::{MovieView, Step as Next, Switch, Watch};
+use super::ficha::Stage;
+use super::{MovieView, OpenActivity, OpenDownloads, Step as Next, Switch, Watch};
 use crate::input::{self, Dir, Spot, actions::GoBack};
 use crate::screens::library::ActiveLibrary;
 use crate::screens::sources::{self, StreamsState, video_size};
 use crate::theme;
-use crate::widgets::button::{button, icon_button, plain_button, tall};
+use crate::widgets::button::{
+    button, glass_icon_button, icon_button, plain_button, sheet_glass, tall,
+};
 use crate::widgets::collection_name::{card, scrim};
 use crate::widgets::icon;
 use application::{
-    DownloadError, DownloadState, DownloadedEpisode, Extras, ListStreams, ManageDownloads,
-    ManageStorage, NewDownload, SavedTitle,
+    DownloadError, DownloadState, DownloadStatus, DownloadedEpisode, Extras, ListStreams,
+    ManageDownloads, ManageStorage, NewDownload, SavedTitle,
 };
 use domain::{Episode, Stream, StreamSource, Title};
 use gpui::{
-    AnyElement, App, Context, Div, FontWeight, Global, Image, PathPromptOptions, Stateful, Window,
-    div, prelude::*,
+    AnyElement, App, Context, Div, Entity, FontWeight, Global, Image, PathPromptOptions, Stateful,
+    Window, accesskit::Role, div, prelude::*, rems,
 };
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -39,15 +43,81 @@ impl Downloads {
     }
 }
 
-/// Si esa película ya está descargada dentro de la aplicación (CA-142.6).
-pub(super) fn in_app(title: &Title, cx: &App) -> bool {
-    Downloads::get(cx).is_some_and(|downloads| {
-        downloads.list().iter().any(|status| {
-            let of = &status.download;
-            let done = of.state == DownloadState::Done && of.folder.is_none();
-            done && (of.title.kind, of.title.id) == (title.kind, title.id)
-        })
-    })
+/// La descarga de una película o de un episodio, con la que no ha terminado por delante.
+pub(crate) fn status_of(
+    title: &Title,
+    episode: Option<(u16, u16)>,
+    cx: &App,
+) -> Option<DownloadStatus> {
+    let mut all = Downloads::get(cx)?.list();
+    all.retain(|of| {
+        let of = &of.download;
+        (of.title.kind, of.title.id) == (title.kind, title.id)
+            && of.episode.as_ref().map(|of| (of.season, of.number)) == episode
+    });
+    let at = (all.iter()).position(|of| of.download.state != DownloadState::Done);
+    let at = at.unwrap_or(0);
+    (at < all.len()).then(|| all.swap_remove(at))
+}
+
+/// Cuánto se lleva recibido, de 0 a 1.
+pub(crate) fn portion(of: &application::Download) -> f32 {
+    of.size
+        .filter(|&size| size > 0)
+        .map_or(0., |size| (of.received as f64 / size as f64).min(1.) as f32)
+}
+
+/// En qué está una descarga, con su porcentaje si se sabe (CA-185.1, CA-186.2).
+pub(crate) fn state_text(of: &application::Download) -> String {
+    let percent = |label: &str| match of.size {
+        Some(size) if size > 0 => {
+            let percent = (portion(of) * 100.) as u32;
+            format!("{label} · {} %", percent.min(99))
+        }
+        _ => label.to_owned(),
+    };
+    match of.state {
+        DownloadState::Active => percent("Descargando"),
+        DownloadState::Paused(_) => percent("En pausa"),
+        DownloadState::Waiting => "En espera".into(),
+        DownloadState::Failed(_) => "Descarga detenida".into(),
+        DownloadState::Removing => "Borrando…".into(),
+        DownloadState::Done => "Completada".into(),
+    }
+}
+
+/// «1080p · Latino» de las películas pedidas desde que se abrió la aplicación (CA-186.2).
+// shortcut: no se guarda con la descarga; tras reiniciar «Actividad» no lo dice.
+#[derive(Default)]
+pub(crate) struct DownloadTraits(pub HashMap<i64, String>);
+
+impl Global for DownloadTraits {}
+
+/// Las vistas que aún buscan o añaden algo: salir de su pantalla no lo cancela.
+#[derive(Default)]
+struct Held(Vec<Entity<MovieView>>);
+
+impl Global for Held {}
+
+pub(super) fn keep_alive(cx: &mut Context<MovieView>) {
+    let view = cx.entity();
+    let held = &mut cx.default_global::<Held>().0;
+    if !held.contains(&view) {
+        held.push(view);
+    }
+}
+
+pub(super) fn let_go(cx: &mut Context<MovieView>) {
+    let view = cx.entity();
+    cx.default_global::<Held>().0.retain(|of| *of != view);
+}
+
+/// Lo que se pide descargar sin abrir nada y espera la propuesta (CA-187.2, CA-187.3).
+pub(crate) enum Order {
+    /// Lo que enseña esta vista.
+    One,
+    /// Esos episodios, que empiezan por el de esta vista.
+    Season(Vec<Episode>),
 }
 
 /// El «Descargar» de una ficha. En Televisión crece y sigue a «Otra versión» (CA-178.2).
@@ -119,6 +189,8 @@ pub(crate) struct Saving {
     /// Ya se sabe que responde y no es HLS.
     probed: bool,
     step: Step,
+    /// Se pidió con un solo toque: sin diálogo (CA-185.1).
+    quiet: bool,
 }
 
 /// En qué punto está el diálogo.
@@ -129,6 +201,8 @@ enum Step {
     Busy,
     /// Ya está en la cola.
     Added,
+    /// No cabe: faltan esos bytes (CA-185.2).
+    Short(u64),
 }
 
 /// Lo del panel mientras se elige qué descargar.
@@ -153,6 +227,253 @@ impl MovieView {
         self.show_sources(cx);
     }
 
+    /// Descarga la propuesta en el destino de siempre, sin preguntar nada (CA-185.1).
+    pub(crate) fn download_revealed(&mut self, cx: &mut Context<Self>) {
+        if let Some(stream) = self.revealed_stream().cloned() {
+            self.fetch_stream(stream, cx);
+        }
+    }
+
+    /// Añade `stream` o, con una temporada entera, busca las demás. Un torrent con el motor
+    /// apagado pide encenderlo primero.
+    pub(super) fn fetch_stream(&mut self, stream: Stream, cx: &mut Context<Self>) {
+        if matches!(stream.source, StreamSource::Torrent(_)) && self.torrents_on(cx).is_none() {
+            self.awaiting = Some(stream);
+            return self.ask_engine(cx);
+        }
+        if self.batch.is_some() {
+            return self.plan_batch(&stream, cx);
+        }
+        self.saving = Some(self.chosen_to_save(stream, true));
+        keep_alive(cx);
+        self.save(ActiveLibrary::download_folder(cx), cx);
+    }
+
+    fn chosen_to_save(&self, stream: Stream, quiet: bool) -> Saving {
+        let probe = self.checks.probes.get(&LinkKey::from(&stream.source));
+        Saving {
+            size: probe.and_then(|probe| probe.size),
+            probed: probe.is_some(),
+            step: Step::Asking(None),
+            stream,
+            quiet,
+        }
+    }
+
+    /// Pide descargar en cuanto haya propuesta, sin que la vista se pinte.
+    pub(crate) fn order(&mut self, order: Order, cx: &mut Context<Self>) {
+        self.preview();
+        self.ordered = Some(order);
+        keep_alive(cx);
+        cx.observe_self(Self::run_order).detach();
+        self.search(cx);
+        cx.notify();
+    }
+
+    fn run_order(&mut self, cx: &mut Context<Self>) {
+        if self.ordered.is_none() {
+            return;
+        }
+        self.reveal(cx);
+        if let Some(stream) = self.revealed_stream().cloned() {
+            if let Some(Order::Season(episodes)) = self.ordered.take() {
+                self.batch = Some(episodes);
+            }
+            self.fetch_stream(stream, cx);
+        } else if let Some(trouble) = self.trouble(cx) {
+            self.ordered = None;
+            let why = format!("{}. {}", trouble.title, trouble.text);
+            self.fail_download(why, cx);
+        }
+    }
+
+    /// Lo que no llegó a pedirse se dice donde iba su botón.
+    pub(super) fn fail_download(&mut self, why: String, cx: &mut Context<Self>) {
+        let source = StreamSource::Url(String::new());
+        self.saving = Some(Saving {
+            stream: Stream {
+                addon: String::new(),
+                name: String::new(),
+                description: String::new(),
+                size_bytes: None,
+                file_name: None,
+                binge_group: None,
+                source,
+                subtitles: Vec::new(),
+            },
+            size: None,
+            probed: false,
+            step: Step::Asking(Some(why)),
+            quiet: true,
+        });
+        let_go(cx);
+        cx.notify();
+    }
+
+    /// El «Descargar» de una ficha, que después dice cómo va (CA-185.1, CA-185.3, CA-185.4).
+    pub(crate) fn sheet_download(
+        &mut self,
+        key: &'static str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if let Some(notice) = self.download_notice(key, true, cx) {
+            return notice;
+        }
+        let episode = match &self.watch {
+            Watch::Episode(_, of) => Some((of.season, of.number)),
+            Watch::Movie(_) => None,
+        };
+        let status = status_of(self.watch.title(), episode, cx).map(|of| of.download);
+        let done = status
+            .as_ref()
+            .is_some_and(|of| of.state == DownloadState::Done);
+        let listed = status.is_some();
+        let busy =
+            (self.saving.as_ref()).is_some_and(|of| of.quiet && matches!(of.step, Step::Busy));
+        // Sin propuesta aún no hay qué descargar (CA-175.2), ni sin fuentes.
+        let off = !listed
+            && (busy
+                || self.pressed.is_some()
+                || (self.revealed.is_none()
+                    && (self.proposing()
+                        || self.trouble(cx).is_some_and(|trouble| trouble.no_sources))));
+        let television = self.television();
+        let (size, ink) = (if television { 1.25 } else { 1.1875 }, theme::text());
+        let (glyph, label) = match &status {
+            Some(of) if done => (
+                icon::glyph(icon::DOWNLOADED, ink)
+                    .size(rems(size))
+                    .into_any_element(),
+                "Descargado".to_owned(),
+            ),
+            Some(of) => (
+                icon::progress_ring(portion(of), size, ink).into_any_element(),
+                state_text(of),
+            ),
+            None => (
+                icon::glyph(icon::DOWNLOAD, ink)
+                    .size(rems(size))
+                    .into_any_element(),
+                if busy { "Descargando" } else { "Descargar" }.to_owned(),
+            ),
+        };
+        let button = if television {
+            glass_icon_button("movie-download", glyph, label)
+        } else {
+            sheet_glass("movie-download", glyph, label)
+        }
+        .when(off, |button| button.opacity(0.4));
+        let (button, spot) = on_sheet(button, key, television);
+        input::clickable(button, spot, cx, move |view, _, _, cx| {
+            if done {
+                cx.emit(OpenDownloads);
+            } else if listed {
+                cx.emit(OpenActivity);
+            } else if off {
+            } else if view.revealed.is_some() {
+                view.download_revealed(cx);
+            } else if view.preview {
+                cx.emit(Stage::Download);
+            } else {
+                view.open_download(cx);
+            }
+        })
+        .into_any_element()
+    }
+
+    /// En el sitio del botón: la búsqueda, que no cabe (CA-185.2) o por qué no se pudo. `other`
+    /// ofrece elegir otra fuente, que solo cabe en una ficha.
+    pub(crate) fn download_notice(
+        &self,
+        key: &'static str,
+        other: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let quiet = self.saving.as_ref().filter(|of| of.quiet);
+        let (mut short, mut text, mut again) = (None, None, false);
+        if self.ordered.is_some() {
+            text = Some("Buscando fuentes…".to_owned());
+        }
+        match quiet.map(|of| &of.step) {
+            Some(Step::Short(missing)) => short = Some(*missing),
+            Some(Step::Asking(Some(why))) => (text, again) = (Some(why.clone()), other),
+            _ => {}
+        }
+        if let Some((missing, note)) = self.batch_notice() {
+            (short, text) = (missing, note);
+        }
+        if short.is_none() && text.is_none() {
+            return None;
+        }
+        let television = self.television();
+        let ink = if short.is_some() {
+            theme::warning()
+        } else {
+            theme::text_secondary()
+        };
+        let text = short.map_or(text, |missing| {
+            Some(format!("Faltan {} de espacio", video_size(missing)))
+        })?;
+        let folder = short.is_some() || text == why_not(&DownloadError::Storage(String::new()));
+        let action = |id: &'static str, label: &'static str| {
+            let face = button(id, label, theme::surface_2())
+                .role(Role::Button)
+                .py_2()
+                .flex_none();
+            if television { tall(face) } else { face }
+        };
+        let spot = || {
+            let spot = Spot::new(key);
+            if television {
+                spot.toward(Dir::Right, sources::TRIGGER)
+            } else {
+                spot
+            }
+        };
+        let folder = folder.then(|| {
+            input::clickable(
+                action("sheet-folder", "Elegir carpeta…"),
+                spot(),
+                cx,
+                |view, _, _, cx| view.choose_folder(cx),
+            )
+            .debug_selector(|| "sheet-folder".into())
+        });
+        let again = (again && folder.is_none()).then(|| {
+            input::clickable(
+                action("sheet-other-download", "Elegir otra fuente"),
+                spot(),
+                cx,
+                |view, _, _, cx| {
+                    view.saving = None;
+                    if view.preview {
+                        cx.emit(Stage::Download);
+                    } else {
+                        view.open_download(cx);
+                    }
+                },
+            )
+        });
+        Some(
+            div()
+                .debug_selector(|| "sheet-download-notice".into())
+                .flex()
+                .items_center()
+                .gap_3()
+                .px_2()
+                .child(
+                    div()
+                        .max_w(rems(22.))
+                        .text_color(ink)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(text),
+                )
+                .children(folder)
+                .children(again)
+                .into_any_element(),
+        )
+    }
+
     /// Pide encender el motor sin elegir ninguna fuente, con el aviso de siempre (CA-140.7).
     pub(crate) fn ask_engine(&mut self, cx: &mut Context<Self>) {
         self.torrents.update(cx, |panel, cx| panel.ask(cx));
@@ -175,16 +496,7 @@ impl MovieView {
             self.waiting = Some(stream.clone());
             return self.ask_engine(cx);
         }
-        if self.batch.is_some() {
-            return self.plan_batch(stream, cx);
-        }
-        let probe = self.checks.probes.get(&LinkKey::from(&stream.source));
-        self.saving = Some(Saving {
-            stream: stream.clone(),
-            size: probe.and_then(|probe| probe.size),
-            probed: probe.is_some(),
-            step: Step::Asking(None),
-        });
+        self.saving = Some(self.chosen_to_save(stream.clone(), false));
         input::open_dialog(WHERE, cx);
         cx.notify();
     }
@@ -208,6 +520,12 @@ impl MovieView {
 
     /// Abre el selector del sistema; cancelarlo deja el diálogo como estaba (CA-141.1).
     fn choose_folder(&mut self, cx: &mut Context<Self>) {
+        // Al cancelar se queda como estaba.
+        let before = match self.saving.as_ref().map(|of| &of.step) {
+            Some(Step::Short(missing)) => Some(*missing),
+            _ => None,
+        };
+        let back = move || before.map_or(Step::Asking(None), Step::Short);
         self.saving_step(Step::Busy, cx);
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: false,
@@ -218,13 +536,20 @@ impl MovieView {
         cx.spawn(async move |this, cx| {
             let picked = picked.await.map(|picked| picked.map(|paths| paths?.pop()));
             this.update(cx, |view, cx| match picked {
-                Ok(Ok(Some(folder))) => view.save(Some(folder), cx),
+                Ok(Ok(Some(folder))) => {
+                    ActiveLibrary::set_download_folder(Some(&folder), cx);
+                    if view.planning.is_some() {
+                        view.save_batch(Some(folder), cx);
+                    } else {
+                        view.save(Some(folder), cx);
+                    }
+                }
                 Ok(Err(error)) => {
                     tracing::warn!(%error, "no se pudo abrir el selector de carpetas");
                     let why = "No se pudo abrir el selector de carpetas.".to_owned();
                     view.saving_step(Step::Asking(Some(why)), cx);
                 }
-                _ => view.saving_step(Step::Asking(None), cx),
+                _ => view.saving_step(back(), cx),
             })
             .ok();
         })
@@ -244,10 +569,18 @@ impl MovieView {
         let title = self.watch.title();
         // Desde la biblioteca el título llega sin año: lo dice su ficha.
         let sheet = self.detail.details().and_then(|details| details.title.year);
+        let episode = match &self.watch {
+            Watch::Episode(_, of) => Some(DownloadedEpisode {
+                season: of.season,
+                number: of.number,
+                name: of.name.clone(),
+            }),
+            Watch::Movie(_) => None,
+        };
         let mut new = NewDownload {
             imdb: imdb.to_owned(),
             title: SavedTitle::from(title),
-            episode: None,
+            episode,
             year: title.year.or(sheet),
             size: saving.size,
             source: saving.stream.source.clone(),
@@ -261,27 +594,47 @@ impl MovieView {
                 .background_executor()
                 .spawn(async move {
                     if !probed {
-                        new.size = file_size(service.as_ref(), &stream)?;
+                        new.size =
+                            file_size(service.as_ref(), &stream).map_err(|why| (None, why))?;
                     }
                     downloads.add(&new).map_err(|error| {
                         tracing::warn!(%error, "no se pudo añadir una descarga");
-                        why_not(&error)
+                        let missing = match &error {
+                            DownloadError::NoSpace { missing } => Some(*missing),
+                            _ => None,
+                        };
+                        (missing, why_not(&error))
                     })
                 })
                 .await;
             this.update(cx, |view, cx| {
+                let_go(cx);
+                let quiet = view.saving.as_ref().is_some_and(|of| of.quiet);
                 let step = match added {
                     Ok(id) => {
                         view.keep_extras(id, cx);
+                        view.note_traits(id, cx);
+                        if quiet {
+                            // El botón ya lo dice.
+                            view.saving = None;
+                            return cx.notify();
+                        }
                         Step::Added
                     }
-                    Err(why) => Step::Asking(Some(why)),
+                    Err((Some(missing), _)) if quiet => Step::Short(missing),
+                    Err((_, why)) => Step::Asking(Some(why)),
                 };
                 view.saving_step(step, cx);
             })
             .ok();
         })
         .detach();
+    }
+
+    fn note_traits(&self, id: i64, cx: &mut Context<Self>) {
+        if let Some(traits) = self.revealed_traits() {
+            cx.default_global::<DownloadTraits>().0.insert(id, traits);
+        }
     }
 
     /// Baja el póster y los subtítulos que se ofrecerían con conexión y los guarda con la película
@@ -301,7 +654,7 @@ impl MovieView {
             StreamsState::Ready(found) => found.report.connection,
             _ => Default::default(),
         };
-        let (stream, title) = (saving.stream.clone(), self.watch.title().clone());
+        let (stream, (title, episode)) = (saving.stream.clone(), self.watch.parts());
         let (service, catalog, wanted) = (
             self.service.clone(),
             self.catalog.clone(),
@@ -324,8 +677,13 @@ impl MovieView {
                 let Ok(service) = service else {
                     return;
                 };
-                let (subtitles, failed) =
-                    service.external_subtitles(&title, None, &stream, &wanted, connection);
+                let (subtitles, failed) = service.external_subtitles(
+                    &title,
+                    episode.as_ref(),
+                    &stream,
+                    &wanted,
+                    connection,
+                );
                 tracing::info!(
                     saved = subtitles.len(),
                     failed,
@@ -463,7 +821,7 @@ impl MovieView {
 
     /// Pregunta dónde se guarda y, después, dice dónde seguir la descarga.
     pub(super) fn saving_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let saving = self.saving.as_ref()?;
+        let saving = self.saving.as_ref().filter(|of| !of.quiet)?;
         let added = matches!(saving.step, Step::Added);
         let (title, text) = if added {
             let text = "Su avance está en Biblioteca, en «Descargas».".to_owned();
@@ -501,6 +859,7 @@ impl MovieView {
                 cx,
                 |view, _, _, cx| {
                     if view.asking() {
+                        ActiveLibrary::set_download_folder(None, cx);
                         view.save(None, cx);
                     }
                 },
@@ -584,3 +943,103 @@ pub(crate) fn why_not(error: &DownloadError) -> String {
 
 /// Botón que abre el panel, al que vuelve el foco.
 pub(crate) const TRIGGER: &str = "movie/download";
+
+/// Descargas de prueba que aceptan lo que se pida: la que corre se queda en el 34 %.
+#[cfg(test)]
+pub(crate) mod fake {
+    use application::{
+        Download, DownloadError, DownloadState, DownloadStore, Extras, LinkDownloader,
+        ManageDownloads, MediaSource, NewDownload, Progress,
+    };
+    use domain::StreamSource;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    pub(crate) struct Store {
+        saved: Mutex<Vec<Download>>,
+        /// Lo que se pidió añadir.
+        pub added: Mutex<Vec<NewDownload>>,
+        /// Lo libre fuera de una carpeta elegida, que siempre tiene sitio.
+        pub free: AtomicU64,
+    }
+
+    impl DownloadStore for Store {
+        fn list(&self) -> Result<Vec<Download>, DownloadError> {
+            Ok(self.saved.lock().unwrap().clone())
+        }
+        fn add(&self, new: &NewDownload) -> Result<Download, DownloadError> {
+            let mut added = self.added.lock().unwrap();
+            added.push(new.clone());
+            Ok(Download {
+                id: 100 + added.len() as i64,
+                imdb: new.imdb.clone(),
+                title: new.title.clone(),
+                episode: new.episode.clone(),
+                year: new.year,
+                size: Some(100),
+                received: 0,
+                folder: new.folder.clone(),
+                file: "a".into(),
+                state: DownloadState::Waiting,
+            })
+        }
+        fn source(&self, _: i64) -> Result<StreamSource, DownloadError> {
+            Ok(StreamSource::Url("http://127.0.0.1/a.mp4".into()))
+        }
+        fn partial(&self, _: &Download) -> Result<PathBuf, DownloadError> {
+            Ok(PathBuf::from("a"))
+        }
+        fn save(&self, _: i64, _: u64, _: Option<u64>) -> Result<(), DownloadError> {
+            Ok(())
+        }
+        fn finish(&self, _: &Download) -> Result<(String, u64), DownloadError> {
+            Ok(("a".into(), 100))
+        }
+        fn discard(&self, _: &Download) -> Result<(), DownloadError> {
+            Ok(())
+        }
+        fn delete(&self, _: &Download) -> Result<(), DownloadError> {
+            Ok(())
+        }
+        fn file(&self, _: &Download) -> Option<PathBuf> {
+            None
+        }
+        fn open(&self, _: &Download) -> Result<Box<dyn MediaSource>, DownloadError> {
+            Err(DownloadError::NotYet)
+        }
+        fn keep(&self, _: &Download, _: &Extras) -> Result<(), DownloadError> {
+            Ok(())
+        }
+        fn extras(&self, _: &Download) -> Extras {
+            Extras::default()
+        }
+        fn free_space(&self, folder: Option<&Path>) -> Option<u64> {
+            folder.map_or(Some(self.free.load(Ordering::SeqCst)), |_| Some(u64::MAX))
+        }
+    }
+
+    struct Links;
+
+    impl LinkDownloader for Links {
+        fn download(&self, _: &str, _: &Path, progress: &Progress) -> Result<(), DownloadError> {
+            progress.begin(34, Some(100));
+            while !progress.stopped() {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            Err(DownloadError::Stopped)
+        }
+    }
+
+    /// Una cola nueva sobre `saved`, con sitio de sobra.
+    pub(crate) fn queue(saved: Vec<Download>) -> (Arc<Store>, ManageDownloads) {
+        let store = Arc::new(Store {
+            saved: Mutex::new(saved),
+            free: AtomicU64::new(u64::MAX),
+            ..Store::default()
+        });
+        let downloads = ManageDownloads::new(store.clone(), Arc::new(Links)).unwrap();
+        (store, downloads)
+    }
+}

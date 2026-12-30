@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 const DISPLAY_MODE: &str = "display_mode";
 const NAV_PLACE: &str = "nav_place";
+const DOWNLOAD_FOLDER: &str = "download_folder";
 const CACHE_GB: &str = "torrent_cache_gb";
 const IMAGE_MB: &str = "image_cache_mb";
 const CHECK_LANGUAGES: &str = "check_source_languages";
@@ -112,6 +113,19 @@ impl SettingsStore for SqliteStore {
             DisplayMode::Television => "television",
         };
         self.save_setting(DISPLAY_MODE, value)
+    }
+
+    fn download_folder(&self) -> Result<Option<std::path::PathBuf>, SettingsError> {
+        let saved = self
+            .text(DOWNLOAD_FOLDER)?
+            .filter(|folder| !folder.is_empty());
+        Ok(saved.map(Into::into))
+    }
+
+    fn set_download_folder(&self, folder: Option<&std::path::Path>) -> Result<(), SettingsError> {
+        // shortcut: una ruta que no es UTF-8 se guarda alterada y falla al usarla.
+        let folder = folder.map(|folder| folder.to_string_lossy());
+        self.save_setting(DOWNLOAD_FOLDER, folder.as_deref().unwrap_or_default())
     }
 
     fn nav_place(&self) -> Result<Option<NavPlace>, SettingsError> {
@@ -388,6 +402,20 @@ mod tests {
     use crate::tests::{addon, schema_version, with_temp_db};
     use application::{AddonStore, ManageProfiles, ManageSettings};
     use std::sync::Arc;
+
+    /// AD-245: la carpeta de descargas se recuerda y se puede volver a la aplicación.
+    #[test]
+    fn the_download_folder_is_remembered_and_can_be_cleared() {
+        with_temp_db("download-folder", |path| {
+            let settings = ManageSettings::new(Arc::new(SqliteStore::open(path).unwrap()));
+            assert_eq!(settings.download_folder(), Ok(None));
+            let folder = std::path::Path::new("C:/pelis");
+            settings.set_download_folder(Some(folder)).unwrap();
+            assert_eq!(settings.download_folder(), Ok(Some(folder.into())));
+            settings.set_download_folder(None).unwrap();
+            assert_eq!(settings.download_folder(), Ok(None));
+        });
+    }
 
     #[test]
     fn defaults_to_desktop_and_persists_across_reopening() {

@@ -86,7 +86,7 @@ impl Destination {
 }
 
 /// El lado de la ventana en el que está la barra, si es vertical.
-fn side(place: NavPlace) -> Option<Dir> {
+pub(crate) fn side(place: NavPlace) -> Option<Dir> {
     match place {
         NavPlace::Top => None,
         NavPlace::Left => Some(Dir::Left),
@@ -131,6 +131,7 @@ mod tests {
                 Destination::Home,
                 false,
                 &profile,
+                None,
                 cx,
                 |this, to, _, _| this.0 = Some(to),
                 |_, _, _, _| {},

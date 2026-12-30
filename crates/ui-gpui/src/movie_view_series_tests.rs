@@ -295,3 +295,153 @@ fn on_television_the_remote_follows_the_same_order_on_a_series(cx: &mut TestAppC
         assert!(!input::is_focused("series/play", window, cx));
     });
 }
+
+/// La serie de prueba con sus descargas de prueba.
+fn downloading<'a>(cx: &'a mut TestAppContext) -> (Sheet<'a>, Arc<download::fake::Store>) {
+    let (store, downloads) = download::fake::queue(Vec::new());
+    cx.update(|cx| cx.set_global(download::Downloads(downloads)));
+    let mut it = series_sheet(cx, false, None);
+    it.next();
+    (it, store)
+}
+
+impl Sheet<'_> {
+    /// Deja correr los hilos hasta que se cumpla `done`, repintando.
+    fn wait(&mut self, what: &str, mut done: impl FnMut(&mut Self) -> bool) {
+        for _ in 0..3000 {
+            self.series.update(self.cx, |_, cx| cx.notify());
+            self.cx.run_until_parked();
+            if done(self) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!("no llegó: {what}");
+    }
+
+    fn says(&mut self, name: &str) -> bool {
+        let (nodes, _) = self
+            .cx
+            .update(|window, _| input::accessible_for_test(window));
+        nodes.iter().any(|node| node == name)
+    }
+
+    /// Para que no quede ningún hilo descargando.
+    fn stop(&mut self) {
+        self.cx.update(|_, cx| {
+            let downloads = download::Downloads::get(cx).unwrap();
+            let ids: Vec<_> = downloads.list().iter().map(|of| of.download.id).collect();
+            downloads.pause_all(&ids);
+        });
+    }
+}
+
+/// CA-185.1: con la propuesta, «Descargar» empieza sin preguntar y dice su porcentaje.
+#[gpui::test]
+fn download_starts_at_once_and_the_button_shows_the_progress(cx: &mut TestAppContext) {
+    let (mut it, store) = downloading(cx);
+    it.cx.simulate_accessibility_activation();
+    click("series/download", it.cx);
+    it.wait("el porcentaje", |it| it.says("Button Descargando · 34 %"));
+    it.cx
+        .update(|_, cx| assert_eq!(input::top_dialog(cx), None));
+    let added = store.added.lock().unwrap().clone();
+    assert_eq!(added.len(), 1);
+    assert_eq!(added[0].folder, None);
+    assert_eq!(added[0].episode.as_ref().unwrap().number, 1);
+    it.stop();
+}
+
+/// CA-185.2: si no cabe no empieza, y con otra carpeta se vuelve a intentar.
+#[gpui::test]
+fn without_room_it_says_so_and_another_folder_retries(cx: &mut TestAppContext) {
+    let (mut it, store) = downloading(cx);
+    store.free.store(0, std::sync::atomic::Ordering::SeqCst);
+    click("series/download", it.cx);
+    it.wait("el aviso", |it| it.painted("sheet-folder"));
+    assert!(it.painted("sheet-download-notice"));
+    assert!(store.added.lock().unwrap().is_empty());
+    click("series/download", it.cx);
+    it.cx
+        .simulate_path_prompt_response(|_| Some(vec!["E:/otra".into()]));
+    it.wait("la descarga", |_| !store.added.lock().unwrap().is_empty());
+    let folder = store.added.lock().unwrap()[0].folder.clone();
+    assert_eq!(folder, Some("E:/otra".into()));
+    it.wait("el aviso fuera", |it| !it.painted("sheet-download-notice"));
+    it.stop();
+}
+
+/// CA-187.1 y CA-187.4: el menú «…», con el mando, y el foco al cerrarlo.
+#[gpui::test]
+fn the_episode_menu_marks_opens_and_returns_the_focus(cx: &mut TestAppContext) {
+    let (mut it, _) = downloading(cx);
+    it.cx
+        .update(|window, cx| input::focus_for_test("series/episode/0", window, cx));
+    for key in ["down", "enter"] {
+        it.cx.simulate_keystrokes(key);
+        it.cx.run_until_parked();
+    }
+    for option in ["menu-download", "menu-open", "menu-watched"] {
+        assert!(it.painted(option), "{option}");
+    }
+    focus_is("series/menu/download", it.cx);
+    it.cx.simulate_keystrokes("escape");
+    it.cx.run_until_parked();
+    assert!(!it.painted("episode-menu"));
+    focus_is("series/episode/0/more", it.cx);
+
+    let progress = infra_store::SqliteStore::open(std::path::Path::new(":memory:")).unwrap();
+    let progress = Arc::new(progress);
+    let ana = progress.insert("Ana").unwrap().id;
+    it.series.update(it.cx, |series, _| {
+        series.track_progress(Some((ManageProgress::new(progress.clone()), ana)));
+    });
+    for watched in [true, false] {
+        click("series/episode/0/more", it.cx);
+        it.cx.run_until_parked();
+        click("series/menu/watched", it.cx);
+        it.cx.run_until_parked();
+        assert_eq!(it.painted("episode-watched"), watched);
+    }
+
+    click("series/episode/0/more", it.cx);
+    it.cx.run_until_parked();
+    click("series/menu/open", it.cx);
+    it.cx.run_until_parked();
+    it.cx
+        .update(|_, cx| assert_eq!(input::top_dialog(cx), Some(sources::DIALOG)));
+}
+
+/// CA-187.2: «Descargar» del menú descarga ese episodio con su propuesta, sin panel.
+#[gpui::test]
+fn an_episode_is_downloaded_from_its_menu(cx: &mut TestAppContext) {
+    let (mut it, store) = downloading(cx);
+    click("series/episode/1/more", it.cx);
+    it.cx.run_until_parked();
+    click("series/menu/download", it.cx);
+    it.wait("la descarga", |_| !store.added.lock().unwrap().is_empty());
+    let added = store.added.lock().unwrap().clone();
+    assert_eq!(added[0].episode.as_ref().unwrap().number, 2);
+    it.cx
+        .update(|_, cx| assert_eq!(input::top_dialog(cx), None));
+    it.stop();
+}
+
+/// CA-187.3: «Descargar temporada» añade los emitidos que faltan, sin preguntar.
+#[gpui::test]
+fn a_season_is_downloaded_with_one_button(cx: &mut TestAppContext) {
+    let (mut it, store) = downloading(cx);
+    let aired = it.series.read_with(it.cx, |series, _| series.aired_count());
+    assert!(aired > 1);
+    *it.fakes.numbered.lock().unwrap() = true;
+    click("series/season-download", it.cx);
+    it.wait("la temporada", |_| {
+        store.added.lock().unwrap().len() == aired
+    });
+    it.cx
+        .update(|_, cx| assert_eq!(input::top_dialog(cx), None));
+    click("series/season-download", it.cx);
+    it.wait("nada nuevo", |it| it.painted("season-nothing"));
+    assert_eq!(store.added.lock().unwrap().len(), aired);
+    it.stop();
+}

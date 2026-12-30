@@ -1490,8 +1490,6 @@ pub(crate) struct Panel<'a> {
     pub error: Option<&'a str>,
     /// Se elige qué descargar.
     pub download: Option<Download>,
-    /// Lo que se descarga son episodios de una serie.
-    pub batch: bool,
     /// Cuántos addons han respondido y cuántos hay.
     pub answered: Option<(usize, usize)>,
     /// Las calidades elegidas.
@@ -1887,13 +1885,9 @@ impl Panel<'_> {
             )
     }
 
-    /// Lo que hace elegir una fuente al descargar: en una serie falta confirmar los episodios
-    /// (CA-160.1).
+    /// Lo que hace elegir una fuente al descargar.
     fn download_action(&self) -> Option<&'static str> {
-        self.download.map(|_| match self.batch {
-            true => "Elegir fuente",
-            false => "Descargar",
-        })
+        self.download.map(|_| "Descargar")
     }
 
     /// Si hay torrents que esperan al motor.
@@ -2510,7 +2504,7 @@ impl Panel<'_> {
                 .justify_end()
                 .gap_3()
                 // Sitio fijo: al salir «Elegir» no se corre el botón que se iba a pulsar.
-                .w(rems(if self.batch { 7.5 } else { 5. }))
+                .w(rems(5.))
                 .children(lit.then(|| {
                     div()
                         .debug_selector(|| "sources-lit".into())
