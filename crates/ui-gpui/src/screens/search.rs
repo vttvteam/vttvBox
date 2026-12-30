@@ -3,9 +3,9 @@
 //! en `CatalogView`, así que sobreviven a abrir una ficha y volver.
 
 use super::catalog::CatalogView;
+use super::outage::{Outage, centered};
 use crate::input::{self, Spot};
 use crate::theme;
-use crate::widgets::button::button;
 use crate::widgets::button::{RING_ROOM, icon_button};
 use crate::widgets::icon;
 use crate::widgets::osk::{self, Key, osk};
@@ -211,6 +211,22 @@ impl CatalogView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if let State::Failed(message) = &self.search.state {
+            let outage = Outage::of(message);
+            // Sin clave no hay nada que buscar: solo queda ponerla.
+            if outage.wants_key() {
+                let retry = None::<(Spot, fn(&mut Self, &mut Context<Self>))>;
+                let content = self.outage(outage, retry, cx);
+                return div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(theme::screen_title("Buscar"))
+                    .child(centered(&self.search.scroll, content))
+                    .into_any_element();
+            }
+        }
         // En escritorio el teclado en pantalla solo sale si lo último fue un mando.
         let keys_shown = television || input::help_state(cx).0.is_some();
         if !keys_shown && input::focused(window, cx).is_some_and(|k| k.starts_with("osk/")) {
@@ -284,27 +300,18 @@ impl CatalogView {
             State::Done(titles) if titles.is_empty() => {
                 note(format!("Sin resultados para «{}».", search.query)).into_any_element()
             }
-            State::Failed(message) => div()
-                .flex()
-                .flex_col()
-                .items_start()
-                .gap_3()
-                .child(
-                    div()
-                        .p_4()
-                        .rounded_md()
-                        .bg(theme::surface_2())
-                        .border_1()
-                        .border_color(theme::error())
-                        .child(message.clone()),
-                )
-                .child(input::clickable(
-                    button("search-retry", "Reintentar", theme::surface_2()),
-                    Spot::new("search/retry"),
-                    cx,
-                    |this, _: &ClickEvent, _, cx| this.search.run(cx),
-                ))
-                .into_any_element(),
+            State::Failed(message) => {
+                let retry = search.engine.is_ok().then(|| {
+                    let again = |this: &mut Self, cx: &mut Context<Self>| this.search.run(cx);
+                    (Spot::new("search/retry"), again)
+                });
+                let content = self.outage(Outage::of(message), retry, cx);
+                match side {
+                    true => centered(&search.scroll, content),
+                    // Debajo del campo se desplaza la pantalla entera.
+                    false => content.pt_6().into_any_element(),
+                }
+            }
             State::Done(titles) => {
                 let mut rows = Vec::new();
                 for (row, chunk) in titles.chunks(cols).enumerate() {
@@ -371,7 +378,7 @@ impl CatalogView {
             .child(clear);
         let chips = bar().ml(px(-RING_ROOM)).children(chips);
         let keys = keys_shown.then(|| {
-            osk(search.digits, cx, |this, key, _, cx| {
+            osk(Some(search.digits), None, cx, |this, key, _, cx| {
                 Search::press(this, key, cx)
             })
         });
@@ -426,7 +433,17 @@ impl CatalogView {
                 .child(keyboard)
                 .child(chips)
                 .child(body);
-            let page = screen.id("search-page").overflow_y_scroll();
+            // El desplazamiento recorta en su borde: se le da el sitio del anillo de foco sin
+            // mover lo que se alinea en él (CA-57.8).
+            let page = screen
+                .id("search-page")
+                .debug_selector(|| "search-page".into())
+                // Sin ancho fijo, para que los márgenes lo ensanchen y no lo corran.
+                .w_auto()
+                .flex_1()
+                .mx(px(-RING_ROOM))
+                .px(px(RING_ROOM))
+                .overflow_y_scroll();
             input::page(page, &search.scroll, |page| page.child(column)).into_any_element()
         };
         self.in_view = wanted.iter().cloned().collect();
@@ -741,6 +758,29 @@ mod tests {
             matches!(&view.search.state, State::Done(titles) if titles.is_empty())
                 && view.search.query == "nada"
         }));
+    }
+
+    /// El anillo de «Todo» se pinta en el borde de su caja: el desplazamiento no puede cortarla.
+    #[gpui::test]
+    fn the_first_filter_keeps_room_for_its_ring_without_moving(cx: &mut TestAppContext) {
+        let fake = Arc::new(Fake::default());
+        let (_, cx) = open(&fake, cx);
+        cx.run_until_parked();
+        let page = cx.debug_bounds("search-page").unwrap();
+        let face = cx.debug_bounds("chip-on").unwrap();
+        assert!(
+            face.left() - px(RING_ROOM) >= page.left(),
+            "{face:?} {page:?}"
+        );
+        // Por la derecha tampoco se estrecha: las columnas se calculan con ese ancho.
+        let edge = cx.update(|window, cx| {
+            window.viewport_size().width - window.rem_size() * theme::right(cx)
+        });
+        assert_eq!(page.right() - px(RING_ROOM), edge);
+        // La pestaña de Biblioteca marca dónde empieza el contenido.
+        click("shell/library", cx);
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("chip-on").unwrap().left(), face.left());
     }
 
     #[gpui::test]

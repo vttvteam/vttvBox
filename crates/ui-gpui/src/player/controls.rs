@@ -2,12 +2,13 @@ use super::view::PlayerView;
 use crate::input::actions::Activate;
 use crate::theme;
 use crate::widgets::button::{hint, hint_while, icon_button, icon_text_button, named, square};
+use crate::widgets::help::{self, help};
 use crate::widgets::icon::{self, glyph};
 use application::PlaybackState;
 use gpui::{
-    Animation, AnimationExt, ClickEvent, Context, Div, FontWeight, KeyBinding, MouseButton, Pixels,
-    SharedString, Stateful, Window, accesskit::Role, actions, canvas, deferred, div, prelude::*,
-    px, relative, rems,
+    Animation, AnimationExt, App, ClickEvent, Context, Div, FontWeight, KeyBinding, MouseButton,
+    Pixels, SharedString, Stateful, Window, accesskit::Role, actions, canvas, deferred, div,
+    prelude::*, px, relative, rems,
 };
 use std::{cell::Cell, rc::Rc, time::Duration};
 
@@ -22,10 +23,12 @@ actions!(
         ChooseTracks,
         TogglePause,
         PreviousEpisode,
-        NextEpisode
+        NextEpisode,
+        ToggleMonitor
     ]
 );
 
+/// Teclas del reproductor.
 pub(crate) fn bindings() -> Vec<KeyBinding> {
     vec![
         // El último manda: Espacio pausa y, si el panel de pistas lo deja pasar, elige la fila.
@@ -34,6 +37,7 @@ pub(crate) fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("f", Fullscreen, Some(CONTEXT)),
         KeyBinding::new("m", Mute, Some(CONTEXT)),
         KeyBinding::new("t", ChooseTracks, Some(CONTEXT)),
+        KeyBinding::new("i", ToggleMonitor, Some(CONTEXT)),
         KeyBinding::new("p", PreviousEpisode, Some(CONTEXT)),
         KeyBinding::new("n", NextEpisode, Some(CONTEXT)),
     ]
@@ -49,12 +53,16 @@ pub(super) enum Command {
     Fullscreen,
     Tracks,
     Episode(Step),
+    SkipIntro,
+    Monitor,
 }
 
 /// A qué episodio se pasa.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Step {
+    /// Al episodio anterior.
     Previous,
+    /// Al episodio siguiente.
     Next,
 }
 
@@ -62,6 +70,105 @@ pub(crate) enum Step {
 pub(super) enum Slider {
     Progress,
     Volume,
+}
+
+pub(super) const MUTE: &str = "player-mute";
+pub(super) const PAUSE: &str = "player-pause";
+
+/// Botón de la banda que se puede elegir con el mando.
+pub(super) struct Stop {
+    pub(super) id: &'static str,
+    name: &'static str,
+    pub(super) command: Command,
+}
+
+/// Los botones que se pueden pulsar ahora, de izquierda a derecha como en la banda.
+pub(super) fn stops(view: &PlayerView, window: &Window, _cx: &App) -> Vec<Stop> {
+    let seek = view.can_seek();
+    let there = |step| view.episodes.is_some_and(|episodes| episodes.has(step));
+    let (_, pause) = pause_face(view);
+    let (_, fullscreen) = fullscreen_face(window);
+    [
+        (true, MUTE, "Volumen", Command::Mute),
+        (
+            there(Step::Previous),
+            "player-previous",
+            "Episodio anterior",
+            Command::Episode(Step::Previous),
+        ),
+        (
+            seek,
+            "player-back-10",
+            "Retroceder 10 s",
+            Command::Seek(-10.),
+        ),
+        (
+            seek || view.info.state == PlaybackState::Ended,
+            PAUSE,
+            pause,
+            Command::Pause,
+        ),
+        (
+            seek,
+            "player-forward-10",
+            "Avanzar 10 s",
+            Command::Seek(10.),
+        ),
+        (
+            there(Step::Next),
+            "player-next",
+            "Episodio siguiente",
+            Command::Episode(Step::Next),
+        ),
+        (
+            view.has_tracks(),
+            "player-tracks",
+            "Ajustes de reproducción",
+            Command::Tracks,
+        ),
+        (true, "player-fullscreen", fullscreen, Command::Fullscreen),
+    ]
+    .into_iter()
+    .filter(|(there, ..)| *there)
+    .map(|(_, id, name, command)| Stop { id, name, command })
+    .collect()
+}
+
+fn pause_face(view: &PlayerView) -> (&'static [u8], &'static str) {
+    match view.info.state {
+        PlaybackState::Ended => (icon::ROTATE_CCW, "Ver de nuevo"),
+        PlaybackState::Paused => (icon::PLAY, "Reanudar"),
+        _ => (icon::PAUSE, "Pausar"),
+    }
+}
+
+fn fullscreen_face(window: &Window) -> (&'static [u8], &'static str) {
+    if window.is_fullscreen() {
+        (icon::MINIMIZE, "Salir de pantalla completa")
+    } else {
+        (icon::MAXIMIZE, "Pantalla completa")
+    }
+}
+
+/// El nombre de lo elegido con el mando, entre los dos tiempos (CA-121.6).
+fn chosen_name(view: &PlayerView, window: &Window, cx: &mut App) -> Option<Stateful<Div>> {
+    let id = view.chosen?;
+    let stop = stops(view, window, cx)
+        .into_iter()
+        .find(|stop| stop.id == id)?;
+    let arrows = (id == MUTE).then(|| help(help::Button::Navigate, cx));
+    Some(
+        div()
+            .id("player-chosen")
+            .debug_selector(|| "player-chosen".to_owned())
+            .role(Role::Status)
+            .aria_label(stop.name)
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(stop.name)
+            .children(arrows),
+    )
 }
 
 /// El botón ya pintado, con su selector de pruebas y su orden.
@@ -73,7 +180,12 @@ fn control(
 ) -> Stateful<Div> {
     el.debug_selector(|| id.to_owned()).on_click(cx.listener(
         move |view, _: &ClickEvent, window, cx| {
-            view.perform(command, window, cx);
+            if view.tracks.open && matches!(command, Command::Pause) {
+                view.toggle_pause(cx);
+                cx.notify();
+            } else {
+                view.perform(command, window, cx);
+            }
         },
     ))
 }
@@ -152,11 +264,8 @@ pub(super) fn band(view: &PlayerView, window: &Window, cx: &mut Context<PlayerVi
         .zip(duration)
         .map_or(0., |(pos, total)| pos / total);
     let volume = view.preview(Slider::Volume).unwrap_or(view.volume() / 100.);
-    let (pause_icon, pause_label) = match view.info.state {
-        PlaybackState::Ended => (icon::ROTATE_CCW, "Ver de nuevo"),
-        PlaybackState::Paused => (icon::PLAY, "Reanudar"),
-        _ => (icon::PAUSE, "Pausar"),
-    };
+    let (pause_icon, pause_label) = pause_face(view);
+    let chosen = |el, id| crate::input::chosen_ring(el, view.chosen == Some(id));
     let fill = theme::surface_2();
     let pause = match view.info.state {
         PlaybackState::Ended => control(
@@ -197,7 +306,8 @@ pub(super) fn band(view: &PlayerView, window: &Window, cx: &mut Context<PlayerVi
             .child("10");
         let face = named(face, name, None);
         if enabled {
-            control(theme::pointer(face), id, Command::Seek(seconds), cx)
+            let face = control(theme::pointer(face), id, Command::Seek(seconds), cx);
+            chosen(face, id)
         } else {
             face
         }
@@ -206,16 +316,12 @@ pub(super) fn band(view: &PlayerView, window: &Window, cx: &mut Context<PlayerVi
     let step = |id, data, name, step, cx: &mut Context<PlayerView>| {
         let there = view.episodes.map(|episodes| episodes.has(step))?;
         Some(if there {
-            icon_control(id, data, name, Command::Episode(step), cx)
+            chosen(icon_control(id, data, name, Command::Episode(step), cx), id)
         } else {
             disabled(id, data, name).debug_selector(|| id.to_owned())
         })
     };
-    let (fullscreen_icon, fullscreen) = if window.is_fullscreen() {
-        (icon::MINIMIZE, "Salir de pantalla completa")
-    } else {
-        (icon::MAXIMIZE, "Pantalla completa")
-    };
+    let (fullscreen_icon, fullscreen) = fullscreen_face(window);
     let muted = view.muted();
     let mute_icon = if muted || volume == 0. {
         icon::VOLUME_OFF
@@ -237,7 +343,7 @@ pub(super) fn band(view: &PlayerView, window: &Window, cx: &mut Context<PlayerVi
             view.mute_hint = *over;
             cx.notify();
         }));
-    let speaker = control(speaker, "player-mute", Command::Mute, cx);
+    let speaker = chosen(control(speaker, MUTE, Command::Mute, cx), MUTE);
     // Su hueco está siempre: nada de la banda se mueve al aparecer.
     let bar = div().w(px(84.)).flex_none().ml_2();
     let bar = if view.volume_shown() {
@@ -245,6 +351,7 @@ pub(super) fn band(view: &PlayerView, window: &Window, cx: &mut Context<PlayerVi
             Slider::Volume,
             volume,
             true,
+            view.chosen == Some(MUTE),
             cx,
         )))
         .with_animation(
@@ -273,6 +380,7 @@ pub(super) fn band(view: &PlayerView, window: &Window, cx: &mut Context<PlayerVi
                 .flex()
                 .justify_between()
                 .child(clock(position))
+                .children(chosen_name(view, window, cx))
                 .child(clock(duration)),
         )
         // La línea llega a los bordes del texto; el aire para arrastrarla queda por fuera.
@@ -280,6 +388,7 @@ pub(super) fn band(view: &PlayerView, window: &Window, cx: &mut Context<PlayerVi
             Slider::Progress,
             progress,
             duration.is_some() && view.can_seek(),
+            view.chosen.is_none() && crate::input::ring_now(cx) == crate::input::Ring::Thick,
             cx,
         )))
         .child(
@@ -322,7 +431,7 @@ pub(super) fn band(view: &PlayerView, window: &Window, cx: &mut Context<PlayerVi
                             -10.,
                             cx,
                         ))
-                        .child(pause)
+                        .child(chosen(pause, PAUSE))
                         .child(jump(
                             "player-forward-10",
                             icon::ROTATE_CW,
@@ -346,11 +455,11 @@ pub(super) fn band(view: &PlayerView, window: &Window, cx: &mut Context<PlayerVi
                         .items_center()
                         .gap_2()
                         .when(view.has_tracks(), |row| {
-                            let name = "Audio y subtítulos";
+                            let name = "Ajustes de reproducción";
                             let focus = view.tracks_focus.clone();
                             let button = icon_control(
                                 "player-tracks",
-                                icon::CAPTIONS,
+                                icon::GEAR,
                                 name,
                                 Command::Tracks,
                                 cx,
@@ -361,11 +470,11 @@ pub(super) fn band(view: &PlayerView, window: &Window, cx: &mut Context<PlayerVi
                                 name.into(),
                                 None,
                             ));
-                            let shown = crate::input::ring_visible(cx);
+                            let shown = crate::input::ring_now(cx);
                             let button = crate::input::focus_ring(button, shown);
-                            row.child(button)
+                            row.child(chosen(button, "player-tracks"))
                         })
-                        .child(
+                        .child(chosen(
                             icon_control(
                                 "player-fullscreen",
                                 fullscreen_icon,
@@ -374,7 +483,8 @@ pub(super) fn band(view: &PlayerView, window: &Window, cx: &mut Context<PlayerVi
                                 cx,
                             )
                             .mr(rems(-0.8)),
-                        ),
+                            "player-fullscreen",
+                        )),
                 ),
         )
         // Encima de toda la banda: no tapa ni la barra de volumen ni la de progreso.
@@ -399,6 +509,7 @@ pub(super) fn band(view: &PlayerView, window: &Window, cx: &mut Context<PlayerVi
         .w_full()
         .flex()
         .flex_col()
+        .gap(px(12.))
         .when(view.tracks.open, |dock| {
             dock.child(super::tracks::tracks_panel(view, window, cx))
         })
@@ -426,7 +537,7 @@ fn disabled(id: &'static str, data: &'static [u8], name: &'static str) -> Statef
     named(square(id, glyph(data, theme::text_disabled())), name, None)
 }
 
-fn clock(secs: Option<f64>) -> String {
+pub(super) fn clock(secs: Option<f64>) -> String {
     let Some(secs) = secs else {
         return "—".into();
     };
@@ -442,9 +553,16 @@ fn slider(
     slider: Slider,
     value: f64,
     enabled: bool,
+    chosen: bool,
     cx: &mut Context<PlayerView>,
 ) -> Stateful<Div> {
     let value = relative(value.clamp(0., 1.) as f32);
+    // Elegida con el mando, la línea se engrosa y su punto crece (CA-121.6).
+    let (line, dot) = if chosen {
+        (px(6.), px(20.))
+    } else {
+        (px(4.), px(12.))
+    };
     let id = match slider {
         Slider::Progress => "player-progress",
         Slider::Volume => "player-volume",
@@ -462,7 +580,7 @@ fn slider(
         .child(
             div()
                 .w_full()
-                .h_1()
+                .h(line)
                 .relative()
                 .rounded_full()
                 .bg(theme::text_secondary())
@@ -471,9 +589,9 @@ fn slider(
                     div()
                         .absolute()
                         .left(value)
-                        .top(px(-4.))
-                        .ml(px(-6.))
-                        .size(px(12.))
+                        .top((line - dot) / 2.)
+                        .ml(-dot / 2.)
+                        .size(dot)
                         .rounded_full()
                         .bg(theme::text()),
                 ),

@@ -1,3 +1,7 @@
+> Estado: aprobado
+> Última actualización: 2026-12-28
+> Modo: new-feature
+
 # Plan HU-46
 
 1. Delimitar la excepción y revisar RF-01, RF-10, RF-15, RF-19 y RNF-02.
@@ -6,6 +10,31 @@
 
 # Plan HU-49
 
-1. Puerto `ImageCache`, adaptador `DiskImages`, caso de uso `ImageSpace`, conexión en la raíz de composición y selector en Configuración → Catálogo.
+1. Puerto `ImageCache`, adaptador `DiskImages`, caso de uso `ImageSpace`, conexión en la raíz de composición y selector en Configuración, hoy en Almacenamiento (HU-103).
 2. Observar en Windows, con una carpeta de datos temporal, dos aperturas seguidas.
 3. Pendiente: borrar las imágenes y el Inicio guardado al quitar la clave de TMDB (AD-84, AD-112), antes de distribuir.
+
+# Plan HU-106
+
+1. Tarjetas y campo de clave a la vista solo cuando hace falta.
+2. Observar en Windows. Los criterios que piden una clave válida de TMDB necesitan que el usuario preste la suya.
+3. Descartado el 2026-12-25: textos en español para Cinemeta con Wikidata y Wikipedia (AD-149). Cinemeta se retiró (AD-168).
+
+# Plan HU-123
+
+1. Integrar la clave al compilar con `--release` y retirar Cinemeta, MetaHub y Wikimedia.
+2. Resolver por IMDb las portadas ya guardadas y las de los catálogos de addons.
+3. Reducir Configuración → Catálogo a la clave y poner el logotipo en «Acerca de».
+4. Observar en Windows la versión optimizada con una carpeta de datos temporal.
+
+# Plan HU-145
+
+1. Pantalla común con la situación, su título y su acción.
+2. Usarla en Inicio, Películas, Series y Buscar, con el campo de Configuración → Catálogo.
+3. Observar en Windows con una copia portable aislada. La clave válida necesita que el usuario preste la suya o un servidor de pruebas.
+
+# Plan HU-146
+
+1. Separar el cuerpo y los ojos de cada cara y pintarlos en su póster.
+2. Deducir el gesto del estado del campo de la clave o del motivo de la falta de catálogo.
+3. Observar cada gesto en Windows con capturas seguidas. Aceptar una clave necesita una válida.

@@ -17,7 +17,7 @@ struct Fakes {
     /// Los addons declaran subtítulos, y cuántas veces se consultó el respaldo.
     offers_subtitles: Mutex<bool>,
     fallback: Mutex<usize>,
-    /// Idioma original que da la ficha; Cinemeta no da ninguno.
+    /// Idioma original que da la ficha; puede faltar.
     original: Option<Language>,
     /// Fichas pedidas.
     sheets: Mutex<usize>,
@@ -27,6 +27,10 @@ struct Fakes {
     torrents: Mutex<bool>,
     /// Cada episodio viene en un torrent distinto.
     other_torrent: Mutex<bool>,
+    /// Las fuentes directas entregan su principio.
+    alive: Mutex<bool>,
+    /// Idioma de la pista de audio de las fuentes directas; sin él no se pueden leer.
+    track: Mutex<Option<&'static str>>,
 }
 
 impl MetadataProvider for Fakes {
@@ -109,12 +113,19 @@ impl StreamProvider for Fakes {
         _: Duration,
     ) -> Result<Vec<Stream>, StreamError> {
         self.asked.lock().unwrap().push(addon.name.clone());
-        let count = self.addons[addon.name.parse::<usize>().unwrap()];
+        let index = addon.name.parse::<usize>().unwrap();
+        let count = self.addons[index];
         let count = count.ok_or(StreamError::TimedOut)?;
         let mut stream = match *self.torrents.lock().unwrap() {
             true => torrent_stream(),
             false => http(),
         };
+        // Cada addon da su torrent, para que no se unan.
+        if let StreamSource::Torrent(file) = &mut stream.source
+            && index > 0
+        {
+            file.info_hash = format!("{index:040x}");
+        }
         // El archivo del torrent es el del episodio.
         if let (StreamSource::Torrent(file), &StreamTarget::Episode { episode, .. }) =
             (&mut stream.source, target)
@@ -142,6 +153,27 @@ impl StreamProvider for Fakes {
         _: Duration,
     ) -> Result<Vec<FoundSubtitle>, StreamError> {
         Ok(vec![spanish()])
+    }
+    fn answers(&self, _: &str, _: Duration) -> Result<application::SourceProbe, StreamError> {
+        match *self.alive.lock().unwrap() {
+            true => Ok(application::SourceProbe::default()),
+            false => Err(StreamError::TimedOut),
+        }
+    }
+    fn tracks(
+        &self,
+        _: &str,
+        _: Duration,
+        _: &std::sync::atomic::AtomicBool,
+    ) -> Result<application::Tracks, StreamError> {
+        let lang = self.track.lock().unwrap().ok_or(StreamError::TimedOut)?;
+        Ok(application::Tracks {
+            audio: vec![application::TrackInfo {
+                lang: Some(lang.into()),
+                ..Default::default()
+            }],
+            subtitles: vec![],
+        })
     }
 }
 
@@ -184,6 +216,20 @@ impl Lookup<'_> {
     fn advance(&mut self, secs: u64) {
         self.cx.executor().advance_clock(Duration::from_secs(secs));
         self.cx.run_until_parked();
+        self.checked();
+    }
+
+    /// Espera a las comprobaciones de enlaces, que van en hilos de verdad.
+    fn checked(&mut self) {
+        let movie = self.page.read_with(self.cx, |page, _| page.movie.clone());
+        for _ in 0..3000 {
+            self.cx.run_until_parked();
+            if movie.read_with(self.cx, |movie, _| movie.checks.busy()) == 0 {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!("no terminaron las comprobaciones");
     }
 
     fn row(&mut self, selector: &'static str) -> Option<Bounds<Pixels>> {
@@ -227,8 +273,11 @@ fn open_on<'a>(
     original: Option<Language>,
     torrents: Torrents,
 ) -> Lookup<'a> {
+    // La comprobación de los enlaces directos va en un hilo propio.
+    cx.executor().allow_parking();
     let (page, cx, player) = movie_page_on(cx, torrents);
     prefers(preferences, cx);
+    let testing = cx.update(|_, cx| crate::screens::library::TestSources::on(cx));
     let fakes = Arc::new(Fakes {
         addons: addons.iter().map(|&(_, count)| count).collect(),
         asked: Mutex::default(),
@@ -240,6 +289,9 @@ fn open_on<'a>(
         grouped: Mutex::default(),
         torrents: Mutex::default(),
         other_torrent: Mutex::default(),
+        // Los enlaces responden, salvo en las pruebas de la conexión, que dicen cuándo.
+        alive: Mutex::new(!testing),
+        track: Mutex::default(),
     });
     let service = ListStreams::new(
         fakes.clone(),
@@ -258,12 +310,14 @@ fn open_on<'a>(
     });
     click(sources::TRIGGER, cx);
     cx.run_until_parked();
-    Lookup {
+    let mut it = Lookup {
         page,
         cx,
         player,
         fakes,
-    }
+    };
+    it.checked();
+    it
 }
 
 #[gpui::test]
@@ -287,7 +341,8 @@ fn each_addon_is_shown_when_it_answers_and_the_untouched_focus_stays_first(
     let last = it.row("source-1-1");
     it.advance(15);
     assert!(!it.painted("sources-more"));
-    assert_eq!(it.row("source-1-1"), last, "al irse el indicador");
+    // Al terminar, ninguna fila se mueve (AD-215).
+    assert_eq!(it.row("source-1-1"), last);
     assert!(!it.painted("sources-silent"));
     assert!(!it.painted("sources-error"));
 }
@@ -350,6 +405,33 @@ fn a_click_right_after_the_list_moved_does_not_choose_another_source(cx: &mut Te
     assert_eq!(it.loads(), 1);
 }
 
+/// CA-161.7: si el foco acaba de pasar solo a otra fuente, Enter no la reproduce.
+#[gpui::test]
+fn enter_right_after_the_first_row_changed_does_not_play_it(cx: &mut TestAppContext) {
+    let mut it = open(cx, &[(5, Some(1)), (1, Some(2))]);
+    it.advance(1);
+    focus_is("sources/row/1-0", it.cx);
+    it.advance(4);
+    focus_is("sources/row/0-0", it.cx);
+    it.cx.simulate_keystrokes("enter");
+    assert_eq!(it.loads(), 0);
+    it.advance(1);
+    it.cx.simulate_keystrokes("enter");
+    assert_eq!(it.loads(), 1);
+}
+
+/// CA-161.7: si la persona mueve el foco, su Enter cuenta desde el primer momento.
+#[gpui::test]
+fn enter_on_a_row_reached_by_hand_plays_at_once(cx: &mut TestAppContext) {
+    let mut it = open(cx, &[(5, Some(1)), (1, Some(2))]);
+    it.advance(1);
+    it.advance(4);
+    it.cx.simulate_keystrokes("down");
+    focus_is("sources/row/1-0", it.cx);
+    it.cx.simulate_keystrokes("enter");
+    assert_eq!(it.loads(), 1);
+}
+
 #[gpui::test]
 fn choosing_early_cancels_the_rest_and_going_back_asks_again(cx: &mut TestAppContext) {
     let mut it = open(cx, &[(60, Some(1)), (1, Some(1))]);
@@ -376,9 +458,12 @@ fn choosing_early_cancels_the_rest_and_going_back_asks_again(cx: &mut TestAppCon
 /// CA-36.1, 36.2 y 36.4: los de un addon se añaden con su nombre y evitan el respaldo.
 #[gpui::test]
 fn subtitles_come_from_the_addons_before_the_fallback(cx: &mut TestAppContext) {
+    // ListStreams entrega las respuestas de los addons desde sus propios hilos.
+    cx.executor().allow_parking();
     let wants = domain::Preferences {
         audio: None,
         subtitles: Some(Language::SpanishLatam),
+        ..Default::default()
     };
     let mut it = open_as(cx, &[(0, Some(1))], wants, None);
     let english = application::Track {
@@ -389,6 +474,7 @@ fn subtitles_come_from_the_addons_before_the_fallback(cx: &mut TestAppContext) {
         external: false,
         forced: false,
         hearing_impaired: false,
+        visual_impaired: false,
     };
     let from = |it: &Lookup<'_>, origin: &str| {
         let added = Call::AddSubtitle(Some("es".into()), Some(origin.into()));
@@ -413,6 +499,35 @@ fn subtitles_come_from_the_addons_before_the_fallback(cx: &mut TestAppContext) {
         it.cx.simulate_click(back, Modifiers::default());
         it.cx.run_until_parked();
     }
+}
+
+/// CA-134.2: se puede usar la alternativa integrada mientras se busca la primera opción.
+#[gpui::test]
+fn the_alternative_does_not_stop_searching_for_the_primary_subtitle(cx: &mut TestAppContext) {
+    use domain::{AudioPreference, AudioPriority, Preferences};
+
+    let wants = Preferences {
+        audio: Some(AudioPreference::Language(Language::SpanishLatam)),
+        additional: vec![AudioPriority {
+            audio: AudioPreference::Language(Language::English),
+            subtitles: Some(Language::SpanishLatam),
+            alternative: Some(Language::SpanishSpain),
+        }],
+        ..Default::default()
+    };
+    let mut it = open_as(cx, &[(0, Some(1))], wants, None);
+    click("sources/row/0-0", it.cx);
+    {
+        let mut info = it.player.info.lock().unwrap();
+        info.state = PlaybackState::Playing;
+        info.position_secs = Some(1.);
+        info.audio_tracks = vec![audio_track(1, "eng", true)];
+        info.subtitle_tracks = vec![audio_track(2, "es-ES", true)];
+    }
+    for _ in 0..4 {
+        it.advance(1);
+    }
+    assert_eq!(*it.fakes.fallback.lock().unwrap(), 1);
 }
 
 #[gpui::test]
@@ -446,6 +561,7 @@ fn original_audio() -> domain::Preferences {
     domain::Preferences {
         audio: Some(domain::AudioPreference::Original),
         subtitles: None,
+        ..Default::default()
     }
 }
 
@@ -505,7 +621,7 @@ fn a_sheet_that_already_arrived_is_not_asked_again(cx: &mut TestAppContext) {
     assert!(!it.painted("sources-no-language"));
 }
 
-/// CA-60.2: Cinemeta no lo da, así que no hay preferencia.
+/// CA-60.2: si TMDB no lo da, no hay preferencia.
 #[gpui::test]
 fn without_an_original_language_there_is_no_preference(cx: &mut TestAppContext) {
     let mut it = open_as(cx, &[(1, Some(1))], original_audio(), None);
@@ -645,6 +761,23 @@ fn a_movie_has_no_episode_buttons(cx: &mut TestAppContext) {
     it.advance(1);
     assert_eq!(it.loads(), 1);
     show_band(&mut it);
+    assert!(!it.painted("player-next") && !it.painted("player-previous"));
+}
+
+/// CA-78.1: tampoco salen, ni apagados, al volver a verla.
+#[gpui::test]
+fn a_movie_seen_again_has_no_episode_buttons(cx: &mut TestAppContext) {
+    let mut it = open(cx, &[(1, Some(1))]);
+    it.advance(1);
+    it.press("enter");
+    it.advance(1);
+    show_band(&mut it);
+    it.end();
+    it.press("space");
+    it.advance(1);
+    assert_eq!(it.loads(), 2);
+    show_band(&mut it);
+    assert!(it.painted("player-pause"));
     assert!(!it.painted("player-next") && !it.painted("player-previous"));
 }
 
@@ -1127,6 +1260,127 @@ fn ending_jumps_with_what_was_prepared_and_saves_the_episode(cx: &mut TestAppCon
     );
 }
 
+/// Dice dónde están los créditos de lo que se ve.
+fn know_credits(it: &mut Lookup, credits: &[(f64, Option<f64>)]) {
+    let credits = (credits.iter())
+        .map(|&(start_secs, end_secs)| application::Credits {
+            start_secs,
+            end_secs,
+        })
+        .collect();
+    let timings = application::Timings {
+        intros: vec![],
+        credits,
+    };
+    let view = it.page.read_with(it.cx, |page, cx| {
+        page.movie.read(cx).playback().unwrap().clone()
+    });
+    view.update(it.cx, |view, cx| view.offer_timings(timings, cx));
+}
+
+/// CA-125.1, CA-125.2 y CA-125.5: con los créditos salen los dos botones aunque no se vean los
+/// controles; una escena posterior queda libre, y unos tiempos imposibles no cuentan.
+#[gpui::test]
+fn both_buttons_come_out_with_the_credits(cx: &mut TestAppContext) {
+    let mut it = play_the_second_episode(cx, true);
+    it.on_screen();
+    let both = ["player-next-go", "player-next-stay"];
+    let mut check = |credits: &[(f64, Option<f64>)], cases: &[(f64, bool, bool)]| {
+        know_credits(&mut it, credits);
+        for &(at, go, stay) in cases {
+            it.reading(at, Some(1000.), None);
+            it.advance(5);
+            assert!(!it.painted("player-band"), "sin traer los controles");
+            let shown = both.map(|button| it.painted(button));
+            assert_eq!(shown, [go, stay], "{credits:?} en {at}");
+        }
+    };
+    // Hasta el final, también en los últimos segundos.
+    let on = (true, true);
+    check(
+        &[(900., None)],
+        &[(899., false, false), (900., on.0, on.1), (990., on.0, on.1)],
+    );
+    check(&[(900., Some(980.))], &[(985., on.0, on.1)]);
+    // Con una escena después: el aviso vuelve como píldora en los últimos 15 segundos.
+    check(
+        &[(800., Some(900.))],
+        &[
+            (850., true, true),
+            (950., false, false),
+            (988., true, false),
+            (850., true, true),
+        ],
+    );
+    check(
+        &[(100., Some(200.)), (1200., None)],
+        &[(150., false, false), (950., false, false)],
+    );
+    assert_eq!(it.loads(), 1, "nunca pasa solo antes del final");
+}
+
+/// CA-125.3 y CA-125.4: en los créditos se quita o se pasa ya, y entonces el episodio queda visto
+/// aunque faltara más del 10 %.
+#[gpui::test]
+fn going_on_during_the_credits_counts_as_watched(cx: &mut TestAppContext) {
+    let store = infra_store::SqliteStore::open(std::path::Path::new(":memory:")).unwrap();
+    let profile = application::ProfileStore::insert(&store, "Ana").unwrap().id;
+    let progress = ManageProgress::new(Arc::new(store));
+    let mut it = open(cx, &[(1, Some(2))]);
+    *it.fakes.grouped.lock().unwrap() = true;
+    let movie = it.page.read_with(it.cx, |page, _| page.movie.clone());
+    movie.update(it.cx, |movie, _| {
+        if let Watch::Movie(title) = &mut movie.watch {
+            title.kind = domain::TitleKind::Series;
+        }
+        movie.track_progress(Some((progress.clone(), profile)));
+    });
+    play_second(&mut it);
+    it.on_screen();
+    know_credits(&mut it, &[(700., None)]);
+    it.reading(710., Some(1000.), None);
+    it.press("enter");
+    assert_eq!((watching(&mut it), it.loads()), ((3, true), 2));
+    let kind = domain::TitleKind::Series;
+    let entries = progress.for_title(profile, kind, 1).unwrap();
+    let left = entries.iter().find(|e| e.episode == Some(2)).unwrap();
+    assert!(left.watched && left.is_watched());
+}
+
+/// CA-125.3: «Ver créditos» lo quita y ya no vuelve en ese episodio.
+#[gpui::test]
+fn watching_the_credits_keeps_the_notice_away(cx: &mut TestAppContext) {
+    let mut it = play_the_second_episode(cx, true);
+    it.on_screen();
+    know_credits(&mut it, &[(700., None)]);
+    it.reading(710., Some(1000.), None);
+    // El ratón saca los controles y la tarjeta sube sobre la banda.
+    it.cx
+        .simulate_mouse_move(gpui::point(px(10.), px(200.)), None, Modifiers::default());
+    it.advance(1);
+    it.settled();
+    let stay = it.row("player-next-stay").unwrap().center();
+    it.click(stay);
+    assert!(!it.painted("player-next-go"));
+    it.reading(990., Some(1000.), None);
+    assert!(!it.painted("player-next-go"));
+    it.end();
+    assert!(it.painted("player-end"));
+}
+
+/// CA-125.7: el siguiente se busca 3 minutos antes de los créditos.
+#[gpui::test]
+fn the_next_episode_is_prepared_before_the_credits(cx: &mut TestAppContext) {
+    let mut it = play_the_second_episode(cx, true);
+    show_band(&mut it);
+    let asked = it.asked().len();
+    know_credits(&mut it, &[(700., None)]);
+    it.reading(519., Some(1000.), None);
+    assert_eq!(it.asked().len(), asked);
+    it.reading(520., Some(1000.), None);
+    assert_eq!(it.asked().len(), asked + 1);
+}
+
 /// CA-80.5: la foto crece desde el aviso y el primer fotograma no la corta a medias.
 #[gpui::test]
 fn the_photo_grows_from_the_notice_and_then_gives_way(cx: &mut TestAppContext) {
@@ -1157,6 +1411,35 @@ fn without_a_first_frame_the_opening_screen_follows_the_photo(cx: &mut TestAppCo
     it.end();
     it.advance(1);
     assert!(it.painted("player-loading") && !it.painted("player-next-grow"));
+}
+
+/// CA-121.4: lo elegido con el mando manda sobre el aviso, y la pantalla del final sobre lo elegido.
+#[cfg(target_os = "windows")]
+#[gpui::test]
+fn the_gamepad_reaches_the_notice_and_the_buttons_at_the_end(cx: &mut TestAppContext) {
+    use crate::input::gamepad::{Command as Pad, connect_for_test};
+    let mut it = play_the_second_episode(cx, true);
+    it.on_screen();
+    let mut send = connect_for_test(it.cx);
+    it.reading(990., Some(1000.), None);
+    send(Pad::Down, it.cx);
+    it.player.calls.lock().unwrap().clear();
+    send(Pad::Activate, it.cx);
+    assert_eq!(*it.player.calls.lock().unwrap(), [Call::Pause(true)]);
+    assert_eq!(watching(&mut it), (2, true), "pulsa la pausa, no el aviso");
+    send(Pad::Activate, it.cx);
+    send(Pad::Back, it.cx);
+    assert_eq!(watching(&mut it), (2, true), "quita el aviso sin salir");
+    assert!(it.painted("player-chosen"));
+
+    it.end();
+    assert!(it.painted("player-end") && !it.painted("player-chosen"));
+    focus_is("player/next/play", it.cx);
+    send(Pad::Right, it.cx);
+    focus_is("player/next/again", it.cx);
+    send(Pad::Left, it.cx);
+    send(Pad::Activate, it.cx);
+    assert_eq!(watching(&mut it).0, 3);
 }
 
 /// CA-80.4 y CA-80.6.
@@ -1268,6 +1551,34 @@ fn a_video_cut_short_or_failed_does_not_jump(cx: &mut TestAppContext) {
     assert!(it.painted("player-end"));
 }
 
+/// CA-44.1: con la fuente caída, el foco está en «Elegir otra fuente» y lleva a la lista.
+#[gpui::test]
+fn a_failed_source_leads_to_the_sources_of_the_same_episode(cx: &mut TestAppContext) {
+    let mut it = play_the_second_episode(cx, true);
+    it.on_screen();
+    it.cx.simulate_accessibility_activation();
+    let focused = |it: &mut Lookup| {
+        it.cx
+            .update(|window, _| crate::input::accessible_for_test(window).1)
+    };
+    // Dos veces: el segundo fallo, tras reintentar, también se lleva el foco.
+    for _ in 0..2 {
+        it.stop_at(PlaybackState::Failed("corte".into()));
+        assert_eq!(
+            focused(&mut it).as_deref(),
+            Some("Button Elegir otra fuente")
+        );
+        let view = it.view();
+        it.player.info.lock().unwrap().state = PlaybackState::Loading;
+        view.update_in(it.cx, |view, window, cx| view.restart(window, cx));
+        it.advance(1);
+    }
+    it.stop_at(PlaybackState::Failed("corte".into()));
+    it.press("enter");
+    assert!(it.painted("sources-list"));
+    assert_eq!(watching(&mut it).0, 2);
+}
+
 /// CA-80.1: un clip corto en lugar del episodio no encadena saltos.
 #[gpui::test]
 fn a_short_clip_does_not_jump(cx: &mut TestAppContext) {
@@ -1293,6 +1604,7 @@ fn the_end_closes_the_tracks_panel(cx: &mut TestAppContext) {
         external: false,
         forced: false,
         hearing_impaired: false,
+        visual_impaired: false,
     }];
     it.advance(1);
     it.press("t");
@@ -1472,4 +1784,63 @@ fn without_an_episode_photo_the_series_one_is_used(cx: &mut TestAppContext) {
     });
     it.cx.run_until_parked();
     assert_ne!(shown(&mut it).map(|art| art.id()), Some(series.id()));
+}
+
+/// CA-122.4 y CA-122.7: un enlace directo se prueba con el motor apagado; el que no responde va
+/// aparte y se puede volver a probar.
+#[gpui::test]
+fn a_direct_source_is_tested_with_the_engine_off_and_again_on_request(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(|cx| cx.set_global(crate::screens::library::TestSources(true)));
+    let mut it = open(cx, &[(0, Some(1))]);
+    let until = |it: &mut Lookup<'_>, quiet: bool| {
+        for _ in 0..3000 {
+            it.cx.run_until_parked();
+            if it.painted("source-link-0-0") && it.painted("sources-quiet") == quiet {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!("la fuente no quedó con quiet = {quiet}");
+    };
+    until(&mut it, true);
+    *it.fakes.alive.lock().unwrap() = true;
+    // Tras apartarse la fila, un clic inmediato no cuenta.
+    it.advance(1);
+    click("sources/check/0-0", it.cx);
+    until(&mut it, false);
+    assert!(!it.painted("sources/check/0-0"));
+    assert_eq!(it.loads(), 0);
+}
+
+/// CA-152.1: con la prueba apagada, los enlaces directos se comprueban igual.
+#[gpui::test]
+fn direct_links_are_checked_with_the_test_off(cx: &mut TestAppContext) {
+    let mut it = open(cx, &[(0, Some(2))]);
+    let movie = it.page.read_with(it.cx, |page, _| page.movie.clone());
+    movie.read_with(it.cx, |movie, _| {
+        assert!(!movie.checks.links.is_empty());
+    });
+    assert!(!it.painted("sources-quiet"));
+}
+
+/// CA-165.1 y CA-165.4: una fuente directa que no dice su idioma muestra el de sus pistas; si no se
+/// pueden leer, queda como estaba.
+#[gpui::test]
+fn the_tracks_of_a_direct_link_tell_its_language(cx: &mut TestAppContext) {
+    let mut it = open(cx, &[(0, Some(1))]);
+    let movie = it.page.read_with(it.cx, |page, _| page.movie.clone());
+    movie.read_with(it.cx, |movie, _| assert!(movie.checks.states.is_empty()));
+    *it.fakes.track.lock().unwrap() = Some("es-419");
+    *it.fakes.alive.lock().unwrap() = true;
+    movie.update(it.cx, |movie, cx| {
+        movie.checks.links.clear();
+        movie.test(http().source, cx);
+    });
+    it.checked();
+    movie.read_with(it.cx, |movie, _| {
+        let states: Vec<_> = movie.checks.states.values().collect();
+        assert!(matches!(states[..], [checks::Check::Known(found)]
+                if found.audio == [Language::SpanishLatam]));
+    });
 }

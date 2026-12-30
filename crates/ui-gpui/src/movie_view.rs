@@ -1,6 +1,8 @@
 //! Fuentes de una película (HU-03) o de un episodio (HU-06, AD-33).
 
+pub(crate) mod batch;
 pub(crate) mod checks;
+pub(crate) mod download;
 pub(crate) mod labels;
 mod upcoming;
 
@@ -10,26 +12,34 @@ use crate::player::loading::Cover;
 use crate::player::next::{Departure, NextUp};
 use crate::player::progress::PlaybackProgress;
 use crate::player::view::{Episodes, PlayerAction, PlayerView};
-use crate::screens::library::{ActiveLibrary, Languages};
+use crate::screens::library::{ActiveLibrary, DiscardSilent, Languages, SkipIntros, TestSources};
+use crate::screens::mascot::Mascot;
 use crate::screens::movie::{Controls, Detail, Show, back_link};
 use crate::screens::sources::{self, StreamsState};
 use crate::torrent_panel::{Engine, TorrentPanel, category};
-use crate::widgets::{add_to_panel::AddToPanel, button::primary_button, continue_row};
+use crate::widgets::{
+    add_to_panel::AddToPanel,
+    button::{primary_button, round_icon_button},
+    continue_row, icon,
+};
 use application::{
     AddonSubtitles, BrowseCatalog, Connection, ExternalSubtitle, FALLBACK_ORIGIN, ListStreams,
     ManageProgress, PlaybackState, Player, ProgressEntry, ProgressError, ReadSource, SourcePrefs,
-    SourceTab, StreamError, StreamsError, StreamsQuery, Torrents, preferred_subtitle,
+    SourceTab, StreamError, StreamsError, StreamsQuery, SubtitlePreference, Torrents,
+    TrackPreferences,
 };
 use domain::{
-    AudioPreference, Episode, Language, ProfileId, Stream, StreamSource, Subtitle, Title,
-    TitleKind, TorrentFile,
+    AudioPreference, Episode, Language, Preferences, ProfileId, Stream, StreamSource, Subtitle,
+    Title, TitleKind, TorrentFile,
 };
 use futures::{StreamExt, channel::mpsc};
 use gpui::{
     AnyWindowHandle, AsyncApp, ClickEvent, Context, Entity, EventEmitter, Image, Pixels,
     ScrollHandle, Task, WeakEntity, Window, div, prelude::*,
 };
+use std::cell::RefCell;
 use std::collections::HashSet;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 use upcoming::{Ahead, Found, Upcoming};
@@ -45,11 +55,14 @@ pub struct Back;
 /// Lo que se va a ver: una película, o un episodio de una serie (AD-33).
 #[derive(Clone)]
 pub enum Watch {
+    /// Una película.
     Movie(Title),
+    /// Un episodio, con su serie.
     Episode(Title, Episode),
 }
 
 impl Watch {
+    /// Lo que hay que reproducir para seguir una entrada del progreso.
     pub(crate) fn from_progress(entry: &ProgressEntry) -> Option<Self> {
         let title = Title {
             id: entry.title.id,
@@ -104,6 +117,14 @@ impl Watch {
         }
     }
 
+    /// El título y, si es una serie, su episodio.
+    fn parts(&self) -> (Title, Option<Episode>) {
+        match self {
+            Self::Movie(title) => (title.clone(), None),
+            Self::Episode(title, episode) => (title.clone(), Some(episode.clone())),
+        }
+    }
+
     const fn title(&self) -> &Title {
         match self {
             Self::Movie(title) | Self::Episode(title, _) => title,
@@ -126,9 +147,9 @@ struct SubtitleSearch {
     title: Title,
     episode: Option<Episode>,
     release: String,
-    wanted: Option<Language>,
-    /// Si el respaldo se puede consultar cuando no haya con qué cumplir.
-    fallback: bool,
+    preferences: TrackPreferences,
+    /// Si la fuente no ofreció archivos de subtítulos propios.
+    no_stream_subtitles: bool,
     connection: Connection,
     play_id: u64,
 }
@@ -144,29 +165,33 @@ impl SubtitleSearch {
             let (title, episode) = (self.title.clone(), self.episode.clone());
             (service, title, episode, self.release.clone())
         };
-        // Se les pregunta ya: suelen tardar más que el video en cargar.
+        let Some((enough, wanted)) = self.loaded(this, cx).await else {
+            return;
+        };
         let (sender, mut replies) = mpsc::unbounded();
-        let (wanted, (service, title, episode, release)) = (self.wanted, ask.clone());
+        let (service, title, episode, release) = ask.clone();
         let asking = background.spawn(async move {
-            let asked =
-                service.addon_subtitles(&title, episode.as_ref(), &release, wanted, |reply| {
+            let asked = service.addon_subtitles(
+                &title,
+                episode.as_ref(),
+                &release,
+                wanted.primary(),
+                |reply| {
                     // Falla solo si ya no se ve.
                     let _ = sender.unbounded_send(reply);
-                });
+                },
+            );
             if let Err(error) = asked {
                 tracing::warn!(%error, "no se pudieron pedir subtítulos a los addons");
             }
         });
-        let Some(enough) = self.loaded(this, cx).await else {
-            return;
-        };
         let (mut seen, mut helped) = (HashSet::new(), false);
         while let Some(AddonSubtitles { addon, result }) = replies.next().await {
             match result {
                 Ok(mut found) => {
                     // Varios addons reparten los mismos archivos.
                     found.retain(|subtitle| seen.insert(subtitle.url.clone()));
-                    let Some(added) = self.add(&addon, found, this, cx).await else {
+                    let Some(added) = self.add(&addon, found, wanted, this, cx).await else {
                         return;
                     };
                     helped |= added;
@@ -175,16 +200,22 @@ impl SubtitleSearch {
             }
         }
         asking.await;
-        if !self.fallback || enough || helped {
+        if (!self.no_stream_subtitles && wanted.primary().is_none()) || enough || helped {
             return;
         }
         let (connection, (service, title, episode, release)) = (self.connection, ask);
         let found = background.spawn(async move {
-            service.fallback_subtitles(&title, episode.as_ref(), &release, wanted, connection)
+            service.fallback_subtitles(
+                &title,
+                episode.as_ref(),
+                &release,
+                wanted.primary(),
+                connection,
+            )
         });
         match found.await {
             Ok(found) => {
-                self.add(FALLBACK_ORIGIN, found, this, cx).await;
+                self.add(FALLBACK_ORIGIN, found, wanted, this, cx).await;
             }
             Err(error) => tracing::warn!(%error, "no se pudieron pedir subtítulos de respaldo"),
         }
@@ -198,7 +229,11 @@ impl SubtitleSearch {
     }
 
     /// Espera a que cargue el medio y dice si sus subtítulos bastan; `None` si dejó de verse.
-    async fn loaded(&self, this: &WeakEntity<MovieView>, cx: &mut AsyncApp) -> Option<bool> {
+    async fn loaded(
+        &self,
+        this: &WeakEntity<MovieView>,
+        cx: &mut AsyncApp,
+    ) -> Option<(bool, SubtitlePreference)> {
         let player = self.player.as_ref()?;
         let mut loaded = false;
         loop {
@@ -213,12 +248,13 @@ impl SubtitleSearch {
                 // decide en la segunda lectura.
                 PlaybackState::Playing | PlaybackState::Paused if info.position_secs.is_some() => {
                     let tracks = &info.subtitle_tracks;
-                    let enough = match self.wanted {
-                        Some(language) => preferred_subtitle(tracks, language).is_some(),
+                    let (_, wanted) = self.preferences.select(&info.audio_tracks);
+                    let enough = match wanted.primary() {
+                        Some(_) => wanted.select_primary(tracks).is_some(),
                         None => !tracks.is_empty(),
                     };
                     if enough || loaded {
-                        return Some(enough);
+                        return Some((enough, wanted));
                     }
                     loaded = true;
                 }
@@ -233,6 +269,7 @@ impl SubtitleSearch {
         &self,
         origin: &str,
         found: Vec<Subtitle>,
+        wanted: SubtitlePreference,
         this: &WeakEntity<MovieView>,
         cx: &mut AsyncApp,
     ) -> Option<bool> {
@@ -256,10 +293,7 @@ impl SubtitleSearch {
             }
             match text {
                 Ok(text) => {
-                    helped |= self.wanted.is_none_or(|wanted| {
-                        let found = Language::of_track(Some(&lang), None);
-                        wanted.distance(found.as_slice()) < 3
-                    });
+                    helped |= wanted.accepts_primary(&lang);
                     player.add_subtitle(ExternalSubtitle {
                         text,
                         lang: Some(lang),
@@ -275,9 +309,19 @@ impl SubtitleSearch {
 
 impl EventEmitter<Back> for MovieView {}
 
+/// Pide abrir los addons en Configuración.
 pub(crate) struct OpenAddons;
 impl EventEmitter<OpenAddons> for MovieView {}
 
+/// Pide abrir la clave de TMDB en Configuración.
+pub(crate) struct OpenKey;
+impl EventEmitter<OpenKey> for MovieView {}
+
+/// Pide abrir «Descargas» en la biblioteca.
+pub(crate) struct OpenDownloads;
+impl EventEmitter<OpenDownloads> for MovieView {}
+
+/// Avisa de que empezó o terminó una reproducción.
 pub(crate) struct PlaybackChanged;
 
 /// Se eligió un título de «Más como esta»: la pantalla que aloja la ficha abre la suya.
@@ -308,6 +352,7 @@ struct Switch {
     unasked: bool,
 }
 
+/// Ficha de una película o de un episodio, con sus fuentes y su reproductor.
 pub struct MovieView {
     watch: Watch,
     service: Result<ListStreams, String>,
@@ -317,12 +362,24 @@ pub struct MovieView {
     query: Option<Arc<StreamsQuery>>,
     /// Addons de `query` que aún no han respondido.
     unanswered: Vec<usize>,
+    /// Lo que se ve en la lista de fuentes: pestaña, filas y selección.
     pub(crate) listing: sources::Listing,
+    /// Idiomas comprobados de las fuentes de torrent.
     pub(crate) checks: checks::Checks,
     /// En las pruebas, cuánto tarda cada addon según el reloj simulado.
     #[cfg(test)]
     delays: Vec<Duration>,
     sources_open: bool,
+    /// Las fuentes se abrieron para descargar (HU-140).
+    download: Option<download::Download>,
+    /// Se eligió qué descargar y falta decir dónde (HU-141).
+    saving: Option<download::Saving>,
+    /// Los episodios de una serie que se van a descargar juntos (HU-144).
+    batch: Option<Vec<Episode>>,
+    /// La búsqueda de sus fuentes.
+    planning: Option<batch::Planning>,
+    /// La descarga que se reproduce desde el disco, en lugar de una fuente (HU-142).
+    film: Option<i64>,
     /// Idioma del audio del perfil, leído al abrir las fuentes (HU-64). Con «Idioma original»
     /// es el del título, y sigue vacío si no se sabe.
     language: Option<Language>,
@@ -332,6 +389,7 @@ pub struct MovieView {
     series_original: Option<Option<Language>>,
     /// Idioma de los subtítulos del perfil, leído con `language` (HU-60).
     subtitles: Option<Language>,
+    preferences: Preferences,
     /// Idioma original del título, para decir qué fuentes están dobladas (HU-62).
     title_language: Option<Language>,
     /// Los idiomas guardados del perfil; `None` sigue su audio (CA-66.6).
@@ -340,7 +398,13 @@ pub struct MovieView {
     tabs: Vec<Language>,
     tabs_scroll: ScrollHandle,
     /// Se ven los idiomas en lugar de las fuentes (AD-110).
-    choosing: bool,
+    filtering: Option<sources::Draft>,
+    /// Calidades elegidas; ninguna son todas.
+    qualities: Vec<u16>,
+    /// El orden elegido.
+    order: sources::Order,
+    /// La mascota del panel sin fuentes.
+    mascot: Rc<RefCell<Option<Mascot>>>,
     add_to: AddToPanel,
     detail: Detail,
     streams_scroll: ScrollHandle,
@@ -383,6 +447,7 @@ pub struct MovieView {
 }
 
 impl MovieView {
+    /// Crea la ficha de `watch`. Los servicios que fallaron llegan con el texto que se muestra.
     pub fn new(
         watch: Watch,
         service: Result<ListStreams, String>,
@@ -407,15 +472,24 @@ impl MovieView {
             #[cfg(test)]
             delays: Vec::new(),
             sources_open: false,
+            download: None,
+            saving: None,
+            batch: None,
+            planning: None,
+            film: None,
             language: None,
             original: false,
             series_original: None,
             subtitles: None,
+            preferences: Preferences::default(),
             title_language: None,
             tab: None,
             tabs: Vec::new(),
             tabs_scroll: ScrollHandle::new(),
-            choosing: false,
+            filtering: None,
+            qualities: Vec::new(),
+            order: sources::Order::Default,
+            mascot: Rc::default(),
             add_to: AddToPanel::default(),
             detail: Detail::new(),
             streams_scroll: ScrollHandle::new(),
@@ -443,6 +517,7 @@ impl MovieView {
         }
     }
 
+    /// Guarda el progreso en ese perfil y busca desde dónde seguir. `None` no guarda nada.
     pub(crate) fn track_progress(&mut self, progress: Option<(ManageProgress, ProfileId)>) {
         self.progress = progress;
         self.reload_resume();
@@ -481,6 +556,7 @@ impl MovieView {
         }
     }
 
+    /// Abre las fuentes desde «Continuar viendo» o la biblioteca: al cerrar se vuelve allí.
     pub(crate) fn open_from_library(&mut self, cx: &mut Context<Self>) {
         self.from_library = true;
         self.open_sources(cx);
@@ -497,10 +573,12 @@ impl MovieView {
         }
     }
 
+    /// Desplazamiento vertical de la ficha.
     pub(crate) fn scroll_y(&self) -> Pixels {
         self.detail.scroll_y()
     }
 
+    /// Usa la imagen de fondo y el idioma original de la ficha de la serie, ya cargados.
     pub(crate) fn borrow_backdrop(&mut self, series: &Detail) {
         self.detail.borrow_backdrop(series);
         self.series_original = series.details().map(|d| d.title.original_language);
@@ -524,7 +602,14 @@ impl MovieView {
         self.detail.set_for_test(details);
     }
 
+    /// Abre el diálogo de fuentes y las busca.
     pub(crate) fn open_sources(&mut self, cx: &mut Context<Self>) {
+        self.download = None;
+        self.show_sources(cx);
+    }
+
+    /// Abre el diálogo para reproducir o descargar, según `download`.
+    fn show_sources(&mut self, cx: &mut Context<Self>) {
         input::open_dialog(sources::DIALOG, cx);
         self.sources_open = true;
         self.load_sources(cx);
@@ -532,9 +617,9 @@ impl MovieView {
 
     /// Deja la lista como recién abierta, sin nada dentro.
     fn reset_sources(&mut self, cx: &mut Context<Self>) {
-        let preferences = ActiveLibrary::preferences(cx);
-        self.subtitles = preferences.subtitles;
-        let audio = preferences.audio;
+        self.preferences = ActiveLibrary::preferences(cx);
+        self.subtitles = self.preferences.subtitles;
+        let audio = self.preferences.audio;
         let held = self.held_original();
         self.original = audio == Some(AudioPreference::Original);
         self.language = match audio {
@@ -543,7 +628,11 @@ impl MovieView {
             None => None,
         };
         self.title_language = held.flatten();
-        self.tab = ActiveLibrary::source_prefs(cx).tab;
+        // Al descargar se empieza con todos los idiomas (CA-160.2).
+        self.tab = match self.download {
+            Some(_) => Some(SourceTab::All),
+            None => ActiveLibrary::source_prefs(cx).tab,
+        };
         // Solo aquí: al volver del reproductor a la lista, las filas no cambian de sitio.
         let own = self.saved().ok().flatten().and_then(|entry| entry.source);
         self.last_source = own
@@ -551,7 +640,10 @@ impl MovieView {
             .or_else(|| self.before.clone().map(sources::Remembered::Before));
         self.tabs.clear();
         self.tabs_scroll = ScrollHandle::new();
-        self.choosing = false;
+        self.filtering = None;
+        self.qualities.clear();
+        self.order = sources::Order::Default;
+        self.mascot = Rc::default();
         self.streams_scroll = ScrollHandle::new();
         self.lookup.clear();
         self.query = None;
@@ -571,8 +663,14 @@ impl MovieView {
                 // La ficha de un título que llegó sin ella (biblioteca, Continuar viendo) se
                 // pide sin retrasar la lista; si el perfil pide el idioma original, antes de
                 // pintar ninguna fila, para que la lista no salte después.
-                let unknown = self.original && held.is_none();
-                if !self.original {
+                let needs_original = self.original
+                    || self
+                        .preferences
+                        .additional
+                        .iter()
+                        .any(|row| row.audio == AudioPreference::Original);
+                let unknown = needs_original && held.is_none();
+                if !needs_original {
                     self.ask_title_language(cx);
                 }
                 self.lookup.push(cx.spawn(async move |this, cx| {
@@ -599,7 +697,9 @@ impl MovieView {
                         None => None,
                     };
                     this.update(cx, |view, cx| {
-                        view.language = view.language.or(original);
+                        if view.original {
+                            view.language = view.language.or(original);
+                        }
                         view.title_language = view.title_language.or(original);
                         view.prepared(query, cx);
                     })
@@ -656,6 +756,38 @@ impl MovieView {
         }));
     }
 
+    /// De qué depende ahora la lista.
+    fn table_key(&self, cx: &gpui::App) -> sources::TableKey {
+        let languages = Languages::on(cx);
+        sources::TableKey {
+            tab: self.shown_tab(cx),
+            profile: self.language.filter(|_| languages),
+            original: self.title_language,
+            subtitles: self.subtitles,
+            languages,
+            last: self.last_source.clone().filter(|_| self.download.is_none()),
+            preferred: self.preferred(cx),
+            discard: DiscardSilent::on(cx),
+            by_speed: (TestSources::on(cx) || self.download.is_some())
+                && self.order == sources::Order::Default,
+            download: self.download.map(|_| self.torrents_on(cx).is_some()),
+            qualities: self.qualities.clone(),
+            order: self.order,
+            searching: !self.unanswered.is_empty(),
+        }
+    }
+
+    /// Los que van primero al descargar: los de «Elegir fuente» y el audio del perfil (CA-160.2).
+    fn preferred(&self, cx: &gpui::App) -> Vec<Language> {
+        if self.download.is_none() || !Languages::on(cx) {
+            return Vec::new();
+        }
+        let saved = ActiveLibrary::source_prefs(cx).shown(self.language);
+        (saved.languages().iter().copied())
+            .chain(self.language)
+            .collect()
+    }
+
     /// Los idiomas que se ven: los guardados o el del audio del perfil.
     fn shown_tab(&self, cx: &gpui::App) -> SourceTab {
         if !Languages::on(cx) {
@@ -667,28 +799,139 @@ impl MovieView {
         .shown(self.language)
     }
 
-    /// Abre la lista de idiomas en lugar de la de fuentes.
-    pub(crate) fn choose_languages(&mut self, cx: &mut Context<Self>) {
-        self.choosing = true;
+    /// Abre «Filtros y orden» en lugar de la lista, con lo que está aplicado.
+    pub(crate) fn open_filters(&mut self, cx: &mut Context<Self>) {
+        let draft = sources::Draft {
+            qualities: self.qualities.clone(),
+            tab: self.shown_tab(cx),
+            order: self.order,
+            languages_changed: false,
+            all_languages: false,
+        };
+        // El foco empieza en la primera opción que se ve.
+        let key = self.table_key(cx);
+        let present = match &mut self.streams {
+            StreamsState::Ready(found) => found.table(key, &self.checks).present.clone(),
+            _ => Vec::new(),
+        };
+        let first = if present.len() > 1 {
+            let chosen = present.iter().find(|&of| draft.qualities.contains(of));
+            sources::quality_key(*chosen.unwrap_or(&present[0]))
+        } else if Languages::on(cx) && self.download.is_none() {
+            sources::tab_key(draft.tab.languages().first().copied())
+        } else {
+            sources::order_key(draft.order).to_owned()
+        };
+        self.filtering = Some(draft);
         self.tabs_scroll = ScrollHandle::new();
-        let first = self.shown_tab(cx).languages().first().copied();
-        input::refocus(sources::tab_key(first), cx);
+        input::refocus(first, cx);
         cx.notify();
     }
 
-    /// Marca o desmarca un idioma, o elige todas, y lo guarda para el perfil. La lista vuelve
-    /// arriba.
+    /// Marca o desmarca una calidad en los filtros.
+    pub(crate) fn toggle_quality(&mut self, lines: u16, cx: &mut Context<Self>) {
+        if let Some(draft) = &mut self.filtering {
+            if draft.qualities.contains(&lines) {
+                draft.qualities.retain(|&of| of != lines);
+            } else {
+                draft.qualities.push(lines);
+                draft.qualities.sort_unstable_by(|a, b| b.cmp(a));
+            }
+            cx.notify();
+        }
+    }
+
+    /// Marca o desmarca un idioma en los filtros, o elige todos.
     pub(crate) fn choose_tab(&mut self, language: Option<Language>, cx: &mut Context<Self>) {
-        let before = self.shown_tab(cx);
-        let tab = language.map_or(SourceTab::All, |language| before.toggled(language));
-        let changed = before != tab;
-        self.tab = Some(tab);
-        let tab = self.tab.clone();
-        ActiveLibrary::set_source_prefs(SourcePrefs { tab }, cx);
+        if let Some(draft) = &mut self.filtering {
+            let tab = language.map_or(SourceTab::All, |language| draft.tab.toggled(language));
+            draft.languages_changed |= tab != draft.tab;
+            draft.tab = tab;
+            cx.notify();
+        }
+    }
+
+    /// Elige el orden en los filtros.
+    pub(crate) fn choose_order(&mut self, order: sources::Order, cx: &mut Context<Self>) {
+        if let Some(draft) = &mut self.filtering {
+            draft.order = order;
+            cx.notify();
+        }
+    }
+
+    /// Abre la lista entera de idiomas dentro de los filtros.
+    pub(crate) fn show_all_languages(&mut self, cx: &mut Context<Self>) {
+        if let Some(draft) = &mut self.filtering {
+            draft.all_languages = true;
+            self.tabs_scroll = ScrollHandle::new();
+            let first = draft.tab.languages().first().copied();
+            input::refocus(sources::tab_key(first), cx);
+            cx.notify();
+        }
+    }
+
+    /// Quita las calidades y los idiomas de los filtros. Los guardados en el perfil se quedan
+    /// (AD-208).
+    pub(crate) fn clear_filters(&mut self, cx: &mut Context<Self>) {
+        if let Some(draft) = &mut self.filtering {
+            draft.qualities.clear();
+            draft.tab = SourceTab::All;
+            draft.languages_changed = false;
+            cx.notify();
+        }
+    }
+
+    /// Aplica lo elegido y guarda los idiomas si se marcaron. La lista vuelve arriba.
+    pub(crate) fn apply_filters(&mut self, cx: &mut Context<Self>) {
+        let shown = self.shown_tab(cx);
+        let Some(draft) = self.filtering.take() else {
+            return;
+        };
+        let changed =
+            self.qualities != draft.qualities || self.order != draft.order || shown != draft.tab;
+        self.qualities = draft.qualities;
+        self.order = draft.order;
+        if shown != draft.tab || draft.languages_changed {
+            self.tab = Some(draft.tab);
+        }
+        // Los de una descarga rigen solo hasta cerrarla (CA-160.3).
+        if draft.languages_changed && self.download.is_none() {
+            let tab = self.tab.clone();
+            ActiveLibrary::set_source_prefs(SourcePrefs { tab }, cx);
+        }
         if changed {
             self.listing.reorder(cx.background_executor().now());
+            self.listing.keep_focus();
             self.streams_scroll.set_offset(Default::default());
         }
+        input::refocus(sources::FILTERS, cx);
+        self.auto_test(cx);
+        cx.notify();
+    }
+
+    /// Quita uno de los filtros puestos, desde su etiqueta. Los idiomas guardados en el perfil se
+    /// quedan (AD-208).
+    pub(crate) fn drop_filter(&mut self, chip: sources::Chip, cx: &mut Context<Self>) {
+        match chip {
+            sources::Chip::Quality => self.qualities.clear(),
+            sources::Chip::Languages => self.tab = Some(SourceTab::All),
+            sources::Chip::Order => self.order = sources::Order::Default,
+        }
+        self.listing.reorder(cx.background_executor().now());
+        self.listing.keep_focus();
+        self.streams_scroll.set_offset(Default::default());
+        input::refocus(sources::FILTERS, cx);
+        self.auto_test(cx);
+        cx.notify();
+    }
+
+    /// Sin coincidencias: quita los filtros sin tocar los idiomas del perfil (CA-156.7).
+    pub(crate) fn show_every_source(&mut self, cx: &mut Context<Self>) {
+        self.qualities.clear();
+        self.tab = Some(SourceTab::All);
+        self.listing.reorder(cx.background_executor().now());
+        self.streams_scroll.set_offset(Default::default());
+        self.auto_test(cx);
         cx.notify();
     }
 
@@ -775,14 +1018,14 @@ impl MovieView {
 
     /// Vuelve a preguntar a los addons; el foco pasa a la primera fuente que llegue.
     pub(crate) fn retry_sources(&mut self, cx: &mut Context<Self>) {
-        self.open_sources(cx);
+        self.show_sources(cx);
         input::focus_initial(cx);
     }
 
     fn close_sources(&mut self, cx: &mut Context<Self>) {
         input::close_dialog(sources::DIALOG, cx);
         self.sources_open = false;
-        self.choosing = false;
+        self.filtering = None;
         // Se dejó sin reproducir el otro episodio: la ventana vuelve a como estaba.
         if let Some(switch) = self.switch.take() {
             cx.defer(move |cx| {
@@ -802,21 +1045,33 @@ impl MovieView {
         cx.notify();
     }
 
+    /// Cierra las fuentes y lleva a los addons.
     pub(crate) fn go_to_addons(&mut self, cx: &mut Context<Self>) {
         self.upcoming = None;
         self.close_sources(cx);
         cx.emit(OpenAddons);
     }
 
-    /// «Activar» de la cabecera de fuentes: el mismo consentimiento que al elegir un torrent.
-    pub(crate) fn ask_engine(&mut self, cx: &mut Context<Self>) {
-        self.torrents.update(cx, |panel, cx| panel.ask(cx));
+    /// Cierra las fuentes y lleva a la clave de TMDB (CA-151.1).
+    pub(crate) fn go_to_key(&mut self, cx: &mut Context<Self>) {
+        self.upcoming = None;
+        self.close_sources(cx);
+        cx.emit(OpenKey);
     }
 
+    /// Cierra lo último que se abrió del diálogo de fuentes: la lista de idiomas, los filtros,
+    /// sin aplicarlos (CA-156.5), o el diálogo entero.
     pub(crate) fn dismiss_sources(&mut self, cx: &mut Context<Self>) {
-        if self.choosing {
-            self.choosing = false;
-            input::refocus(sources::OPEN_TABS, cx);
+        if let Some(draft) = &mut self.filtering {
+            if draft.all_languages {
+                draft.all_languages = false;
+                self.tabs_scroll = ScrollHandle::new();
+                input::refocus(sources::ALL_LANGUAGES, cx);
+            } else {
+                self.filtering = None;
+                input::refocus(sources::FILTERS, cx);
+                self.auto_test(cx);
+            }
             cx.notify();
             return;
         }
@@ -836,7 +1091,7 @@ impl MovieView {
         cx: &mut Context<Self>,
     ) {
         if *panel.read(cx).engine() != Engine::On {
-            self.cancel_checks();
+            self.cancel_torrent_checks(cx);
             // Apagarlo suelta lo abierto por adelantado (CA-81.5).
             if let Some(upcoming) = &mut self.upcoming {
                 upcoming.ahead = None;
@@ -867,6 +1122,14 @@ impl MovieView {
         cx.notify();
     }
 
+    fn track_preferences(&self) -> TrackPreferences {
+        TrackPreferences::new(
+            &self.preferences,
+            self.title_language.or(self.held_original().flatten()),
+        )
+    }
+
+    /// Reproduce una fuente o, si es un torrent con el motor apagado, pide encenderlo.
     pub(crate) fn play(&mut self, stream: &Stream, window: &mut Window, cx: &mut Context<Self>) {
         self.waiting = None;
         let player = match &self.player {
@@ -880,11 +1143,12 @@ impl MovieView {
         let player = player.clone();
         self.message = None;
         // Siempre, también sin preferencia: el reproductor se comparte entre perfiles.
-        player.prefer_audio(self.language);
+        player.defaults(ActiveLibrary::playback_defaults(cx));
+        player.prefer_tracks(self.track_preferences());
         match &stream.source {
             StreamSource::Url(url) => match player.load(url) {
                 Ok(()) => {
-                    self.started(stream, &player, window, cx);
+                    self.started(Some(stream), &player, window, cx);
                     self.fetch_subtitles(stream, cx);
                 }
                 Err(error) => {
@@ -903,7 +1167,7 @@ impl MovieView {
                         let ahead = (self.switch.as_mut())
                             .and_then(|switch| switch.ahead.take())
                             .filter(|ahead| ahead.file == *file);
-                        let playback = self.started(stream, &player, window, cx);
+                        let playback = self.started(Some(stream), &player, window, cx);
                         let (counting, wanted) = (torrents.clone(), file.clone());
                         playback.update(cx, |view, cx| {
                             view.wait_for_source(cx);
@@ -928,19 +1192,20 @@ impl MovieView {
         cx.notify();
     }
 
+    /// Abre el reproductor o reutiliza el abierto. Sin `stream`, para un archivo descargado.
     fn started(
         &mut self,
-        stream: &Stream,
+        stream: Option<&Stream>,
         player: &Arc<dyn Player>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<PlayerView> {
         self.play_id += 1;
         // Con otra fuente lo preparado ya no sirve (CA-81.5).
-        if self.current.as_ref() != Some(stream) {
+        if self.current.as_ref() != stream {
             self.upcoming = None;
         }
-        self.current = Some(stream.clone());
+        self.current = stream.cloned();
         let switch = self.switch.take();
         let open = self.playing.clone();
         if let Some(view) = &open {
@@ -950,6 +1215,11 @@ impl MovieView {
             }
         }
         self.close_sources(cx);
+        let source = match stream {
+            Some(stream) => ReadSource::new((0, 0), stream).fingerprint(),
+            // Verla descargada no cambia con qué fuente se sigue con conexión.
+            None => self.saved().ok().flatten().and_then(|entry| entry.source),
+        };
         let view = open.unwrap_or_else(|| {
             input::open_screen(window, cx);
             self.open_player(player, window, cx)
@@ -958,8 +1228,7 @@ impl MovieView {
             if let Some(switch) = switch {
                 view.return_to_fullscreen(switch.was_fullscreen);
             }
-            view.prefer_language(self.language);
-            view.prefer_subtitles(self.subtitles);
+            view.prefer_tracks(self.track_preferences());
             if let Some(progress) = self.progress.clone() {
                 let episode = match &self.watch {
                     Watch::Episode(_, episode) => Some((episode.season, episode.number)),
@@ -970,10 +1239,7 @@ impl MovieView {
                         progress,
                         self.watch.title().into(),
                         episode,
-                        (
-                            self.resume.take(),
-                            ReadSource::new((0, 0), stream).fingerprint(),
-                        ),
+                        (self.resume.take(), source),
                         cx.background_executor().now(),
                     ),
                     cx,
@@ -1002,6 +1268,7 @@ impl MovieView {
             match (action, stream) {
                 (PlayerAction::Back, _) => movie.leave_player(window, cx),
                 (PlayerAction::ChooseSource, _) => movie.choose_another(window, cx),
+                (&PlayerAction::Measured(duration), _) => movie.find_timings(duration, cx),
                 (PlayerAction::Heard, Some(stream)) => movie.remember_tracks(&stream, view, cx),
                 (&PlayerAction::Watching { ending, starved }, _) => {
                     movie.prepare_next(ending, starved, cx);
@@ -1009,8 +1276,11 @@ impl MovieView {
                 (PlayerAction::Episode(step), Some(stream)) => {
                     movie.go_to(*step, &stream, window, cx);
                 }
-                (&PlayerAction::Finished { announced }, Some(stream)) => {
-                    movie.finished(announced, &stream, window, cx);
+                (PlayerAction::Episode(step), None) if movie.film.is_some() => {
+                    movie.go_to_film(*step, window, cx);
+                }
+                (&PlayerAction::Finished { announced }, stream) => {
+                    movie.finished(announced, stream.as_ref(), window, cx);
                 }
                 (PlayerAction::Stayed, _) => {
                     movie.stayed = true;
@@ -1021,6 +1291,13 @@ impl MovieView {
                     movie.offer_episodes(cx);
                     view.update(cx, |view, _| view.finish_progress());
                     movie.play(&stream, window, cx);
+                }
+                (PlayerAction::Replay, None) => {
+                    if let Some(film) = movie.film {
+                        movie.stayed = false;
+                        view.update(cx, |view, _| view.finish_progress());
+                        movie.play_film(film, None, window, cx);
+                    }
                 }
                 (_, None) => {}
             }
@@ -1033,6 +1310,10 @@ impl MovieView {
 
     /// Enciende los botones de episodio con lo que se sabe y pide lo que falte (HU-78).
     fn look_around(&mut self, cx: &mut Context<Self>) {
+        if self.film.is_some() {
+            self.around = self.films_around(cx).map(|of| of.map(|(_, of)| of)).into();
+            return self.offer_episodes(cx);
+        }
         let (Watch::Episode(series, episode), Some(catalog)) = (&self.watch, &self.catalog) else {
             return;
         };
@@ -1062,6 +1343,10 @@ impl MovieView {
     }
 
     fn offer_episodes(&self, cx: &mut Context<Self>) {
+        // En una película no hay botones de episodio, ni apagados (CA-78.1).
+        if !matches!(self.watch, Watch::Episode(..)) {
+            return;
+        }
         let episodes = Episodes {
             previous: self.around.0.is_some(),
             next: self.around.1.is_some(),
@@ -1096,6 +1381,9 @@ impl MovieView {
 
     /// Hay con qué seguir sin preguntar ni pedir permiso (CA-80.3).
     fn next_ready(&self, cx: &gpui::App) -> bool {
+        if self.film.is_some() {
+            return self.around.1.is_some();
+        }
         let now = cx.background_executor().now();
         let ready = (self.around.1.as_ref().zip(self.upcoming.as_ref()))
             .and_then(|(next, upcoming)| upcoming.ready(next, now));
@@ -1143,12 +1431,15 @@ impl MovieView {
     fn finished(
         &mut self,
         announced: bool,
-        played: &Stream,
+        played: Option<&Stream>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if announced && self.next_ready(cx) {
-            self.go_to(Step::Next, played, window, cx);
+            match played {
+                Some(played) => self.go_to(Step::Next, played, window, cx),
+                None => self.go_to_film(Step::Next, window, cx),
+            }
         } else {
             self.load_next_art(cx);
         }
@@ -1165,21 +1456,14 @@ impl MovieView {
             Step::Previous => previous.take(),
             Step::Next => next.take(),
         };
-        let (Some(episode), Some(view)) = (wanted, self.playing.take()) else {
+        let Some(episode) = wanted else {
             return;
         };
-        let departure: Option<Departure> = (step == Step::Next)
-            .then(|| view.update(cx, |view, _| view.depart(window)))
-            .flatten();
-        let was_fullscreen = view.update(cx, |view, cx| view.stop_for_another(window, cx));
-        // Lo que aún llegue de la fuente anterior ya no sirve.
-        self.play_id += 1;
-        self.watch = Watch::Episode(self.watch.title().clone(), episode.clone());
-        self.around = (None, None);
-        self.asking_around = None;
-        self.stayed = false;
-        self.message = None;
-        self.reload_resume();
+        let Some((departure, was_fullscreen)) =
+            self.leave_episode(step, episode.clone(), window, cx)
+        else {
+            return;
+        };
         self.before = ReadSource::new((0, 0), played).fingerprint();
         let wanted = Wanted::After(Box::new(played.clone()));
         let now = cx.background_executor().now();
@@ -1191,6 +1475,31 @@ impl MovieView {
         if let (Some(departure), Some(view)) = (departure, &self.playing) {
             view.update(cx, |view, cx| view.arrive(departure, window, cx));
         }
+    }
+
+    /// Cierra el episodio que se ve y deja `episode` en su lugar. Devuelve lo que hace falta para
+    /// abrirlo: el paso entre los dos y si se veía a pantalla completa.
+    fn leave_episode(
+        &mut self,
+        step: Step,
+        episode: Episode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(Option<Departure>, bool)> {
+        let view = self.playing.take()?;
+        let departure = (step == Step::Next)
+            .then(|| view.update(cx, |view, _| view.depart(window)))
+            .flatten();
+        let was_fullscreen = view.update(cx, |view, cx| view.stop_for_another(window, cx));
+        // Lo que aún llegue de la fuente anterior ya no sirve.
+        self.play_id += 1;
+        self.watch = Watch::Episode(self.watch.title().clone(), episode);
+        self.around = (None, None);
+        self.asking_around = None;
+        self.stayed = false;
+        self.message = None;
+        self.reload_resume();
+        Some((departure, was_fullscreen))
     }
 
     /// Retoma con la fuente de esa huella sin pasar por la lista (HU-79). `art` es la foto de la
@@ -1351,6 +1660,7 @@ impl MovieView {
         }
     }
 
+    /// Reproductor abierto, si hay uno.
     pub(crate) fn playback(&self) -> Option<&Entity<PlayerView>> {
         self.playing.as_ref()
     }
@@ -1488,8 +1798,8 @@ impl MovieView {
             .collect();
         // Sin preferencia el respaldo solo se usa cuando la fuente no ofrece ninguno (AD-74); con
         // ella, cuando ninguno sirve en su idioma (CA-60.4).
-        let fallback = self.subtitles.is_some() || downloads.is_empty();
-        let search = self.subtitle_search(service.clone(), stream, connection, fallback);
+        let search =
+            self.subtitle_search(service.clone(), stream, connection, downloads.is_empty());
         cx.spawn(async move |this, cx| {
             for download in downloads {
                 download.await;
@@ -1505,25 +1815,49 @@ impl MovieView {
         .detach();
     }
 
+    /// Pide las intros y los créditos de lo que se ve (HU-101, HU-125). El vídeo no espera, y un fallo solo se registra.
+    fn find_timings(&self, duration: f64, cx: &mut Context<Self>) {
+        let Some(service) = self.service.clone().ok().filter(|_| SkipIntros::on(cx)) else {
+            return;
+        };
+        let (play_id, (title, episode)) = (self.play_id, self.watch.parts());
+        let found = cx
+            .background_executor()
+            .spawn(async move { service.timings(&title, episode.as_ref(), duration) });
+        cx.spawn(async move |this, cx| {
+            let timings = match found.await {
+                Ok(timings) => timings,
+                Err(error) => {
+                    tracing::warn!(%error, "no se pudo saber dónde están la intro y los créditos");
+                    return;
+                }
+            };
+            this.update(cx, |view, cx| {
+                if let Some(playback) = view.playing.as_ref().filter(|_| play_id == view.play_id) {
+                    playback.update(cx, |playback, cx| playback.offer_timings(timings, cx));
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn subtitle_search(
         &self,
         service: ListStreams,
         stream: &Stream,
         connection: Connection,
-        fallback: bool,
+        no_stream_subtitles: bool,
     ) -> SubtitleSearch {
-        let (title, episode) = match &self.watch {
-            Watch::Movie(title) => (title.clone(), None),
-            Watch::Episode(title, episode) => (title.clone(), Some(episode.clone())),
-        };
+        let (title, episode) = self.watch.parts();
         SubtitleSearch {
             service,
             player: self.player.clone().ok(),
             title,
             episode,
             release: format!("{} {}", stream.name, stream.description),
-            wanted: self.subtitles,
-            fallback,
+            preferences: self.track_preferences(),
+            no_stream_subtitles,
             connection,
             play_id: self.play_id,
         }
@@ -1582,6 +1916,10 @@ impl MovieView {
         let point = playing.and_then(|view| view.update(cx, |view, _| view.resume_point()));
         self.stop(window, cx);
         self.resume = point;
+        if self.film.take().is_some() {
+            // Con un archivo descargado aún no se pidió ninguna fuente.
+            return self.open_sources(cx);
+        }
         self.reopen_sources(cx);
     }
 
@@ -1608,6 +1946,7 @@ impl MovieView {
         }
     }
 
+    /// Vuelve un paso: cierra las fuentes, detiene el vídeo o sale de la ficha.
     pub(crate) fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.sources_open {
             self.dismiss_sources(cx);
@@ -1628,23 +1967,16 @@ impl Render for MovieView {
             }
             Watch::Episode(..) => (None, None),
         };
-        let languages = Languages::on(cx);
-        let tab = self.shown_tab(cx);
-        let profile = self.language.filter(|_| languages);
-        let key = sources::TableKey {
-            tab: tab.clone(),
-            profile,
-            original: self.title_language,
-            subtitles: self.subtitles,
-            languages,
-            last: self.last_source.clone(),
-        };
+        let key = self.table_key(cx);
+        let (languages, tab, profile) = (key.languages, key.tab.clone(), key.profile);
+        let (qualities, order, download) = (key.qualities.clone(), key.order, key.download);
         let searching = !self.unanswered.is_empty();
-        let (table, lead) = match &mut self.streams {
-            StreamsState::Ready(found) if self.sources_open => (
-                found.table(key, &self.checks.states),
-                sources::lead(&found.report),
-            ),
+        let (table, answered) = match &mut self.streams {
+            StreamsState::Ready(found) if self.sources_open => {
+                let total = found.report.addons.len();
+                let answered = total.saturating_sub(self.unanswered.len());
+                (found.table(key, &self.checks), Some((answered, total)))
+            }
             _ => Default::default(),
         };
         let mut new: Vec<_> = (table.counts.iter())
@@ -1661,19 +1993,25 @@ impl Render for MovieView {
             Vec::new()
         };
         let notice = table.none_in(&tab, searching);
+        let matches = match (&mut self.streams, &self.filtering) {
+            (StreamsState::Ready(found), Some(draft)) => {
+                found.matching(draft, download, &self.checks)
+            }
+            _ => 0,
+        };
         let anchor = match &self.streams {
             StreamsState::Ready(_) if self.sources_open => self.listing.sync(
                 table.rows.iter().map(|source| source.id).collect(),
-                (table.slots(lead, notice), notice),
+                (table.slots(notice), notice, table.failed()),
                 &self.streams_scroll,
-                self.choosing,
+                self.filtering.is_some(),
                 window,
                 cx,
             ),
             _ => None,
         };
         let engine_on = *self.torrents.read(cx).engine() == Engine::On;
-        let mut focused = None;
+        let (mut focused, mut on_button) = (None, false);
         for source in &table.rows {
             let id = source.id;
             if input::is_focused(&sources::row_key(id), window, cx) {
@@ -1681,8 +2019,10 @@ impl Render for MovieView {
             } else if input::is_focused(&sources::check_key(id), window, cx) {
                 focused = Some(id);
                 // Si el resultado quitó el botón enfocado, el foco va a su fila.
-                if !(engine_on && source.checkable) {
+                if !source.has_button(engine_on) {
                     input::refocus(sources::row_key(id), cx);
+                } else {
+                    on_button = true;
                 }
             }
         }
@@ -1695,7 +2035,8 @@ impl Render for MovieView {
                 tabs,
                 tab,
                 tabs_scroll: &self.tabs_scroll,
-                choosing: self.choosing,
+                filtering: self.filtering.clone(),
+                matches,
                 rem: f32::from(window.rem_size()),
                 window_height: f32::from(window.viewport_size().height),
                 scroll: &self.streams_scroll,
@@ -1704,9 +2045,16 @@ impl Render for MovieView {
                 touched: self.listing.touched(),
                 engine: self.torrents.read(cx).engine().clone(),
                 focused,
+                on_button,
                 pointed: self.listing.pointed(),
                 waiting: self.waiting.is_some(),
                 error: self.message.as_deref(),
+                download: self.download,
+                batch: self.batch.is_some(),
+                answered,
+                qualities,
+                order,
+                mascot: &self.mascot,
             }
             .render(cx)
         });
@@ -1738,6 +2086,27 @@ impl Render for MovieView {
             )
             .into_any_element(),
             add: add_button.map(IntoElement::into_any_element),
+            download: matches!(self.watch, Watch::Movie(_)).then(|| {
+                let done = download::in_app(self.watch.title(), cx);
+                let (glyph, name) = if done {
+                    (icon::DOWNLOADED, "Descargada. Ver en «Descargas»")
+                } else {
+                    (icon::DOWNLOAD, "Descargar")
+                };
+                input::clickable(
+                    round_icon_button("movie-download", glyph, name, download::TRIGGER),
+                    Spot::new(download::TRIGGER),
+                    cx,
+                    move |view, _, _, cx| {
+                        if done {
+                            cx.emit(OpenDownloads);
+                        } else {
+                            view.open_download(cx);
+                        }
+                    },
+                )
+                .into_any_element()
+            }),
             resume: (self.resume).and_then(|at| continue_row::resume(at, self.resume_total)),
             body: None,
             show: Show::All,
@@ -1748,13 +2117,14 @@ impl Render for MovieView {
             window,
             cx,
             |_, title, _, cx| cx.emit(OpenTitle(title)),
-            |view| &mut view.detail,
         );
         div()
             .size_full()
             .relative()
             .child(page)
             .children(dialog)
+            .children(self.saving_dialog(cx))
+            .children(self.batch_dialog(cx))
             .children(add_panel)
     }
 }

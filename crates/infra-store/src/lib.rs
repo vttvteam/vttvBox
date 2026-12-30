@@ -2,55 +2,42 @@
 
 mod backup;
 mod collections;
+mod downloads;
 mod home;
 mod images;
 mod languages;
 mod library;
-mod metadata;
+mod locations;
 mod migrations;
 mod profiles;
 mod progress;
 mod settings;
 
 pub use backup::JsonAddons;
+pub use downloads::DiskDownloads;
 pub use home::DiskHome;
 pub use images::DiskImages;
+pub use locations::{DiskPlaces, Locations, Session};
 
-use application::{AddonError, AddonStore};
+use application::{AddonError, AddonStore, Contents};
 use domain::Addon;
 use rusqlite::Connection;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
-
-const APP_DIR: &str = "vttvBox";
-const DB_FILE: &str = "vttvbox.db";
-
-/// Ruta por defecto de la base de datos: `%LOCALAPPDATA%\vttvBox` en Windows,
-/// `~/Library/Application Support/vttvBox` en macOS y `$XDG_DATA_HOME/vttvBox`
-/// (o `~/.local/share/vttvBox`) en el resto. `None` si el sistema no da ninguna.
-pub fn default_database_path() -> Option<PathBuf> {
-    let env = |name| {
-        std::env::var_os(name)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-    };
-    let base = if cfg!(windows) {
-        env("LOCALAPPDATA")
-    } else if cfg!(target_os = "macos") {
-        env("HOME").map(|h| h.join("Library/Application Support"))
-    } else {
-        env("XDG_DATA_HOME").or_else(|| env("HOME").map(|h| h.join(".local/share")))
-    }?;
-    Some(base.join(APP_DIR).join(DB_FILE))
-}
 
 /// Almacén SQLite. La conexión va tras un `Mutex` porque `Connection` no es `Sync`.
 pub struct SqliteStore {
+    /// Conexión única.
     conn: Mutex<Connection>,
 }
 
 impl SqliteStore {
     /// Abre (o crea) la base de datos en `path`, con su directorio.
+    ///
+    /// # Errors
+    ///
+    /// [`AddonError::NewerDatabase`] si la base de datos es de una versión posterior y
+    /// [`AddonError::Storage`] si no se puede crear, abrir o actualizar.
     pub fn open(path: &Path) -> Result<Self, AddonError> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(storage)?;
@@ -65,6 +52,32 @@ impl SqliteStore {
         })
     }
 
+    /// Cuenta lo guardado entre todos los perfiles. Un título repetido cuenta una vez.
+    fn contents(&self) -> Result<Contents, AddonError> {
+        self.conn()
+            .map_err(storage)?
+            .query_row(
+                "WITH titles AS (
+                    SELECT title_kind, title_id FROM library_entries
+                    UNION SELECT title_kind, title_id FROM collection_titles
+                    UNION SELECT title_kind, title_id FROM playback_progress)
+                 SELECT (SELECT count(*) FROM profiles), (SELECT count(*) FROM addons),
+                    (SELECT count(*) FROM titles WHERE title_kind = 'movie'),
+                    (SELECT count(*) FROM titles WHERE title_kind = 'series')",
+                [],
+                |row| {
+                    Ok(Contents {
+                        profiles: row.get(0)?,
+                        addons: row.get(1)?,
+                        movies: row.get(2)?,
+                        series: row.get(3)?,
+                    })
+                },
+            )
+            .map_err(storage)
+    }
+
+    /// Toma la conexión. Falla solo si otro hilo entró en pánico mientras la usaba.
     fn conn(&self) -> Result<MutexGuard<'_, Connection>, &'static str> {
         self.conn
             .lock()
@@ -72,6 +85,7 @@ impl SqliteStore {
     }
 }
 
+/// Convierte un fallo de disco o de SQLite en error del puerto de addons.
 fn storage(error: impl std::fmt::Display) -> AddonError {
     AddonError::Storage(error.to_string())
 }
@@ -149,9 +163,10 @@ impl AddonStore for SqliteStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::locations::DB_FILE;
     use application::{ManageProfiles, ProfileError};
     use rusqlite::{Error, ffi::SQLITE_CONSTRAINT_UNIQUE};
-    use std::sync::Arc;
+    use std::{path::PathBuf, sync::Arc};
 
     pub(super) fn addon(url: &str, name: &str) -> Addon {
         Addon {
@@ -179,6 +194,87 @@ mod tests {
     pub(super) fn schema_version(conn: &Connection) -> i32 {
         conn.pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap()
+    }
+
+    /// Recorre el esquema para que una tabla o columna nueva del perfil no se quede sin borrar.
+    #[test]
+    fn resetting_a_profile_leaves_it_as_new_and_keeps_the_others() {
+        with_temp_db("reset", |path| {
+            let store = Arc::new(SqliteStore::open(path).unwrap());
+            let profiles = ManageProfiles::new(store.clone());
+            let ana = profiles.create("Ana").unwrap();
+            let luis = profiles.create("Luis").unwrap();
+            let nueva = profiles.create("Nueva").unwrap();
+            store.save(&addon("http://a", "A")).unwrap();
+            let conn = store.conn().unwrap();
+            for id in [ana.id.0, luis.id.0] {
+                conn.execute_batch(&format!(
+                    "UPDATE profiles SET language = 'en', subtitles = 'es-419',
+                        subtitle_alternative = 'es-es', source_prefs = '{{}}',
+                        playback_settings = '[]', audio_priorities = '[1]' WHERE id = {id};
+                     INSERT INTO library_entries (profile_id, list, title_kind, title_id, name)
+                        VALUES ({id}, 'favorites', 'movie', '1', 'Película');
+                     INSERT INTO playback_progress (profile_id, title_kind, title_id, name,
+                        position_secs, updated_at_ms) VALUES ({id}, 'movie', '1', 'Película', 5, 1);
+                     INSERT INTO collections (id, profile_id, name) VALUES ({id}, {id}, 'Lista');
+                     INSERT INTO collection_titles (collection_id, title_kind, title_id, name)
+                        VALUES ({id}, 'movie', '1', 'Película');"
+                ))
+                .unwrap();
+            }
+            let list = |sql: &str| -> Vec<String> {
+                let mut query = conn.prepare(sql).unwrap();
+                let rows = query.query_map([], |row| row.get(0)).unwrap();
+                rows.collect::<Result<_, _>>().unwrap()
+            };
+            let count =
+                |sql: String| -> i64 { conn.query_row(&sql, [], |row| row.get(0)).unwrap() };
+            let tables = list(
+                "SELECT m.name FROM sqlite_schema m JOIN pragma_table_info(m.name) c
+                 WHERE m.type = 'table' AND c.name = 'profile_id'",
+            );
+            assert_eq!(tables.len(), 3, "{tables:?}");
+            let columns = list(
+                "SELECT name FROM pragma_table_info('profiles') WHERE name NOT IN ('id', 'name')",
+            );
+            let same = |a: i64, b: i64, column: &str| {
+                count(format!(
+                    "SELECT (SELECT {column} FROM profiles WHERE id = {a})
+                         IS (SELECT {column} FROM profiles WHERE id = {b})"
+                )) == 1
+            };
+            for column in &columns {
+                assert!(!same(ana.id.0, nueva.id.0, column), "{column} sin rellenar");
+            }
+
+            let rows_only_of_luis = |id: i64| {
+                for table in &tables {
+                    let rows = count(format!(
+                        "SELECT count(*) FROM {table} WHERE profile_id = {id}"
+                    ));
+                    assert_eq!(rows, i64::from(id != ana.id.0), "{table}");
+                }
+            };
+            // Otra conexión: la de `store` la tiene la prueba.
+            let other = ManageProfiles::new(Arc::new(SqliteStore::open(path).unwrap()));
+            other.reset(ana.id).unwrap();
+            for column in &columns {
+                assert!(same(ana.id.0, nueva.id.0, column), "{column}");
+                assert!(!same(luis.id.0, nueva.id.0, column), "{column}");
+            }
+            rows_only_of_luis(ana.id.0);
+            rows_only_of_luis(luis.id.0);
+            assert_eq!(count("SELECT count(*) FROM collection_titles".into()), 1);
+            assert_eq!(count("SELECT count(*) FROM addons".into()), 1);
+            assert_eq!(
+                list("SELECT name FROM profiles ORDER BY id"),
+                ["Ana", "Luis", "Nueva"]
+            );
+            assert_eq!(
+                other.reset(domain::ProfileId(99)),
+                Err(ProfileError::NotFound)
+            );
+        });
     }
 
     #[test]
@@ -227,17 +323,10 @@ mod tests {
     }
 
     #[test]
-    fn default_path_ends_in_the_app_directory() {
-        if let Some(path) = default_database_path() {
-            assert!(path.ends_with(Path::new(APP_DIR).join(DB_FILE)));
-        }
-    }
-
-    #[test]
     fn new_database_has_the_current_version_and_no_profiles() {
         with_temp_db("profile-schema", |path| {
             let store = Arc::new(SqliteStore::open(path).unwrap());
-            assert_eq!(schema_version(&store.conn().unwrap()), 15);
+            assert_eq!(schema_version(&store.conn().unwrap()), 19);
             assert!(ManageProfiles::new(store).list().unwrap().is_empty());
         });
     }
@@ -257,7 +346,7 @@ mod tests {
 
             for _ in 0..2 {
                 let store = SqliteStore::open(path).unwrap();
-                assert_eq!(schema_version(&store.conn().unwrap()), 15);
+                assert_eq!(schema_version(&store.conn().unwrap()), 19);
                 assert_eq!(
                     store.list().unwrap(),
                     [
@@ -276,15 +365,15 @@ mod tests {
             store
                 .conn()
                 .unwrap()
-                .pragma_update(None, "user_version", 16)
+                .pragma_update(None, "user_version", 20)
                 .unwrap();
             drop(store);
 
             assert!(matches!(
                 SqliteStore::open(path),
-                Err(AddonError::NewerDatabase(16))
+                Err(AddonError::NewerDatabase(20))
             ));
-            assert_eq!(schema_version(&Connection::open(path).unwrap()), 16);
+            assert_eq!(schema_version(&Connection::open(path).unwrap()), 20);
         });
     }
 
@@ -337,6 +426,98 @@ mod tests {
     }
 
     #[test]
+    fn audio_priorities_persist_in_order_after_reopening() {
+        use domain::{AudioPreference::Language as Audio, AudioPriority, Language, Preferences};
+
+        with_temp_db("profile-priorities", |path| {
+            let manage = ManageProfiles::new(Arc::new(SqliteStore::open(path).unwrap()));
+            let ana = manage.create("Ana").unwrap();
+            let luis = manage.create("Luis").unwrap();
+            let preferences = Preferences {
+                audio: Some(Audio(Language::SpanishLatam)),
+                subtitles: Some(Language::English),
+                alternative: Some(Language::SpanishSpain),
+                additional: vec![
+                    AudioPriority {
+                        audio: Audio(Language::English),
+                        subtitles: Some(Language::SpanishLatam),
+                        alternative: Some(Language::SpanishSpain),
+                    },
+                    AudioPriority {
+                        audio: Audio(Language::Japanese),
+                        subtitles: None,
+                        alternative: None,
+                    },
+                ],
+            };
+            manage.set_preferences(ana.id, preferences.clone()).unwrap();
+            drop(manage);
+
+            let manage = ManageProfiles::new(Arc::new(SqliteStore::open(path).unwrap()));
+            assert_eq!(manage.choose(ana.id).unwrap().preferences, preferences);
+            assert_eq!(
+                manage.rename(ana.id, "Zoé").unwrap().preferences,
+                preferences
+            );
+            assert_eq!(manage.choose(luis.id).unwrap(), luis);
+
+            let mut reordered = preferences;
+            reordered.additional.reverse();
+            reordered.alternative = None;
+            manage.set_preferences(ana.id, reordered.clone()).unwrap();
+            drop(manage);
+
+            let manage = ManageProfiles::new(Arc::new(SqliteStore::open(path).unwrap()));
+            assert_eq!(manage.choose(ana.id).unwrap().preferences, reordered);
+        });
+    }
+
+    #[test]
+    fn a_failed_form_save_rolls_back_profile_creation_and_edits() {
+        use domain::{AudioPreference, Language, Preferences};
+
+        with_temp_db("profile-form-rollback", |path| {
+            let store = Arc::new(SqliteStore::open(path).unwrap());
+            let manage = ManageProfiles::new(store.clone());
+            let initial = Preferences {
+                audio: Some(AudioPreference::Original),
+                subtitles: Some(Language::English),
+                ..Preferences::default()
+            };
+            let ana = manage.save_form(None, "  Ana ", initial.clone()).unwrap();
+            assert_eq!(ana.name, "Ana");
+            assert_eq!(ana.preferences, initial);
+            store
+                .conn()
+                .unwrap()
+                .execute_batch(
+                    "CREATE TEMP TRIGGER refuse_profile_update AFTER UPDATE ON profiles
+                     BEGIN SELECT RAISE(ABORT, 'fallo al actualizar'); END;
+                     CREATE TEMP TRIGGER refuse_profile_insert AFTER INSERT ON profiles
+                     BEGIN SELECT RAISE(ABORT, 'fallo al crear'); END;",
+                )
+                .unwrap();
+            let replacement = Preferences {
+                audio: Some(AudioPreference::Language(Language::SpanishLatam)),
+                ..Preferences::default()
+            };
+            assert!(matches!(
+                manage.save_form(Some(ana.id), "Zoé", replacement.clone()),
+                Err(ProfileError::Storage(_))
+            ));
+            assert!(matches!(
+                manage.save_form(None, "Luis", replacement),
+                Err(ProfileError::Storage(_))
+            ));
+            drop(manage);
+            drop(store);
+
+            let manage = ManageProfiles::new(Arc::new(SqliteStore::open(path).unwrap()));
+            assert_eq!(manage.list().unwrap(), [ana]);
+        });
+    }
+
+    #[test]
     fn the_profile_languages_persist_and_an_unknown_value_reads_as_none() {
         use domain::{AudioPreference, Language, Preferences};
 
@@ -346,8 +527,9 @@ mod tests {
             let chosen = Preferences {
                 audio: Some(AudioPreference::Original),
                 subtitles: Some(Language::SpanishLatam),
+                ..Preferences::default()
             };
-            let saved = manage.set_preferences(ana.id, chosen).unwrap();
+            let saved = manage.set_preferences(ana.id, chosen.clone()).unwrap();
             assert_eq!(saved.preferences, chosen);
             drop(manage);
 
@@ -356,7 +538,7 @@ mod tests {
             assert_eq!(manage.choose(ana.id).unwrap().preferences, chosen);
             assert_eq!(manage.rename(ana.id, "Zoé").unwrap().preferences, chosen);
             // Lo que no se conoce, o no se ofrece en ese ajuste, es sin preferencia.
-            for (audio, subtitles) in [("xx", "xx"), ("sv", "ja"), ("other", "es")] {
+            for (audio, subtitles) in [("xx", "xx"), ("zzz", "zzz"), ("other", "es")] {
                 store
                     .conn()
                     .unwrap()

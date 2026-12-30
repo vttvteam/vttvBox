@@ -5,17 +5,21 @@ mod addons;
 mod browse;
 mod collections;
 mod details;
-mod extras;
+mod downloads;
 mod home;
 mod images;
+mod intros;
 mod library;
 mod link;
-mod metadata;
+mod playback_defaults;
 mod player;
+pub use playback_defaults::{PlaybackDefaults, format_limit, parse_limit};
 mod profiles;
 mod progress;
 mod search;
+mod series_plan;
 mod settings;
+mod storage;
 mod streams;
 mod torrents;
 
@@ -31,35 +35,43 @@ pub use collections::{
     Collection, CollectionError, CollectionId, CollectionStore, ManageCollections,
 };
 pub use details::{MetadataError, MetadataProvider};
-pub use extras::{
-    CastPhoto, CastPhotos, MAX_RELATED, Performer, PhotoCredit, Portrait, PortraitProvider,
-    RelatedProvider, fold_name,
+pub use downloads::{
+    DOWNLOAD_RESERVE, Download, DownloadError, DownloadState, DownloadStatus, DownloadStore,
+    DownloadedEpisode, Extras, LinkDownloader, LiveReader, ManageDownloads, NewDownload, OpenFilm,
+    Progress, Received,
 };
 pub use home::{HomeCache, SavedHome};
 pub use images::{IMAGE_CHOICES_MB, ImageCache, ImageSpace};
+pub use intros::{Credits, Intro, IntroFinder, Timings};
 pub use library::{LibraryError, LibraryList, LibraryStore, ManageLibrary, SavedTitle};
 pub use link::{
     ConnectionMonitor, LinkProbe, MIN_SAMPLE_BYTES, SAMPLE_BYTES, SLOW_AT_OR_BELOW_MBPS,
     SpeedSample,
 };
-pub use metadata::{MetadataSource, MetadataStore};
 pub use player::{
-    AudioInfo, ExternalSubtitle, FALLBACK_ORIGIN, MediaSource, PlaybackInfo, PlaybackState, Player,
-    PlayerError, PreferredAudio, Track, VideoFrame, preferred_audio, preferred_subtitle,
+    Adjustment, Aspect, AudioInfo, ExternalSubtitle, FALLBACK_ORIGIN, MediaMenu, MediaSource,
+    PlaybackInfo, PlaybackState, Player, PlayerError, PreferredAudio, SubtitlePreference, Track,
+    TrackPreferences, Transfer, TransferStats, VideoFrame, VideoStats, preferred_audio,
+    preferred_subtitle,
 };
-pub use profiles::{ManageProfiles, ProfileError, ProfileStore};
+pub use profiles::{MAX_PROFILES, ManageProfiles, ProfileError, ProfileStore};
 pub use progress::{ManageProgress, ProgressEntry, ProgressError, ProgressStore};
 pub use search::{
     SearchError, SearchFilter, SearchProvider, SearchRequest, SearchResponse, SearchResult,
     SearchTitles,
 };
+pub use series_plan::{PlannedEpisode, SeriesPlan, plan_series};
 pub use settings::{
-    DisplayMode, ManageSettings, NavPlace, SettingsError, SettingsStore, SourcePrefs, SourceTab,
+    DEFAULT_TEST_COUNT, DisplayMode, MAX_TEST_COUNT, ManageSettings, NavPlace, SettingsError,
+    SettingsStore, SourcePrefs, SourceTab, VideoPath,
+};
+pub use storage::{
+    Contents, Disk, ManageStorage, Places, Stalled, StorageError, StoragePlaces, Unwiped, Usage,
 };
 pub use streams::{
     AddonStreams, AddonSubtitles, Connection, FoundSubtitle, ListStreams, ReadSource, ReadSources,
-    StreamError, StreamProvider, StreamTarget, StreamsError, StreamsQuery, StreamsReport,
-    SubtitleFinder, TabSources,
+    SourceProbe, StreamError, StreamProvider, StreamTarget, StreamsError, StreamsQuery,
+    StreamsReport, SubtitleFinder, TabSources,
 };
 pub use torrents::{
     CACHE_CHOICES_GB, LanguageMemory, SourceCodes, SourceLanguages, TORRENT_WARNING, TorrentEngine,

@@ -3,13 +3,22 @@
 
 use crate::compose::{OpenStore, Services};
 use crate::input;
+use crate::player::monitor::Monitor;
 use crate::screens::catalog::{CatalogView, SwitchProfile};
-use crate::screens::library::{ActiveLibrary, Languages, LibrarySession};
+use crate::screens::library::{
+    ActiveLibrary, DiscardSilent, Languages, LibrarySession, SkipIntros, TestCount, TestSources,
+};
 use crate::screens::profiles::{Chosen, LanguagesChosen, ProfilesView, RetryStore};
-use application::{ManageLibrary, SourcePrefs};
+use crate::settings::storage::ProfileReset;
+use crate::settings::video::VideoChoice;
+use crate::widgets::avatar::LiveAvatar;
+use application::{DEFAULT_TEST_COUNT, ManageLibrary, SourcePrefs};
 use domain::{Profile, ProfileId};
 use gpui::{Context, Entity, Window, div, prelude::*};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
+/// Raíz de la ventana: elige entre la pantalla de perfiles y la aplicación de un perfil.
 pub struct AppRoot {
     services: Services,
     library: Result<ManageLibrary, String>,
@@ -19,6 +28,7 @@ pub struct AppRoot {
 }
 
 impl AppRoot {
+    /// Muestra los perfiles. `open_store` vuelve a abrir los datos si fallaron al arrancar.
     pub fn new(
         services: Services,
         library: Result<ManageLibrary, String>,
@@ -111,12 +121,6 @@ impl AppRoot {
             self.show_catalog(profile, cx);
             return;
         };
-        let source = setup.source();
-        if source == application::MetadataSource::Cinemeta {
-            self.services.install(setup.build(source, None, false));
-            self.show_catalog(profile, cx);
-            return;
-        }
         let credentials = cx.read_credentials(crate::compose::CREDENTIAL);
         cx.spawn(async move |this, cx| {
             let (key, vault_failed) = match credentials.await {
@@ -127,14 +131,14 @@ impl AppRoot {
                 Err(_) => (None, true),
             };
             this.update(cx, |this, cx| {
-                // Sin almacén todavía puede valer la clave del entorno.
+                // Sin almacén todavía puede valer la clave de la aplicación.
                 let provider =
-                    setup.build(source, key.as_deref(), false).map_err(
-                        |error| match vault_failed {
+                    setup
+                        .build(key.as_deref(), false)
+                        .map_err(|error| match vault_failed {
                             true => crate::messages::VAULT,
                             false => error,
-                        },
-                    );
+                        });
                 this.services.install(provider);
                 this.show_catalog(profile, cx);
             })
@@ -147,7 +151,7 @@ impl AppRoot {
         input::reset(cx);
         cx.set_global(ActiveLibrary(Some(LibrarySession {
             profile: profile.id,
-            preferences: profile.preferences,
+            preferences: profile.preferences.clone(),
             service: self.library.clone(),
             collections: self
                 .services
@@ -166,11 +170,11 @@ impl AppRoot {
         let catalog = cx.new(|cx| CatalogView::new(self.services.clone(), profile.clone(), cx));
         cx.subscribe(
             &catalog.read(cx).metadata.clone(),
-            move |this, _, provider: &crate::compose::ProviderServices, cx| {
-                // La vista nueva no conserva respuestas del proveedor anterior, pero sí el
+            move |this, _, provider: &crate::compose::Provided, cx| {
+                // La vista nueva no conserva respuestas de la clave anterior, pero sí el
                 // lugar en el que está la persona.
                 let place = this.catalog.as_ref().map(|view| view.read(cx).place());
-                this.services.install(Ok(provider.clone()));
+                this.services.install(provider.clone());
                 this.show_catalog(profile.clone(), cx);
                 if let (Some(place), Some(view)) = (place, &this.catalog) {
                     view.update(cx, |view, cx| view.restore(place, cx));
@@ -184,6 +188,12 @@ impl AppRoot {
         .detach();
         cx.subscribe(&catalog, |this, _, _: &SwitchProfile, cx| this.leave(cx))
             .detach();
+        // Lo que hay en pantalla y en memoria es de antes: se entra de nuevo (CA-135.4).
+        cx.subscribe(
+            &catalog.read(cx).storage.clone(),
+            |this, _, _: &ProfileReset, cx| this.leave(cx),
+        )
+        .detach();
         self.catalog = Some(catalog);
         cx.notify();
     }
@@ -200,8 +210,26 @@ impl AppRoot {
     }
 }
 
+/// Con `VTTVBOX_TEST_FRAMES` definida, anota cada segundo cuántas veces se dibujó la ventana, para
+/// `scripts/medir.py` (HU-110). Sin dibujo no anota nada.
+fn count_frame() {
+    static ON: LazyLock<bool> = LazyLock::new(|| std::env::var_os("VTTVBOX_TEST_FRAMES").is_some());
+    static COUNT: Mutex<Option<(Instant, u32)>> = Mutex::new(None);
+    if !*ON {
+        return;
+    }
+    let Ok(mut count) = COUNT.lock() else { return };
+    let (since, frames) = count.get_or_insert_with(|| (Instant::now(), 0));
+    *frames += 1;
+    if since.elapsed() >= Duration::from_secs(1) {
+        tracing::info!(frames = *frames, "fotogramas");
+        *count = None;
+    }
+}
+
 impl Render for AppRoot {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        count_frame();
         // El selector de perfiles mide como el resto en el modo guardado (CA-57.11); el catálogo
         // fija el suyo.
         if self.catalog.is_none() {
@@ -213,6 +241,29 @@ impl Render for AppRoot {
             let languages = (self.services.store.as_ref().ok())
                 .and_then(|store| store.settings.languages().ok());
             cx.set_global(Languages(languages.unwrap_or(true)));
+            // Si no se puede leer, apagado: consultar a otro servicio pudo haberse rechazado.
+            let intros = (self.services.store.as_ref().ok())
+                .and_then(|store| store.settings.skip_intros().ok());
+            cx.set_global(SkipIntros(intros.unwrap_or(false)));
+            // Sin poder leerlo, apagado: probar conecta con fuentes que no se han elegido.
+            let test = (self.services.store.as_ref().ok())
+                .and_then(|store| store.settings.test_sources().ok());
+            cx.set_global(TestSources(test.unwrap_or(false)));
+            let discard = (self.services.store.as_ref().ok())
+                .and_then(|store| store.settings.discard_silent().ok());
+            cx.set_global(DiscardSilent(discard.unwrap_or(true)));
+            let count = (self.services.store.as_ref().ok())
+                .and_then(|store| store.settings.test_count().ok());
+            cx.set_global(TestCount(count.unwrap_or(DEFAULT_TEST_COUNT)));
+            let avatar = (self.services.store.as_ref().ok())
+                .and_then(|store| store.settings.live_avatar().ok());
+            cx.set_global(LiveAvatar(avatar.unwrap_or(true)));
+            let monitor = (self.services.store.as_ref().ok())
+                .and_then(|store| store.settings.resource_monitor().ok());
+            Monitor::offer(monitor.unwrap_or(false), cx);
+            let video = (self.services.store.as_ref().ok())
+                .and_then(|store| store.settings.video_path().ok());
+            VideoChoice::load(video.unwrap_or_default(), cx);
         }
         crate::theme::typeface(match &self.catalog {
             Some(catalog) => div().size_full().child(catalog.clone()),
@@ -224,10 +275,11 @@ impl Render for AppRoot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::compose::StoreServices;
+    use crate::compose::{ProviderSetup, StoreServices};
+    use crate::shell::Destination;
     use application::{
-        ManageAddons, ManageProfiles, ManageSettings, MediaSource, TorrentEngine, TorrentError,
-        Torrents,
+        BrowseCatalog, ManageAddons, ManageProfiles, ManageSettings, MediaSource, TorrentEngine,
+        TorrentError, Torrents,
     };
     use domain::TorrentFile;
     use gpui::{InputEvent, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};
@@ -382,19 +434,17 @@ mod tests {
         }
     }
 
-    #[gpui::test]
-    fn changing_provider_keeps_the_place_and_drops_late_answers(cx: &mut TestAppContext) {
-        use crate::compose::ProviderSetup;
-        use crate::settings::Section;
-        use crate::shell::Destination;
+    use named::Named;
+
+    /// Proveedor cuyos títulos llevan un nombre fijo, para saber de quién son.
+    mod named {
         use application::{
-            BrowseCatalog, CatalogPage, CatalogProvider, Genre, LinkProbe, MetadataError,
-            MetadataProvider, MetadataSource, SearchError, SearchFilter, SearchProvider,
-            SpeedSample,
+            CatalogPage, CatalogProvider, Genre, LinkProbe, MetadataError, MetadataProvider,
+            SearchError, SearchFilter, SearchProvider, SpeedSample,
         };
         use domain::{Episode, Title, TitleDetails, TitleKind};
 
-        struct Named(&'static str);
+        pub struct Named(pub &'static str);
         impl MetadataProvider for Named {
             fn list(&self, kind: TitleKind) -> Result<Vec<Title>, MetadataError> {
                 Ok(vec![Title {
@@ -455,10 +505,13 @@ mod tests {
                 Err(MetadataError::Unavailable(String::new()))
             }
         }
+    }
 
+    #[gpui::test]
+    fn changing_the_key_keeps_the_place_and_drops_late_answers(cx: &mut TestAppContext) {
+        use crate::settings::Section;
         let database = Arc::new(SqliteStore::open(Path::new(":memory:")).unwrap());
-        let next = ProviderSetup::new(database.clone(), database)
-            .bundle(MetadataSource::Tmdb, Arc::new(Named("Nuevo")));
+        let next = ProviderSetup::new(database).bundle(Arc::new(Named("Nuevo")));
         let mut services = services(&["Ana"]);
         services.catalog = Ok(BrowseCatalog::new(Arc::new(Named("Anterior"))));
         let (app, cx) = open(services, cx);
@@ -475,7 +528,7 @@ mod tests {
             let view = app.catalog.clone().unwrap();
             view.update(cx, |view, cx| {
                 view.restore((Destination::Settings, Section::Metadata), cx);
-                view.metadata.update(cx, |_, cx| cx.emit(next.clone()));
+                view.metadata.update(cx, |_, cx| cx.emit(Ok(next.clone())));
             });
         });
         cx.run_until_parked();
@@ -486,6 +539,46 @@ mod tests {
             assert!(view.featured_names().iter().all(|name| name == "Nuevo"));
         });
         cx.update(|window, cx| assert!(input::is_focused("settings/metadata", window, cx)));
+    }
+
+    /// CA-145.2: la clave puesta en Inicio lo carga ahí mismo.
+    #[gpui::test]
+    fn a_key_saved_from_home_loads_it_without_restarting(cx: &mut TestAppContext) {
+        let database = Arc::new(SqliteStore::open(Path::new(":memory:")).unwrap());
+        let next = ProviderSetup::new(database).bundle(Arc::new(Named("Nuevo")));
+        let mut services = services(&["Ana"]);
+        services.catalog = Err(crate::messages::NO_KEY.into());
+        let (app, cx) = open(services, cx);
+        app.update(cx, |app, cx| {
+            app.enter(
+                domain::Profile {
+                    id: domain::ProfileId(1),
+                    name: "Ana".into(),
+                    preferences: Default::default(),
+                },
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| assert!(input::is_focused("settings/tmdb-key", window, cx)));
+        app.update(cx, |app, cx| {
+            let view = app.catalog.clone().unwrap();
+            view.read(cx)
+                .metadata
+                .clone()
+                .update(cx, |_, cx| cx.emit(Ok(next)));
+        });
+        cx.run_until_parked();
+        let view = app.read_with(cx, |app, _| app.catalog.clone().unwrap());
+        view.read_with(cx, |view, _| {
+            assert!(view.place().0 == Destination::Home);
+            assert!(view.featured_names().iter().all(|name| name == "Nuevo"));
+            assert!(!view.featured_names().is_empty());
+        });
+        cx.update(|window, cx| {
+            assert!(!input::is_painted_for_test("settings/tmdb-key", cx));
+            assert!(input::is_focused("home/play", window, cx));
+        });
     }
 
     /// Motor que solo recuerda si está encendido.
@@ -545,6 +638,8 @@ mod tests {
             collections: application::ManageCollections::new(database.clone()),
             languages: database.clone(),
             settings: ManageSettings::new(database),
+            downloads: None,
+            storage: None,
             streams: Err("sin fuentes".into()),
         }
     }
@@ -781,6 +876,7 @@ mod tests {
         let chosen = domain::Preferences {
             audio: Some(domain::AudioPreference::Original),
             subtitles: None,
+            ..Default::default()
         };
         profiles.set_preferences(luis, chosen).unwrap();
         let (app, cx) = open(services, cx);
@@ -793,7 +889,7 @@ mod tests {
 
         cx.simulate_keystrokes("enter");
         assert!(asked(cx));
-        focused("profiles/audio/latino", cx);
+        focused("profiles/priorities/add", cx);
         cx.simulate_keystrokes("escape");
         assert!(!asked(cx));
         focused("profiles/tile/1", cx);

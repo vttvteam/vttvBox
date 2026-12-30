@@ -7,12 +7,13 @@ use super::browse::{Browse, Feed, Status};
 use super::{CatalogView, State, release};
 use crate::input::{self, Spot};
 use crate::movie_view::MovieView;
+use crate::screens::outage::Outage;
 use crate::theme;
 use crate::widgets::button::named;
 use crate::widgets::button::{RING_ROOM, button, glass_button, primary_button};
 use crate::widgets::poster_card::{self, Card, Picture, poster_card};
 use crate::widgets::row::scroll_row;
-use crate::widgets::skeleton;
+use crate::widgets::skeleton::{self, LINE};
 use application::{CatalogEntry, Home, ProgressEntry, SavedHome};
 use domain::{Title, TitleDetails, TitleKind};
 use gpui::{
@@ -36,8 +37,6 @@ const LIBRARY_ART: usize = 24;
 /// Ancho máximo del título sobre la foto (rem).
 const TITLE_WIDTH: f32 = 48.;
 const HERO_WAIT: Duration = Duration::from_secs(4);
-/// Alto de un renglón respecto a su letra: el que pone GPUI por defecto.
-const LINE: f32 = 1.62;
 /// Medidas de una fila de títulos, en rem: todas miden igual para poder dejar huecos.
 const HEADING: f32 = 1.75;
 const ROW: f32 = HEADING + 0.5 + poster_card::HEIGHT;
@@ -183,11 +182,12 @@ fn hero_blocks(left: gpui::Rems, height: Pixels, wide: bool) -> Div {
         .pt(rems(6.))
         .pb(rems(2.75))
         .gap_3()
-        .child(skeleton::line(24., title * 1.1))
+        .child(skeleton::line(24., title * 1.1).debug_selector(|| "home-title-loading".into()))
         .child(text_blocks(text, &[14.]))
         .child(text_blocks(text, &[34., 32., 20.]))
         .child(
             div()
+                .debug_selector(|| "home-actions-loading".into())
                 .flex()
                 .gap_1()
                 .pt_2()
@@ -324,11 +324,19 @@ impl CatalogView {
                 );
             }
             State::Failed(message) => {
-                let message = message.clone();
+                let retry = (self.service.is_some())
+                    .then(|| (Spot::new("home/retry").initial(), Self::start_load));
+                let outage = self.outage(Outage::of(message), retry, cx);
                 body = body.child(
                     rows()
-                        .pt(rems(6.))
-                        .child(self.offline(message, cx))
+                        .map(|rows| match resume_row {
+                            Some(_) => rows.pt(rems(6.)),
+                            // Sola, en el centro de lo que deja la barra.
+                            None => (rows.min_h(viewport.height).justify_center())
+                                .pt(rems(4.25))
+                                .pb_12(),
+                        })
+                        .child(outage)
                         .children(resume_row),
                 );
             }
@@ -943,30 +951,6 @@ impl CatalogView {
             .detach();
     }
 
-    /// Sin conexión: el mensaje y Reintentar; el resto de la aplicación sigue funcionando.
-    fn offline(&self, message: String, cx: &mut Context<Self>) -> Div {
-        let retry = self.service.is_some().then(|| {
-            input::clickable(
-                button("home-retry", "Reintentar", theme::surface_2()),
-                Spot::new("home/retry").initial(),
-                cx,
-                |this, _, _, cx| this.start_load(cx),
-            )
-        });
-        div()
-            .p_4()
-            .flex()
-            .flex_col()
-            .items_start()
-            .gap_3()
-            .rounded_md()
-            .bg(theme::surface_2())
-            .border_1()
-            .border_color(theme::error())
-            .child(message)
-            .children(retry)
-    }
-
     /// La portada: la foto a todo el ancho bajo el oscurecido y, encima, título, datos,
     /// resumen, acciones e indicadores.
     fn hero(
@@ -1012,7 +996,7 @@ impl CatalogView {
                 .unwrap_or_else(theme::bg);
             theme::photo(image, tint, edge)
         });
-        let text = if wide { rems(1.25) } else { rems(1.) };
+        let size = if wide { 1.25 } else { 1. };
         // `line_clamp` recorta a la caja, más baja que las letras: el relleno deja ver los
         // descendentes y el margen negativo lo descuenta de la disposición.
         let descent = rems(big * 0.2);
@@ -1039,7 +1023,7 @@ impl CatalogView {
                     .flex_col()
                     .items_start()
                     .gap_3()
-                    .text_size(text)
+                    .text_size(rems(size))
                     .child(
                         div()
                             .debug_selector(|| "home-title".into())
@@ -1054,17 +1038,27 @@ impl CatalogView {
                             .font_weight(FontWeight::BOLD)
                             .child(SharedString::from(title.name.clone())),
                     )
-                    .children((!facts.is_empty()).then(|| div().w(column).child(facts)))
+                    // Los datos y la sinopsis ocupan lo mismo que sus bloques aunque digan menos
+                    // (CA-54.5).
+                    .child(
+                        div()
+                            .w(column)
+                            .min_h(rems(size * LINE))
+                            .truncate()
+                            .child(facts),
+                    )
                     .child(
                         div()
                             .debug_selector(|| "home-synopsis".into())
                             .w(column.min(rems(if wide { 40. } else { 34. }).to_pixels(rem)))
+                            .min_h(rems(3. * size * LINE))
                             .line_clamp(3)
                             .text_ellipsis()
                             .child(summary(&title.synopsis)),
                     )
                     .child(
                         div()
+                            .debug_selector(|| "home-actions".into())
                             .flex()
                             .gap_1()
                             .pt_2()

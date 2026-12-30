@@ -1,4 +1,10 @@
+> Estado: aprobado
+> Última actualización: 2026-12-28
+> Modo: new-feature
+
 # HU-46 Elegir proveedor de metadatos
+
+Retirada el 2026-12-25: la sustituye HU-123 (AD-168).
 
 Como espectador quiero explorar sin configurar una clave y poder usar mi propia credencial de TMDB.
 
@@ -8,12 +14,14 @@ Como espectador quiero explorar sin configurar una clave y poder usar mi propia 
 - CA-46.4 En Configuración se puede elegir proveedor, introducir una clave v3 o token v4 enmascarado, validarlo antes de guardarlo, sustituirlo y borrarlo. Una clave rechazada conserva el estado anterior.
 - CA-46.5 El proveedor elegido persiste. Cambiarlo renueva la sesión de catálogo sin datos anteriores. TMDB muestra su atribución cuando se usa.
 - CA-46.6 Con Cinemeta no se pinta lo que no tiene datos y no se pide ninguna imagen a TMDB.
-- CA-46.7 Configuración → Catálogo solo ofrece lo que aplica: «Usar Cinemeta» con TMDB en uso y «Quitar clave guardada» con una clave en el almacén del sistema (la de TMDB_API_KEY no cuenta). El botón y la nota de la clave dicen qué pasa en cada estado.
+- CA-46.7 Configuración → Catálogo solo ofrece lo que aplica: una tarjeta por proveedor (HU-106) y «Quitar clave guardada» con una clave en el almacén del sistema (la de TMDB_API_KEY no cuenta). El botón y la nota de la clave dicen qué pasa en cada estado.
 - CA-46.8 Con Cinemeta los géneros de los filtros y de las fichas se ven en español; las peticiones siguen usando el nombre original y un género desconocido se muestra tal cual.
 - CA-46.9 Las entidades HTML básicas de los textos de Cinemeta se ven como su carácter, decodificadas una sola vez.
 - CA-46.10 «Quitar clave guardada» pregunta antes de borrar y dice qué cambia. El foco empieza en «Cancelar»; «Cancelar» y Atrás conservan la clave, y solo «Quitar clave» la borra.
 
 # HU-47 También te puede gustar
+
+Retirada el 2026-12-25: la sustituye HU-123 (AD-168).
 
 Como espectador con Cinemeta quiero ver otros títulos relacionados en la ficha, sin configurar una clave.
 
@@ -24,6 +32,8 @@ Como espectador con Cinemeta quiero ver otros títulos relacionados en la ficha,
 - CA-47.5 Con TMDB la ficha conserva «Más como esta» con las recomendaciones de TMDB.
 
 # HU-48 Fotos del reparto
+
+Retirada el 2026-12-25: la sustituye HU-123 (AD-168).
 
 Como espectador con Cinemeta quiero ver quién actúa, con su foto y sabiendo de dónde sale.
 
@@ -42,8 +52,79 @@ Como espectador quiero que las portadas que ya vi se guarden, para que no se des
 - CA-49.2 Las imágenes guardadas ocupan como máximo el espacio elegido, 512 MB si no se ha elegido ninguno. Al llegar al tope, las nuevas reemplazan a las que llevan más tiempo sin verse.
 - CA-49.3 Una imagen descargada hace más de 180 días se borra al volver a usar el programa y se descarga de nuevo si hace falta.
 - CA-49.4 Una respuesta que no es una imagen no se guarda. Si no se puede leer o escribir en el disco, las imágenes se descargan como antes, sin aviso.
-- CA-49.5 En Configuración → Catálogo se elige el espacio entre 128 MB, 256 MB, 512 MB y 1 GB, con ratón, teclado y mando. La elección persiste al reabrir, y bajarla libera el espacio en el momento.
+- CA-49.5 En Configuración → Almacenamiento (HU-103) se elige el espacio entre 128 MB, 256 MB, 512 MB y 1 GB, con ratón, teclado y mando. La elección persiste al reabrir, y bajarla libera el espacio en el momento.
 - CA-49.6 Una portada ya guardada se muestra en cuanto se conoce su título, sin esperar a la medida de la conexión ni a que terminen otras descargas.
 - CA-49.7 Desde la segunda apertura, Inicio muestra en cuanto se entra las populares, el destacado y sus fotos de la última vez, sin esperar a la red. Al llegar las listas nuevas reemplazan a las guardadas y el destacado que se ve se conserva si sigue entre ellas. Sin conexión se queda lo guardado; una clave rechazada se avisa igual. Lo guardado hace más de 180 días no se usa.
-- CA-49.8 Cada imagen de MetaHub se guarda con un nombre que dice el ID de IMDb, el tipo y tamaño y el peso (`tt0133093_poster-small_34606.img`). Antes de pedirla a la web se busca por ese nombre; si está y pesa lo que dice, se usa. Lo guardado por versiones anteriores sigue sirviendo.
+- CA-49.8 Cada imagen se guarda con un nombre que lleva su peso. Antes de pedirla a la web se busca; si está y pesa lo que dice, se usa. (Cambiado el 2026-12-25 por AD-168: el nombre con ID de IMDb era solo de MetaHub.)
 - CA-49.9 En la ficha de un título y en los episodios, las imágenes guardadas se muestran antes de descargar las que faltan.
+
+# HU-106 Entender qué proveedor se elige
+
+Retirada el 2026-12-25: la sustituye HU-123 (AD-168).
+
+Como espectador quiero ver los proveedores como opciones comparables, para elegir sin leer un párrafo.
+
+- CA-106.1 Configuración → Catálogo muestra una tarjeta por proveedor con su logotipo o su nombre, el idioma de los textos y si pide clave. La que está en uso se distingue por algo más que el color.
+- CA-106.2 Elegir Cinemeta la pone en uso con una sola acción. Elegir TMDB con una clave guardada también; sin clave, abre el campo para pegarla, que antes no se ve.
+- CA-106.3 Una clave rechazada se explica junto al campo y el proveedor en uso no cambia.
+- CA-106.4 Con clave guardada se puede cambiar y quitar, y quitarla sigue preguntando antes.
+- CA-106.5 Todo se alcanza con teclado y mando, y el lector de pantalla recibe el nombre de cada proveedor y si está en uso.
+
+Estado: implementada, sin verificar (2026-12-24): faltan elegir TMDB, una clave rechazada, un mando y un lector de pantalla. Decisión AD-149.
+
+# HU-123 Catálogo de TMDB sin configurar nada
+
+Como espectador quiero abrir la aplicación y ver el catálogo en español sin conseguir una clave.
+
+- CA-123.1 La versión publicada, en un equipo sin clave ni `.env`, muestra Inicio, Películas, Series, búsqueda y fichas con datos de TMDB.
+- CA-123.2 La aplicación no contacta con Cinemeta, MetaHub, Wikidata ni Wikimedia, y no los ofrece en ninguna pantalla.
+- CA-123.3 Lo guardado antes con Cinemeta (favoritos, colecciones y progreso) sigue en su sitio, con portada, y abre su ficha.
+- CA-123.4 Los títulos de los catálogos de addons muestran la portada de TMDB. Uno que TMDB no tenga sale sin portada.
+- CA-123.5 Configuración → Catálogo dice qué clave se usa y permite poner una propia, que se valida antes de guardarla, cambiarla y quitarla. Una clave rechazada se explica junto al campo y no cambia nada.
+- CA-123.6 Quitar la clave propia pregunta antes y vuelve a la de la aplicación. Sin ninguna clave, la aplicación sigue abierta y dice dónde ponerla.
+- CA-123.7 «Acerca de» muestra el logotipo de TMDB y el aviso que piden sus términos.
+- CA-123.8 La clave no está en ningún archivo versionado ni aparece en el registro de la aplicación.
+
+Estado: implementada, sin verificar (2026-12-25): falta observar los criterios `blocked` de `docs/04-calidad.md`. Decisión AD-168.
+
+# HU-145 Resolver un catálogo que no se puede mostrar
+
+Cubre: RF-42.
+
+Como persona que abre vttvBox sin catálogo disponible, quiero saber qué falta y resolverlo ahí mismo.
+
+**Diseño aprobado (2026-12-28).** Sustituye a la caja con borde de error. Va centrado en la pantalla: una fila simétrica de cinco pósteres vacíos con la mascota en el del medio, un título, una frase y la acción. Sin conexión o sin respuesta, la mascota sale apagada, en gris.
+
+| Situación | Título | Acción |
+| --- | --- | --- |
+| Falta la clave | Añade tu clave de TMDB | Campo de la clave, «Guardar clave» y enlace para conseguir una |
+| TMDB rechaza la clave | TMDB rechazó la clave | El mismo campo, con «Cambiar clave» |
+| Sin conexión | Sin conexión | «Reintentar» e «Ir a Biblioteca» |
+| TMDB no responde | TMDB no responde | «Reintentar» |
+
+- CA-145.1 Sin clave, Inicio muestra el campo para añadirla y el enlace para conseguirla.
+- CA-145.2 Una clave válida carga el catálogo sin reiniciar. Una inválida muestra el motivo junto al campo.
+- CA-145.3 Cada una de las otras tres situaciones muestra su título y su acción.
+- CA-145.4 «Continuar viendo» se mantiene debajo si hay contenido empezado.
+- CA-145.5 Películas, Series y Buscar usan el mismo diseño.
+- CA-145.6 Todo funciona con teclado y lector de pantalla.
+- CA-145.7 Sin conexión y con algo descargado en la aplicación, el segundo botón es «Ir a Descargas» y abre esa pestaña. Pedido por el usuario el 2026-12-28.
+
+Estado: implementada, sin verificar (2026-12-28): faltan CA-145.3 con TMDB sin responder y CA-145.6 con el Narrador. Decisión AD-196.
+
+# HU-146 Una mascota que acompaña lo que pasa
+
+Cubre: RF-42.
+
+Como persona que se encuentra una pantalla sin catálogo, quiero que la mascota reaccione a lo que hago para saber de un vistazo cómo va.
+
+**Diseño aprobado (2026-12-28), con una maqueta animada.** El cuerpo es siempre el del icono y solo cambian los ojos. Cada gesto se ve una vez y termina quieto.
+
+- CA-146.1 Al entrar, la mascota asoma desde abajo, los pósteres aparecen de dentro afuera, pone ojos de estrella con un salto y vuelve a su cara.
+- CA-146.2 Al escribir mira al campo y sigue el texto. Al validar mira a los lados.
+- CA-146.3 Si la clave se rechaza, pone cara traviesa y niega. Si se acepta, pone ojos de corazón y salta antes de que entre el catálogo, que espera 0,6 s.
+- CA-146.4 Sin conexión o sin respuesta, su póster se apaga y se queda dormida.
+- CA-146.5 Con el movimiento reducido del sistema solo cambian la cara y el color, sin esperas.
+- CA-146.6 Quieta no pide fotogramas.
+
+Estado: implementada, sin verificar (2026-12-28): falta CA-146.5 al aceptar una clave. Decisiones AD-197 y AD-198.

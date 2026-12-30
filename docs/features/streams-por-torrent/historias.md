@@ -48,7 +48,7 @@ Cubre: RF-11.3
 **Criterios de aceptación.**
 
 1. CA-40.1: Al reproducir un torrent que contiene un video y otros archivos (por ejemplo `.exe`, `.bin` o `.txt`), solo se crean archivos de video en el directorio de datos.
-2. CA-40.2: Si el addon señala un archivo del torrent que no es un video, se reproduce el video más grande del mismo torrent.
+2. CA-40.2: Si el addon señala un archivo del torrent que no es un video, se reproduce el video más grande del mismo torrent. No aplica a comprimidos ni imágenes de disco, que no salen (CA-154.2, AD-206).
 3. CA-40.3: Si el torrent no contiene ningún video, no se descarga ningún archivo y se muestra un error que lo indica.
 4. CA-40.4: Un stream HTTP cuya dirección o nombre de archivo declarado termina en una extensión conocida que no es multimedia no aparece en la lista.
 

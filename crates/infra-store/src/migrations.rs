@@ -98,6 +98,29 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE source_languages ADD COLUMN subtitles TEXT;",
     // Huella de la última fuente usada, sin su dirección (AD-122).
     "ALTER TABLE playback_progress ADD COLUMN source TEXT;",
+    "ALTER TABLE profiles ADD COLUMN playback_settings TEXT;",
+    // Prioridades de audio por perfil (AD-181). La primera conserva las columnas anteriores.
+    "ALTER TABLE profiles ADD COLUMN subtitle_alternative TEXT;
+    ALTER TABLE profiles ADD COLUMN audio_priorities TEXT NOT NULL DEFAULT '[]';",
+    // Películas que se pidió descargar, comunes a todos los perfiles (AD-193). Sin `source`, está
+    // completa. `folder` es la carpeta que eligió la persona; NULL es dentro de la aplicación.
+    "CREATE TABLE downloads (
+        id INTEGER PRIMARY KEY,
+        imdb TEXT NOT NULL,
+        title_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        year INTEGER,
+        poster TEXT,
+        folder TEXT,
+        file TEXT NOT NULL,
+        size INTEGER,
+        received INTEGER NOT NULL DEFAULT 0,
+        source TEXT
+    );",
+    // Episodio que es cada descarga de una serie (AD-189). NULL: es una película.
+    "ALTER TABLE downloads ADD COLUMN season INTEGER;
+     ALTER TABLE downloads ADD COLUMN episode INTEGER;
+     ALTER TABLE downloads ADD COLUMN episode_name TEXT;",
 ];
 
 /// La versión que deja la última migración publicada.
@@ -113,6 +136,8 @@ fn has_source_prefs(conn: &Connection) -> Result<bool, AddonError> {
     .map_err(storage)
 }
 
+/// Lleva la base de datos al esquema actual en una sola transacción. Rechaza la de una versión
+/// posterior.
 pub(super) fn migrate(conn: &mut Connection) -> Result<(), AddonError> {
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -210,7 +235,7 @@ mod tests {
 
                 let store = SqliteStore::open(path).unwrap();
                 let conn = store.conn().unwrap();
-                assert_eq!(schema_version(&conn), 15);
+                assert_eq!(schema_version(&conn), 19);
                 assert_eq!(
                     rows(&conn, "SELECT language FROM profiles"),
                     [[Value::Null], [Value::Null]]
@@ -345,7 +370,7 @@ mod tests {
                 // JSON dañado también se lee.
                 assert_eq!(application::ProfileStore::list(&store).unwrap().len(), 3);
                 let conn = store.conn().unwrap();
-                assert_eq!(schema_version(&conn), 15, "{name}");
+                assert_eq!(schema_version(&conn), 19, "{name}");
                 let kept_after: Vec<_> = kept.iter().map(|sql| rows(&conn, sql)).collect();
                 assert_eq!(kept_after, kept_before, "{name}");
                 let ana = if theirs || own >= 1 {
@@ -385,11 +410,57 @@ mod tests {
                 drop(store);
                 let store = SqliteStore::open(path).unwrap();
                 let conn = store.conn().unwrap();
-                assert_eq!(schema_version(&conn), 15, "{name}");
+                assert_eq!(schema_version(&conn), 19, "{name}");
                 let again: Vec<_> = everything.iter().map(|sql| rows(&conn, sql)).collect();
                 assert_eq!(again, first, "{name}");
             });
         }
+    }
+
+    #[test]
+    fn profile_priorities_upgrade_keeps_legacy_audio_and_subtitles() {
+        use application::ProfileStore;
+        use domain::{AudioPreference, Language, Preferences};
+
+        with_temp_db("profile-priorities-upgrade", |path| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let conn = Connection::open(path).unwrap();
+            register_name_collation(&conn).unwrap();
+            for sql in &MIGRATIONS[..16] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.execute_batch(
+                "INSERT INTO profiles (name, language, subtitles) VALUES
+                 ('Ana', 'original', 'es-419'), ('Luis', NULL, 'en'), ('Eva', NULL, NULL);",
+            )
+            .unwrap();
+            conn.pragma_update(None, "user_version", 16).unwrap();
+            drop(conn);
+
+            let expected = [
+                Preferences {
+                    audio: Some(AudioPreference::Original),
+                    subtitles: Some(Language::SpanishLatam),
+                    ..Preferences::default()
+                },
+                Preferences {
+                    subtitles: Some(Language::English),
+                    ..Preferences::default()
+                },
+                Preferences::default(),
+            ];
+            for _ in 0..2 {
+                let store = SqliteStore::open(path).unwrap();
+                let profiles = ProfileStore::list(&store).unwrap();
+                assert_eq!(
+                    profiles
+                        .into_iter()
+                        .map(|p| p.preferences)
+                        .collect::<Vec<_>>(),
+                    expected
+                );
+            }
+        });
     }
 
     /// Lo que se eligió por dispositivo antes de la publicada pasa a cada perfil (AD-101).

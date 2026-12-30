@@ -1,33 +1,22 @@
 use crate::theme;
 use crate::widgets::button::RING_ROOM;
-use crate::widgets::icon::{self, glyph};
+
 use gpui::{
-    Rems, Rgba, SharedString,
+    Rgba, SharedString,
     accesskit::{Role, Toggled},
     div,
     prelude::*,
     px, rems,
 };
 
-/// Fila elegible con la marca de selección delante (CA-19.2): la elegida no depende solo del
-/// color. Con `reserve`, las no elegidas guardan su hueco.
+/// Fila de selección con estado accesible y texto alineado (AD-178).
 pub fn marked(
     id: impl Into<gpui::ElementId>,
     label: String,
     selected: bool,
-    reserve: bool,
 ) -> gpui::Stateful<gpui::Div> {
-    let mark = (selected || reserve).then(|| {
-        div().size_5().flex_none().children(selected.then(|| {
-            div()
-                .debug_selector(|| "check".into())
-                .child(glyph(icon::CHECK, theme::ivory()))
-        }))
-    });
     frame(id, selected)
-        .flex()
-        .items_center()
-        .gap_2()
+        .when(selected, |row| row.font_weight(gpui::FontWeight::SEMIBOLD))
         .role(Role::Button)
         .aria_label(label.clone())
         .aria_toggled(if selected {
@@ -35,8 +24,13 @@ pub fn marked(
         } else {
             Toggled::False
         })
-        .children(mark)
-        .child(SharedString::from(label))
+        .child(
+            div()
+                .when(selected, |text| {
+                    text.debug_selector(|| "selected-label".into())
+                })
+                .child(SharedString::from(label)),
+        )
 }
 
 const CHIP: &str = "chip";
@@ -49,31 +43,13 @@ pub fn chip(
     label: String,
     selected: bool,
 ) -> gpui::Stateful<gpui::Div> {
-    padded_chip(id, label, selected, rems(1.))
-}
-
-/// `chip` con menos relleno a los lados, para que una fila de cuatro quepa en un diálogo.
-pub fn narrow_chip(
-    id: impl Into<gpui::ElementId>,
-    label: String,
-    selected: bool,
-) -> gpui::Stateful<gpui::Div> {
-    padded_chip(id, label, selected, rems(0.375))
-}
-
-fn padded_chip(
-    id: impl Into<gpui::ElementId>,
-    label: String,
-    selected: bool,
-    side: Rems,
-) -> gpui::Stateful<gpui::Div> {
     let spoken = label.clone();
     let face = div()
         .flex_1()
         .flex()
         .justify_center()
         .whitespace_nowrap()
-        .px(side)
+        .px(rems(1.))
         .py_2()
         .rounded_full()
         .map(|face| {
@@ -120,7 +96,7 @@ fn frame(id: impl Into<gpui::ElementId>, selected: bool) -> gpui::Stateful<gpui:
         .px_2()
         .py_1p5()
         .rounded_md()
-        // Una fila de lista elegida va en gris claro con su texto y su marca en marfil: el relleno
+        // Una fila de lista elegida va en gris claro con su texto en marfil: el relleno
         // marfil taparía la línea de foco (AD-118).
         .bg(if selected {
             theme::hover()

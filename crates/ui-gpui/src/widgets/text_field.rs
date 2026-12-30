@@ -8,8 +8,8 @@ use gpui::{
     App, Bounds, ClipboardItem, Context, ElementId, ElementInputHandler, Entity,
     EntityInputHandler, EventEmitter, FocusHandle, GlobalElementId, KeyDownEvent, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, PaintQuad, Pixels, Point, ShapedLine,
-    SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, fill, point, prelude::*,
-    px, relative, size,
+    SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, accesskit::Role, fill,
+    point, prelude::*, px, relative, size,
 };
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
@@ -28,6 +28,7 @@ fn one_line(text: &str) -> String {
 /// Enter dentro del campo.
 pub struct Submit;
 
+/// Campo de texto de una línea.
 pub struct TextField {
     focus: FocusHandle,
     spot: &'static str,
@@ -45,6 +46,8 @@ pub struct TextField {
     pub invalid: bool,
     /// Foco de partida de su pantalla.
     pub initial: bool,
+    /// Tan alto como los botones grandes, para ir a su lado.
+    pub tall: bool,
     /// Diálogo al que pertenece, si está en uno.
     pub dialog: Option<&'static str>,
 }
@@ -52,6 +55,8 @@ pub struct TextField {
 impl EventEmitter<Submit> for TextField {}
 
 impl TextField {
+    /// Campo vacío. `spot` es su clave de foco y `placeholder`, el texto que se ve mientras está
+    /// vacío.
     pub fn new(spot: &'static str, placeholder: &'static str, cx: &mut Context<Self>) -> Self {
         Self {
             focus: cx.focus_handle(),
@@ -68,10 +73,12 @@ impl TextField {
             selecting: false,
             invalid: false,
             initial: false,
+            tall: false,
             dialog: None,
         }
     }
 
+    /// Como `new`, pero oculta lo que se escribe.
     pub fn secret(spot: &'static str, placeholder: &'static str, cx: &mut Context<Self>) -> Self {
         Self {
             masked: true,
@@ -87,10 +94,12 @@ impl TextField {
         }
     }
 
+    /// Texto escrito.
     pub fn text(&self) -> &str {
         &self.content
     }
 
+    /// Cambia el texto y pone el cursor al final.
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.content = text.to_owned();
         self.selection = self.content.len()..self.content.len();
@@ -112,6 +121,7 @@ impl TextField {
         self.replace("", cx);
     }
 
+    /// Pone el foco del teclado en el campo.
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
     }
@@ -540,6 +550,12 @@ impl Render for TextField {
         };
         let field = gpui::div()
             .id(self.spot)
+            .role(match self.masked {
+                true => Role::PasswordInput,
+                false => Role::TextInput,
+            })
+            .aria_label(self.placeholder.clone())
+            .when(!self.masked, |field| field.aria_value(self.content.clone()))
             .on_key_down(cx.listener(Self::on_key))
             .on_mouse_down(
                 MouseButton::Left,
@@ -565,8 +581,10 @@ impl Render for TextField {
                 MouseButton::Left,
                 cx.listener(|field, _, _, _| field.selecting = false),
             )
-            .px_2()
-            .py_1()
+            .map(|field| match self.tall {
+                true => field.h_12().px_4().flex().items_center(),
+                false => field.px_2().py_1(),
+            })
             .rounded_md()
             .border_1()
             .border_color(border)

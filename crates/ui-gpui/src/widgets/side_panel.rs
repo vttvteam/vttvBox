@@ -6,18 +6,26 @@ use crate::widgets::button::icon_button;
 use crate::widgets::help::{Button, help};
 use crate::widgets::icon;
 use gpui::{
-    AnyElement, App, Context, Div, FontWeight, ScrollHandle, Stateful, Window, anchored, canvas,
-    div, linear_color_stop, linear_gradient, point, prelude::*, px, rems,
+    AnyElement, App, Context, Div, FontWeight, ScrollHandle, SharedString, Stateful, Window,
+    anchored, canvas, div, linear_color_stop, linear_gradient, point, prelude::*, px, rems,
 };
 
+/// Panel lateral con título, botón de cerrar y contenido.
 pub(crate) struct SidePanel {
+    /// Nombre del diálogo.
     pub dialog: &'static str,
     /// Título de la obra, en pequeño sobre el del panel; vacío si no va de ninguna.
     pub subject: String,
+    /// Título del panel.
     pub title: &'static str,
+    /// Clave de foco del botón de cerrar.
     pub close_key: &'static str,
     /// Aviso detrás del nombre de la obra, en su línea: no mueve nada.
-    pub note: Option<&'static str>,
+    pub note: Option<SharedString>,
+    /// Los textos de la cabecera se alinean con filas que tienen su propio margen.
+    pub inset: bool,
+    /// Es una vista dentro de otra: en lugar de la X, una flecha para volver, antes del título.
+    pub back: bool,
 }
 
 impl SidePanel {
@@ -32,7 +40,17 @@ impl SidePanel {
         // Sin nombre al enfocarla: bajo la X parecería un segundo botón de cerrar. El foco de
         // partida lo pone el cuerpo; si no hay nada que enfocar, cae aquí.
         let button = input::clickable(
-            icon_button(self.close_key, icon::CLOSE, "Cerrar", None, theme::text()),
+            if self.back {
+                icon_button(
+                    self.close_key,
+                    icon::ARROW_LEFT,
+                    "Volver",
+                    None,
+                    theme::text(),
+                )
+            } else {
+                icon_button(self.close_key, icon::CLOSE, "Cerrar", None, theme::text())
+            },
             Spot::new(self.close_key).in_dialog(dialog),
             cx,
             move |view, _, _, cx| close(view, cx),
@@ -48,11 +66,18 @@ impl SidePanel {
                     close(view, cx);
                 }
             }));
+        let (back, close_button) = if self.back {
+            (Some(button), None)
+        } else {
+            (None, Some(button))
+        };
         let header = div()
             .flex()
             .flex_shrink_0()
             .items_start()
             .gap_3()
+            .when(self.inset && back.is_none(), |header| header.pl_3())
+            .children(back)
             .child(
                 div()
                     .flex_1()
@@ -78,7 +103,7 @@ impl SidePanel {
                             .child(self.title),
                     ),
             )
-            .child(button);
+            .children(close_button);
         // Con el ratón no hay pie ni hueco: la lista crece por abajo y ninguna fila se mueve.
         let footer = input::help_state(cx).1.then(|| {
             div()

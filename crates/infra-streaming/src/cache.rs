@@ -88,6 +88,8 @@ struct State {
     next_reader: u64,
 }
 
+/// Caché en disco de un torrent: un archivo de tamaño fijo cuyos huecos se reutilizan según avanza
+/// la lectura (AD-78).
 pub(crate) struct Ring {
     path: PathBuf,
     piece: u64,
@@ -159,6 +161,15 @@ fn write_at(file: &File, offset: u64, buf: &[u8]) -> io::Result<()> {
 }
 
 impl Ring {
+    /// Ocupación y capacidad en bytes sin esperar al disco.
+    pub(crate) fn usage(&self) -> Option<(u64, u64)> {
+        let state = self.state.try_lock().ok()?;
+        Some((
+            state.slots.len() as u64 * self.piece,
+            state.capacity * self.piece,
+        ))
+    }
+
     /// `files` son los tamaños de los archivos del torrent, en su orden.
     pub(crate) fn new(
         path: PathBuf,
@@ -467,6 +478,7 @@ pub(crate) struct Windowed<S> {
 }
 
 impl<S> Windowed<S> {
+    /// Envuelve `inner` y anota en `reading` por dónde va la lectura.
     pub(crate) fn new(inner: S, reading: Reading) -> Self {
         Self {
             inner,

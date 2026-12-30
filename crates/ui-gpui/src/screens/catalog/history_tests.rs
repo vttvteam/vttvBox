@@ -7,9 +7,9 @@ use crate::player::{
 };
 use crate::screens::library::{ActiveLibrary, LibrarySession};
 use application::{
-    AddonStore, ConnectionMonitor, FoundSubtitle, LinkProbe, ManageAddons, ManageProfiles,
-    ManageProgress, MetadataProvider, PlaybackInfo, PlaybackState, SavedTitle, SpeedSample,
-    StreamError, StreamProvider, StreamTarget, SubtitleFinder, Track,
+    AddonStore, ConnectionMonitor, FoundSubtitle, Intro, IntroFinder, LinkProbe, ManageAddons,
+    ManageProfiles, ManageProgress, MetadataProvider, PlaybackInfo, PlaybackState, SavedTitle,
+    SpeedSample, StreamError, StreamProvider, StreamTarget, SubtitleFinder, Timings, Track,
 };
 use domain::{Addon, Episode, Profile, ProfileId, Stream, StreamSource, Subtitle, TitleDetails};
 use gpui::{Modifiers, TestAppContext, VisualTestContext, size};
@@ -46,7 +46,31 @@ impl MetadataProvider for Sources {
     }
 }
 
+/// Todo tiene intro, salvo un vídeo de más de 1000 s, con el que el servicio falla.
+#[derive(Default)]
+struct Intros(std::sync::Mutex<Vec<(StreamTarget, f64)>>);
+
+impl IntroFinder for Intros {
+    fn find(&self, target: &StreamTarget, duration: f64) -> Result<Timings, MetadataError> {
+        self.0.lock().unwrap().push((target.clone(), duration));
+        if duration > 1000. {
+            return Err(MetadataError::Unavailable("estado HTTP 500".into()));
+        }
+        Ok(Timings {
+            intros: vec![Intro {
+                start_secs: 0.,
+                end_secs: 30.,
+            }],
+            credits: vec![],
+        })
+    }
+}
+
 impl StreamProvider for Sources {
+    fn answers(&self, _: &str, _: Duration) -> Result<application::SourceProbe, StreamError> {
+        Ok(application::SourceProbe::default())
+    }
+
     fn streams(
         &self,
         _: &Addon,
@@ -59,6 +83,7 @@ impl StreamProvider for Sources {
             description: String::new(),
             source: StreamSource::Url("https://example.invalid/fixture.mp4".into()),
             size_bytes: None,
+            file_name: None,
             binge_group: None,
             subtitles: Vec::new(),
         };
@@ -146,6 +171,8 @@ fn services() -> (
             progress: progress.clone(),
             languages: store.clone(),
             settings,
+            downloads: None,
+            storage: None,
             streams: Ok(streams),
         }),
         player: Ok(player.clone()),
@@ -164,6 +191,7 @@ fn open(
     ProfileId,
     &mut VisualTestContext,
 ) {
+    cx.executor().allow_parking();
     let (services, player, progress, profile, other) = services();
     cx.update(|cx| {
         cx.bind_keys(input::actions::bindings());
@@ -179,6 +207,14 @@ fn click(key: &str, cx: &mut VisualTestContext) {
     let at = cx.update(|_, cx| input::center_for_test(key, cx));
     cx.simulate_click(at, Modifiers::default());
     cx.run_until_parked();
+}
+
+/// Espera a las comprobaciones de enlaces, que van en hilos de verdad.
+fn checked(cx: &mut VisualTestContext) {
+    for _ in 0..50 {
+        std::thread::sleep(Duration::from_millis(1));
+        cx.run_until_parked();
+    }
 }
 
 fn visible(key: &str, cx: &mut VisualTestContext) -> bool {
@@ -206,6 +242,71 @@ fn movie(id: u64) -> Title {
     }
 }
 
+/// CA-101.2, CA-101.5 y CA-102.2: se pregunta una vez, un fallo no se nota y apagado no se pregunta.
+#[gpui::test]
+fn the_intro_is_asked_once_and_neither_a_failure_nor_the_switch_stops_the_video(
+    cx: &mut TestAppContext,
+) {
+    // Los enlaces directos se comprueban en un hilo propio.
+    cx.executor().allow_parking();
+    let (mut services, player, _, profile, _) = services();
+    let intros = Arc::new(Intros::default());
+    let store = services.store.as_mut().unwrap();
+    store.streams = store.streams.clone().map(|s| s.with_intros(intros.clone()));
+    cx.update(|cx| {
+        cx.bind_keys(input::actions::bindings());
+        cx.bind_keys(controls::bindings());
+    });
+    let (catalog, cx) = cx.add_window_view(|_, cx| CatalogView::new(services, profile, cx));
+    cx.simulate_resize(size(px(1100.), px(760.)));
+    // Película (otra cada vez, para no retomar), duración, si está encendido, si sale el botón y cuántas veces se ha preguntado.
+    for (id, duration, on, offered, asked) in [
+        (1, 600., true, true, 1),
+        (2, 6000., true, false, 2),
+        (3, 600., false, false, 2),
+    ] {
+        cx.update(|_, cx| cx.set_global(SkipIntros(on)));
+        let title = movie(id);
+        cx.update(|window, cx| catalog.update(cx, |view, cx| view.open(title, window, cx)));
+        cx.run_until_parked();
+        click("movie/play", cx);
+        checked(cx);
+        click("sources/row/0-0", cx);
+        let Some(Opened::Movie(opened)) = catalog.read_with(cx, |view, _| view.opened.clone())
+        else {
+            panic!("la ficha sigue abierta");
+        };
+        let playback = opened
+            .read_with(cx, |movie, _| movie.playback().cloned())
+            .unwrap();
+        sample(&player, PlaybackState::Playing, 5., duration);
+        crate::player::view::tests::frame(&playback, &player, cx);
+        player.calls.lock().unwrap().clear();
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("player-skip-intro").is_some(), offered);
+        assert_eq!(intros.0.lock().unwrap().len(), asked);
+        playback.read_with(cx, |view, _| {
+            assert_eq!(view.info.state, PlaybackState::Playing);
+            assert_eq!(view.status(), None);
+        });
+        let calls = player.calls.lock().unwrap();
+        assert!(
+            !calls
+                .iter()
+                .any(|call| matches!(call, Call::Pause(_) | Call::Seek(_) | Call::Stop))
+        );
+        drop(calls);
+        catalog.update(cx, |view, cx| view.close(cx));
+        cx.run_until_parked();
+    }
+    let imdb_id = "tt0000001".to_owned();
+    assert_eq!(
+        intros.0.lock().unwrap()[0],
+        (StreamTarget::Movie { imdb_id }, 600.)
+    );
+}
+
 /// HU-41: el respaldo espera a conocer las pistas del medio y solo actúa si no trae ninguna.
 #[gpui::test]
 fn fallback_subtitles_are_added_only_when_the_media_has_none(cx: &mut TestAppContext) {
@@ -223,6 +324,7 @@ fn fallback_subtitles_are_added_only_when_the_media_has_none(cx: &mut TestAppCon
         cx.run_until_parked();
     };
     click("movie/play", cx);
+    checked(cx);
     click("sources/row/0-0", cx);
     wait(cx);
     assert_eq!(count(&player), 0, "el medio aún no ha cargado");
@@ -235,6 +337,7 @@ fn fallback_subtitles_are_added_only_when_the_media_has_none(cx: &mut TestAppCon
         external: false,
         forced: false,
         hearing_impaired: false,
+        visual_impaired: false,
     }];
     wait(cx);
     player.info.lock().unwrap().subtitle_tracks.clear();
@@ -268,6 +371,7 @@ fn exit_saves_latest_position_and_resume_waits_for_a_fresh_source(cx: &mut TestA
     cx.update(|window, cx| catalog.update(cx, |view, cx| view.open(title, window, cx)));
     cx.run_until_parked();
     click("movie/play", cx);
+    checked(cx);
     click("sources/row/0-0", cx);
     sample(&player, PlaybackState::Playing, 297., 600.);
     cx.executor().advance_clock(Duration::from_secs(5));
@@ -318,6 +422,7 @@ fn exit_saves_latest_position_and_resume_waits_for_a_fresh_source(cx: &mut TestA
     });
     assert_eq!(resume, Some(303.));
     click("movie/play", cx);
+    checked(cx);
     player.calls.lock().unwrap().clear();
     click("sources/row/0-0", cx);
     sample(&player, PlaybackState::Paused, 0., 600.);
@@ -350,6 +455,7 @@ fn a_position_still_waiting_for_data_is_not_saved(cx: &mut TestAppContext) {
     cx.update(|window, cx| catalog.update(cx, |view, cx| view.open(title, window, cx)));
     cx.run_until_parked();
     click("movie/play", cx);
+    checked(cx);
     click("sources/row/0-0", cx);
     sample(&player, PlaybackState::Playing, 100., 600.);
     cx.executor().advance_clock(Duration::from_secs(5));
@@ -367,6 +473,8 @@ fn a_position_still_waiting_for_data_is_not_saved(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn switching_profile_releases_playback_and_saves_for_the_original_profile(cx: &mut TestAppContext) {
+    // Los enlaces directos se comprueban en un hilo propio.
+    cx.executor().allow_parking();
     let (services, player, progress, profile, other) = services();
     cx.update(|cx| cx.bind_keys(input::actions::bindings()));
     let (app, cx) = cx.add_window_view(|_, cx| {
@@ -386,6 +494,7 @@ fn switching_profile_releases_playback_and_saves_for_the_original_profile(cx: &m
     });
     cx.run_until_parked();
     click("movie/play", cx);
+    checked(cx);
     click("sources/row/0-0", cx);
     sample(&player, PlaybackState::Playing, 123., 600.);
     cx.executor().advance_clock(Duration::from_millis(200));
@@ -426,6 +535,7 @@ fn history_retains_watched_on_rewatch_and_both_tabs_confirm_removal(cx: &mut Tes
     cx.update(|window, cx| catalog.update(cx, |view, cx| view.open(title, window, cx)));
     cx.run_until_parked();
     click("movie/play", cx);
+    checked(cx);
     click("sources/row/0-0", cx);
     sample(&player, PlaybackState::Playing, 90., 100.);
     cx.executor().advance_clock(Duration::from_millis(200));
@@ -550,6 +660,7 @@ fn home_shows_continue_watching_only_with_progress_and_play_opens_the_sources(
     click("home/dot/0", cx);
 
     click("home/play", cx);
+    checked(cx);
     assert!(visible("sources/row/0-0", cx), "CA-15.2: abre las fuentes");
     click("sources/row/0-0", cx);
     sample(&player, PlaybackState::Playing, 120., 600.);
@@ -628,6 +739,7 @@ fn the_fallback_is_asked_when_no_subtitle_is_in_the_wanted_language(cx: &mut Tes
                 preferences: domain::Preferences {
                     audio: None,
                     subtitles: Some(language),
+                    ..Default::default()
                 },
                 service: Err("sin listas".into()),
                 collections: Err("sin colecciones".into()),
@@ -655,6 +767,7 @@ fn the_fallback_is_asked_when_no_subtitle_is_in_the_wanted_language(cx: &mut Tes
         external: false,
         forced: false,
         hearing_impaired: false,
+        visual_impaired: false,
     };
     let play = |row: &str, cx: &mut VisualTestContext| {
         click(row, cx);
@@ -667,6 +780,7 @@ fn the_fallback_is_asked_when_no_subtitle_is_in_the_wanted_language(cx: &mut Tes
     cx.update(|window, cx| catalog.update(cx, |view, cx| view.open(title, window, cx)));
     cx.run_until_parked();
     click("movie/play", cx);
+    checked(cx);
     // Se sale antes de que cargue: esa búsqueda ya no añade nada.
     click("sources/row/0-0", cx);
     cx.simulate_keystrokes("escape");
@@ -698,6 +812,7 @@ fn the_fallback_is_asked_when_no_subtitle_is_in_the_wanted_language(cx: &mut Tes
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     click("movie/play", cx);
+    checked(cx);
     click("sources/row/0-0", cx);
     sample(&player, PlaybackState::Playing, 1., 600.);
     wait(cx);

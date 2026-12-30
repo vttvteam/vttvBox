@@ -6,7 +6,9 @@ use domain::Language;
 /// Un dato de la fila: como se ve, abreviado, y como lo oye un lector de pantalla.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Label {
+    /// Texto que se ve.
     pub(crate) text: String,
+    /// Texto que lee un lector de pantalla.
     pub(crate) spoken: String,
     /// Es un doblaje: lleva el micrófono.
     pub(crate) dubbed: bool,
@@ -31,12 +33,8 @@ pub(crate) fn audio(
         });
     };
     let dubbed = is_dub(first);
-    // Los demás de la misma clase: con el original a la vista, los doblajes no se cuentan.
-    let others = named[1..]
-        .iter()
-        .filter(|&&other| original.is_none() || is_dub(other) == dubbed)
-        .count();
-    let (plus, more) = more(others);
+    // Los mismos que cuenta la tabla, sean doblajes o el original.
+    let (plus, more) = more(named.len() - 1);
     let (code, spoken) = (code(first), spoken(first));
     Some(if dubbed {
         Label {
@@ -62,6 +60,31 @@ pub(crate) fn subtitles(
     source: &ReadSource,
     wanted: Option<Language>,
 ) -> Option<Label> {
+    let found = subtitle_languages(video, source, wanted)?;
+    let (text, spoken) = match found.first() {
+        Some(&first) => {
+            let (plus, more) = more(found.len() - 1);
+            (
+                format!("Sub. {}{plus}", code(first)),
+                format!("subtítulos en {}{more}", spoken(first)),
+            )
+        }
+        None => ("Sub.".into(), "subtítulos".into()),
+    };
+    Some(Label {
+        text,
+        spoken,
+        dubbed: false,
+    })
+}
+
+/// Los idiomas de subtítulos de una fuente, primero el que mejor sirve a `wanted`; vacío si trae
+/// alguno que no dice cuál es, y `None` si no se sabe de ninguno.
+pub(crate) fn subtitle_languages(
+    video: Option<&[Language]>,
+    source: &ReadSource,
+    wanted: Option<Language>,
+) -> Option<Vec<Language>> {
     let stream = &source.stream;
     let claimed = match video {
         // No trae ninguno: lo que diga el texto no vale.
@@ -82,21 +105,23 @@ pub(crate) fn subtitles(
         .filter_map(|subtitle| Language::of_track(Some(&subtitle.lang), None));
     let mut found = named(&claimed.into_iter().chain(external).collect::<Vec<_>>());
     sort(&mut found, wanted);
-    let (text, spoken) = match found.first() {
-        Some(&first) => {
-            let (plus, more) = more(found.len() - 1);
-            (
-                format!("Sub. {}{plus}", code(first)),
-                format!("subtítulos en {}{more}", spoken(first)),
-            )
-        }
-        None => ("Sub.".into(), "subtítulos".into()),
-    };
-    Some(Label {
-        text,
-        spoken,
-        dubbed: false,
-    })
+    Some(found)
+}
+
+/// Los idiomas de audio que se pueden nombrar, primero el que mejor sirve a `wanted`.
+pub(crate) fn ordered(found: &[Language], wanted: Option<Language>) -> Vec<Language> {
+    let mut named = named(found);
+    sort(&mut named, wanted);
+    named
+}
+
+/// El nombre corto de una celda o de un botón.
+pub(crate) fn short(language: Language) -> &'static str {
+    match language {
+        Language::SpanishLatam => "Latino",
+        Language::SpanishSpain => "España",
+        other => other.name().unwrap_or("Otro"),
+    }
 }
 
 /// Los que tienen nombre, sin repetir y sin el español sin precisar si ya se sabe cuál es.
@@ -163,6 +188,7 @@ mod tests {
             name: String::new(),
             description: text.into(),
             size_bytes: None,
+            file_name: None,
             binge_group: None,
             source: StreamSource::Url(String::new()),
             subtitles: external
@@ -183,15 +209,21 @@ mod tests {
             (Some(En), vec![En], Some(Lat), Some("EN"), false),
             (Some(En), vec![Lat], Some(Lat), Some("Doblada ES-MX"), true),
             // Con varios audios manda la pestaña: en Inglés es el original, no un doblaje.
-            (Some(En), vec![En, Lat], Some(En), Some("EN"), false),
+            (Some(En), vec![En, Lat], Some(En), Some("EN +1"), false),
             (
                 Some(En),
                 vec![En, Lat],
                 Some(Lat),
-                Some("Doblada ES-MX"),
+                Some("Doblada ES-MX +1"),
                 true,
             ),
-            (Some(En), vec![En, Lat], None, Some("Doblada ES-MX"), true),
+            (
+                Some(En),
+                vec![En, Lat],
+                None,
+                Some("Doblada ES-MX +1"),
+                true,
+            ),
             (
                 Some(En),
                 vec![Cast, fr, Lat],
@@ -208,7 +240,13 @@ mod tests {
             ),
             (Some(En), vec![Es, Lat], None, Some("Doblada ES-MX"), true),
             (Some(Ja), vec![Ja], Some(Lat), Some("JA"), false),
-            (Some(Ja), vec![En, Ja], Some(Lat), Some("Doblada EN"), true),
+            (
+                Some(Ja),
+                vec![En, Ja],
+                Some(Lat),
+                Some("Doblada EN +1"),
+                true,
+            ),
             (Some(Ja), vec![Language::OTHER, Ja], None, Some("JA"), false),
             (Some(Es), vec![Lat], Some(Lat), Some("ES-MX"), false),
             (
@@ -218,7 +256,7 @@ mod tests {
                 Some("ES-ES +1"),
                 false,
             ),
-            (Some(Es), vec![Es, En], None, Some("ES"), false),
+            (Some(Es), vec![Es, En], None, Some("ES +1"), false),
             (Some(En), vec![fr], Some(Lat), Some("Doblada FR"), true),
             (
                 Some(En),
@@ -296,6 +334,15 @@ mod tests {
             "doblada al español de España y 1 idioma más"
         );
         assert_eq!(spoken(audio(&[En], None, Some(En))), "audio inglés");
+        // Los mismos «+N» que se ven en la tabla, con el original incluido.
+        assert_eq!(
+            spoken(audio(&[En, Lat, Ja], Some(Lat), Some(En))),
+            "doblada al español latino y 2 idiomas más"
+        );
+        assert_eq!(
+            spoken(audio(&[En, Lat], Some(En), Some(En))),
+            "audio inglés y 1 idioma más"
+        );
         assert_eq!(
             spoken(subtitles(Some(&[Es, En, Ja]), &stream("", &[]), None)),
             "subtítulos en español y 2 idiomas más"

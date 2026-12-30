@@ -1,3 +1,5 @@
+//! Perfiles locales: nombre, idiomas elegidos y reglas de validación (HU-23).
+
 use crate::Language;
 
 /// Identificador local de un perfil.
@@ -7,8 +9,11 @@ pub struct ProfileId(pub i64);
 /// Perfil local del espectador (HU-23).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Profile {
+    /// Identificador con que se guarda.
     pub id: ProfileId,
+    /// Nombre visible, único en el dispositivo.
     pub name: String,
+    /// Idiomas elegidos.
     pub preferences: Preferences,
 }
 
@@ -17,20 +22,42 @@ pub struct Profile {
 pub enum AudioPreference {
     /// El del título, según el proveedor de metadatos (CA-60.2).
     Original,
+    /// Siempre el idioma indicado.
     Language(Language),
 }
 
-/// Idiomas que elige un perfil; `None` es sin preferencia o, en subtítulos, ninguno.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Preferences {
-    pub audio: Option<AudioPreference>,
+/// Una alternativa de audio con sus propios subtítulos (HU-134).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AudioPriority {
+    /// Pista que activa esta fila.
+    pub audio: AudioPreference,
+    /// Primera opción de subtítulos.
     pub subtitles: Option<Language>,
+    /// Segunda opción cuando falta la primera.
+    pub alternative: Option<Language>,
 }
 
+/// Idiomas que elige un perfil; `None` es sin preferencia o, en subtítulos, ninguno.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Preferences {
+    /// Audio preferido; `None` es sin preferencia.
+    pub audio: Option<AudioPreference>,
+    /// Subtítulos que se activan solos; `None` es ninguno.
+    pub subtitles: Option<Language>,
+    /// Alternativa de subtítulos del primer audio.
+    pub alternative: Option<Language>,
+    /// Otras opciones en orden de reproducción.
+    pub additional: Vec<AudioPriority>,
+}
+
+/// Motivo por el que no vale un nombre de perfil o de colección.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProfileNameError {
+    /// Vacío o solo con espacios.
     Empty,
+    /// Contiene caracteres de control.
     ControlCharacter,
+    /// Pasa de [`NAME_MAX_CHARS`] caracteres.
     TooLong,
 }
 
@@ -38,6 +65,10 @@ pub enum ProfileNameError {
 pub const NAME_MAX_CHARS: usize = 24;
 
 /// Valida el nombre y devuelve el texto sin espacios exteriores (AD-49).
+///
+/// # Errors
+///
+/// [`ProfileNameError`] con el motivo: vacío, con caracteres de control o demasiado largo.
 pub fn validate_profile_name(name: &str) -> Result<&str, ProfileNameError> {
     // shortcut: Sin normalización Unicode (NFC/NFD) ni filtrado de caracteres de ancho cero,
     // pueden coexistir nombres visualmente iguales. Se revisará si ocurre en el uso real.

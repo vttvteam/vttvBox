@@ -2,6 +2,7 @@
 
 use crate::input::Dir;
 use crate::widgets::icon::glyph;
+use crate::widgets::skeleton;
 use crate::{input, theme};
 use gpui::{
     AnyView, App, AvailableSpace, Context, Div, ElementId, FontWeight, Rgba, SharedString,
@@ -17,7 +18,7 @@ pub(crate) const RING_ROOM: f32 = 5.;
 const GROUP: &str = "pill";
 
 /// Triángulo de reproducir, pintado como máscara con el color del texto.
-const PLAY: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="white"><path d="M6 3l15 9-15 9z"/></svg>"#;
+pub(crate) const PLAY: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="white"><path d="M6 3l15 9-15 9z"/></svg>"#;
 
 /// Acción principal: píldora marfil con texto oscuro e icono de reproducir. Se envuelve en
 /// `input::clickable` como cualquier botón.
@@ -38,6 +39,30 @@ pub(crate) fn primary_button(
             .child(svg().data(PLAY).size_5().text_color(theme::on_ivory()))
             .child(label),
     )
+}
+
+/// El hueco de `primary_button` mientras no se sabe qué reproducirá, con su mismo ancho.
+pub(crate) fn primary_blocks(label: impl Into<SharedString>) -> Div {
+    div()
+        .relative()
+        .flex_none()
+        .p(px(RING_ROOM))
+        .child(
+            face()
+                .px_8()
+                .gap_3()
+                .invisible()
+                .child(div().size_5().flex_none())
+                .child(label.into()),
+        )
+        .child(
+            skeleton::pill()
+                .absolute()
+                .top(px(RING_ROOM))
+                .bottom(px(RING_ROOM))
+                .left(px(RING_ROOM))
+                .right(px(RING_ROOM)),
+        )
 }
 
 /// Acción principal sin icono: píldora marfil (HU-80).
@@ -141,6 +166,8 @@ pub(crate) fn icon_text_button(
 /// Botón que abre una lista y dice qué hay elegido.
 pub(crate) fn dropdown(id: impl Into<ElementId>, label: String) -> Stateful<Div> {
     theme::pointer(div().id(id))
+        .role(Role::Button)
+        .aria_label(label.clone())
         .max_w_full()
         .px_4()
         .py_1()
@@ -205,6 +232,7 @@ impl Render for Hint {
     }
 }
 
+/// Aviso con el nombre de un botón, bajo el puntero.
 pub(crate) fn hint(name: SharedString) -> Div {
     // El aviso del ratón se pinta fuera de la raíz, que es quien pone la fuente.
     theme::typeface(div())
@@ -224,7 +252,8 @@ const HINT_LAYER: usize = usize::MAX - 1;
 
 /// El mismo nombre mientras `key` tiene el foco, que el aviso de GPUI no cubre. Se pinta aparte:
 /// no mueve nada, no lo recorta una lista, no captura clics y no se sale de la ventana. Va
-/// debajo del control (o encima si no cabe); con `beside`, a ese lado.
+/// debajo del control (o encima si no cabe); con `beside`, a ese lado, y con `Dir::Up`, encima
+/// y alineado con él.
 pub(crate) fn focus_hint(
     key: &str,
     name: SharedString,
@@ -263,6 +292,8 @@ pub(crate) fn hint_while<F: Fn(&mut Window, &mut App) -> bool + 'static>(
                 point(bounds.right() + gap, middle)
             } else if beside == Some(Dir::Left) {
                 point(bounds.left() - gap - size.width, middle)
+            } else if beside == Some(Dir::Up) {
+                point(bounds.left(), bounds.top() - gap - size.height)
             } else {
                 let below = bounds.bottom() + gap;
                 let y = if below + size.height <= view.height {
@@ -313,6 +344,7 @@ fn ringed(id: impl Into<ElementId>, name: SharedString, face: Div) -> Stateful<D
         .child(face)
 }
 
+/// Botón con texto, con el cursor de enlace.
 pub(crate) fn button(
     id: impl Into<gpui::ElementId>,
     label: impl Into<gpui::SharedString>,

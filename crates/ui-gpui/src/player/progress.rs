@@ -20,6 +20,7 @@ impl PendingSeek {
     }
 }
 
+/// Guarda el progreso de lo que se reproduce y lo retoma donde se dejó.
 pub(crate) struct PlaybackProgress {
     service: ManageProgress,
     profile: ProfileId,
@@ -29,9 +30,13 @@ pub(crate) struct PlaybackProgress {
     sample: Option<(f64, Option<f64>)>,
     saved: Option<(f64, Option<f64>)>,
     last_save: Instant,
+    /// Se dio por visto: la posición del reproductor ya no cuenta.
+    completed: bool,
 }
 
 impl PlaybackProgress {
+    /// Empieza a seguir un título, o su episodio `(temporada, número)`. `resume` es la posición
+    /// desde la que seguir y `source`, la huella de la fuente.
     pub fn new(
         (service, profile): (ManageProgress, ProfileId),
         title: SavedTitle,
@@ -57,9 +62,16 @@ impl PlaybackProgress {
             sample: None,
             saved: None,
             last_save: now,
+            completed: false,
         }
     }
 
+    /// Olvida dónde retomar si es después de `limit`, y dice si lo hizo (CA-143.4).
+    pub fn drop_resume_after(&mut self, limit: f64) -> bool {
+        self.resume.take_if(|position| *position > limit).is_some()
+    }
+
+    /// Retoma la posición pendiente y guarda el progreso cada cierto tiempo.
     pub fn update(&mut self, player: &dyn Player, info: &PlaybackInfo, now: Instant) {
         if matches!(info.state, PlaybackState::Playing | PlaybackState::Paused)
             && let Some(position) = self.resume.take()
@@ -86,8 +98,10 @@ impl PlaybackProgress {
         }
     }
 
+    /// Guarda la última posición al terminar.
     pub fn finish(&mut self, info: Option<&PlaybackInfo>) {
         if let Some(info) = info
+            && !self.completed
             && self
                 .pending_seek
                 .as_ref()
@@ -98,6 +112,16 @@ impl PlaybackProgress {
         self.save();
     }
 
+    /// Lo da por visto entero, si se sabe cuánto dura.
+    pub fn complete(&mut self) {
+        if let Some((_, Some(duration))) = self.sample {
+            self.sample = Some((duration, Some(duration)));
+            self.entry.position_secs = duration;
+            self.entry.watched = true;
+            self.completed = true;
+        }
+    }
+
     /// Por dónde va, aunque aún no se haya llegado a saltar ahí.
     pub fn position(&self) -> Option<f64> {
         self.resume
@@ -105,11 +129,13 @@ impl PlaybackProgress {
             .or_else(|| Some(self.entry.position_secs).filter(|position| *position > 0.))
     }
 
+    /// Empieza de nuevo desde el principio.
     pub fn restart(&mut self, now: Instant) {
         self.resume = None;
         self.pending_seek = None;
         self.sample = None;
         self.saved = None;
+        self.completed = false;
         self.last_save = now;
     }
 

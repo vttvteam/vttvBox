@@ -2,7 +2,9 @@
 //! cada perfil (AD-101, AD-108).
 
 use crate::SqliteStore;
-use application::{DisplayMode, NavPlace, SettingsError, SettingsStore, SourcePrefs, SourceTab};
+use application::{
+    DisplayMode, NavPlace, SettingsError, SettingsStore, SourcePrefs, SourceTab, VideoPath,
+};
 use domain::{Language, ProfileId};
 use rusqlite::OptionalExtension;
 use rusqlite::types::ValueRef;
@@ -13,14 +15,88 @@ const NAV_PLACE: &str = "nav_place";
 const CACHE_GB: &str = "torrent_cache_gb";
 const IMAGE_MB: &str = "image_cache_mb";
 const CHECK_LANGUAGES: &str = "check_source_languages";
+const TEST_SOURCES: &str = "test_sources";
+const DISCARD_SILENT: &str = "discard_silent_sources";
+const TEST_COUNT: &str = "test_sources_count";
 const TORRENTS_ALWAYS_ON: &str = "torrents_always_on";
 const LANGUAGES: &str = "language_preferences";
+const SKIP_INTROS: &str = "skip_intros";
+const LIVE_AVATAR: &str = "live_avatar";
+const RESOURCE_MONITOR: &str = "resource_monitor";
+const VIDEO_PATH: &str = "video_path";
 
 fn error(e: impl std::fmt::Display) -> SettingsError {
     SettingsError::Storage(e.to_string())
 }
 
 impl SettingsStore for SqliteStore {
+    fn playback(&self, id: ProfileId) -> Result<application::PlaybackDefaults, SettingsError> {
+        use application::{Aspect, PlaybackDefaults};
+        let raw: Option<String> = self
+            .conn()
+            .map_err(error)?
+            .query_row(
+                "SELECT playback_settings FROM profiles WHERE id=?1",
+                [id.0],
+                |r| r.get(0),
+            )
+            .map_err(error)?;
+        let Some((height, speed, aspect, scale, delay, limits)) = raw
+            .and_then(|s| serde_json::from_str::<(u32, u32, String, u32, i32, [u32; 2])>(&s).ok())
+        else {
+            return Ok(Default::default());
+        };
+        let aspect = match aspect.as_str() {
+            "wide" => Aspect::Wide,
+            "standard" => Aspect::Standard,
+            "fill" => Aspect::Fill,
+            _ => Aspect::Fit,
+        };
+        if limits
+            .iter()
+            .any(|n| *n != 0 && !(16384..=1000000000).contains(n))
+            || !(50..=200).contains(&speed)
+            || !(50..=200).contains(&scale)
+            || !(-2000..=2000).contains(&delay)
+        {
+            return Ok(Default::default());
+        }
+        Ok(PlaybackDefaults {
+            height,
+            speed,
+            aspect,
+            scale,
+            delay,
+            limits,
+        })
+    }
+    fn save_playback(
+        &self,
+        id: ProfileId,
+        v: application::PlaybackDefaults,
+    ) -> Result<(), SettingsError> {
+        use application::Aspect;
+        let aspect = match v.aspect {
+            Aspect::Wide => "wide",
+            Aspect::Standard => "standard",
+            Aspect::Fill => "fill",
+            Aspect::Fit => "fit",
+        };
+        let data = json!([v.height, v.speed, aspect, v.scale, v.delay, v.limits]);
+        let rows = self
+            .conn()
+            .map_err(error)?
+            .execute(
+                "UPDATE profiles SET playback_settings=?1 WHERE id=?2",
+                (data.to_string(), id.0),
+            )
+            .map_err(error)?;
+        if rows == 0 {
+            return Err(error("El perfil no existe"));
+        }
+        Ok(())
+    }
+
     fn display_mode(&self) -> Result<Option<DisplayMode>, SettingsError> {
         Ok(match self.text(DISPLAY_MODE)?.as_deref() {
             Some("desktop") => Some(DisplayMode::Desktop),
@@ -79,6 +155,30 @@ impl SettingsStore for SqliteStore {
         self.save_setting(CHECK_LANGUAGES, if on { "1" } else { "0" })
     }
 
+    fn test_sources(&self) -> Result<Option<bool>, SettingsError> {
+        Ok(self.number(TEST_SOURCES)?.map(|value| value != 0))
+    }
+
+    fn set_test_sources(&self, on: bool) -> Result<(), SettingsError> {
+        self.save_setting(TEST_SOURCES, if on { "1" } else { "0" })
+    }
+
+    fn discard_silent(&self) -> Result<Option<bool>, SettingsError> {
+        Ok(self.number(DISCARD_SILENT)?.map(|value| value != 0))
+    }
+
+    fn set_discard_silent(&self, on: bool) -> Result<(), SettingsError> {
+        self.save_setting(DISCARD_SILENT, if on { "1" } else { "0" })
+    }
+
+    fn test_count(&self) -> Result<Option<u32>, SettingsError> {
+        self.number(TEST_COUNT)
+    }
+
+    fn set_test_count(&self, count: u32) -> Result<(), SettingsError> {
+        self.save_setting(TEST_COUNT, &count.to_string())
+    }
+
     fn torrents_always_on(&self) -> Result<Option<bool>, SettingsError> {
         // Solo lo que se guardó al aceptar cuenta como consentimiento.
         Ok(self.text(TORRENTS_ALWAYS_ON)?.map(|value| value == "1"))
@@ -94,6 +194,50 @@ impl SettingsStore for SqliteStore {
 
     fn set_languages(&self, on: bool) -> Result<(), SettingsError> {
         self.save_setting(LANGUAGES, if on { "1" } else { "0" })
+    }
+
+    fn skip_intros(&self) -> Result<Option<bool>, SettingsError> {
+        Ok(self.number(SKIP_INTROS)?.map(|value| value != 0))
+    }
+
+    fn set_skip_intros(&self, on: bool) -> Result<(), SettingsError> {
+        self.save_setting(SKIP_INTROS, if on { "1" } else { "0" })
+    }
+
+    fn live_avatar(&self) -> Result<Option<bool>, SettingsError> {
+        Ok(self.number(LIVE_AVATAR)?.map(|value| value != 0))
+    }
+
+    fn set_live_avatar(&self, on: bool) -> Result<(), SettingsError> {
+        self.save_setting(LIVE_AVATAR, if on { "1" } else { "0" })
+    }
+
+    fn resource_monitor(&self) -> Result<Option<bool>, SettingsError> {
+        Ok(self.number(RESOURCE_MONITOR)?.map(|value| value != 0))
+    }
+
+    fn set_resource_monitor(&self, on: bool) -> Result<(), SettingsError> {
+        self.save_setting(RESOURCE_MONITOR, if on { "1" } else { "0" })
+    }
+
+    fn video_path(&self) -> Result<Option<VideoPath>, SettingsError> {
+        Ok(match self.text(VIDEO_PATH)?.as_deref() {
+            Some("automatic") => Some(VideoPath::Automatic),
+            Some("composed") => Some(VideoPath::Composed),
+            Some("window") => Some(VideoPath::Window),
+            Some("compatible") => Some(VideoPath::Compatible),
+            _ => None,
+        })
+    }
+
+    fn set_video_path(&self, path: VideoPath) -> Result<(), SettingsError> {
+        let value = match path {
+            VideoPath::Automatic => "automatic",
+            VideoPath::Composed => "composed",
+            VideoPath::Window => "window",
+            VideoPath::Compatible => "compatible",
+        };
+        self.save_setting(VIDEO_PATH, value)
     }
 
     fn source_prefs(&self, profile: ProfileId) -> Result<Option<SourcePrefs>, SettingsError> {
@@ -195,6 +339,7 @@ impl SqliteStore {
         Ok(text.flatten())
     }
 
+    /// Guarda una preferencia, sustituyendo la que hubiera con esa clave.
     pub(super) fn save_setting(&self, key: &str, value: &str) -> Result<(), SettingsError> {
         self.conn()
             .map_err(error)?
@@ -229,6 +374,30 @@ mod tests {
             settings.set_image_mb(256).unwrap();
             assert_eq!(settings.torrents_always_on(), Ok(false));
             settings.set_torrents_always_on(true).unwrap();
+            assert_eq!(settings.skip_intros(), Ok(true));
+            settings.set_skip_intros(false).unwrap();
+            assert_eq!(settings.live_avatar(), Ok(true));
+            settings.set_live_avatar(false).unwrap();
+            assert_eq!(settings.test_sources(), Ok(false));
+            settings.set_test_sources(true).unwrap();
+            assert_eq!(settings.discard_silent(), Ok(true));
+            settings.set_discard_silent(false).unwrap();
+            assert_eq!(settings.test_count(), Ok(10));
+            settings.set_test_count(500).unwrap();
+            assert_eq!(settings.test_count(), Ok(99));
+            settings.set_test_count(25).unwrap();
+            assert_eq!(settings.resource_monitor(), Ok(false));
+            settings.set_resource_monitor(true).unwrap();
+            assert_eq!(settings.video_path(), Ok(VideoPath::Automatic));
+            for path in [
+                VideoPath::Automatic,
+                VideoPath::Composed,
+                VideoPath::Compatible,
+                VideoPath::Window,
+            ] {
+                settings.set_video_path(path).unwrap();
+                assert_eq!(settings.video_path(), Ok(path));
+            }
             assert_eq!(settings.nav_place(), Ok(NavPlace::Top));
             for place in [NavPlace::Left, NavPlace::Top, NavPlace::Right] {
                 settings.set_nav_place(place).unwrap();
@@ -240,10 +409,40 @@ mod tests {
             assert_eq!(settings.cache_gb(), Ok(Some(8)));
             assert_eq!(settings.image_mb(), Ok(Some(256)));
             assert_eq!(settings.torrents_always_on(), Ok(true));
+            assert_eq!(settings.skip_intros(), Ok(false));
+            assert_eq!(settings.live_avatar(), Ok(false));
+            assert_eq!(settings.test_sources(), Ok(true));
+            assert_eq!(settings.discard_silent(), Ok(false));
+            assert_eq!(settings.test_count(), Ok(25));
+            assert_eq!(settings.resource_monitor(), Ok(true));
+            assert_eq!(settings.video_path(), Ok(VideoPath::Window));
             assert_eq!(settings.nav_place(), Ok(NavPlace::Right));
         });
     }
 
+    #[test]
+    fn playback_defaults_are_local_to_each_profile() {
+        with_temp_db("playback-settings", |path| {
+            let store = Arc::new(SqliteStore::open(path).unwrap());
+            let profiles = ManageProfiles::new(store.clone());
+            let a = profiles.create("A").unwrap().id;
+            let b = profiles.create("B").unwrap().id;
+            let value = application::PlaybackDefaults {
+                height: 720,
+                speed: 125,
+                aspect: application::Aspect::Wide,
+                scale: 150,
+                delay: -250,
+                limits: [3750000, 0],
+            };
+            store.save_playback(a, value).unwrap();
+            drop(profiles);
+            drop(store);
+            let store = SqliteStore::open(path).unwrap();
+            assert_eq!(store.playback(a).unwrap(), value);
+            assert_eq!(store.playback(b).unwrap(), Default::default());
+        });
+    }
     #[test]
     fn the_source_tab_is_of_each_profile_and_survives_reopening() {
         with_temp_db("settings-source-tab", |path| {
@@ -392,7 +591,10 @@ mod tests {
                      ALTER TABLE profiles DROP COLUMN language;
                      ALTER TABLE profiles DROP COLUMN subtitles;
                      ALTER TABLE profiles DROP COLUMN source_prefs;
-                     DROP TABLE source_languages;
+                     ALTER TABLE profiles DROP COLUMN playback_settings;
+                     ALTER TABLE profiles DROP COLUMN subtitle_alternative;
+                     ALTER TABLE profiles DROP COLUMN audio_priorities;
+                     DROP TABLE source_languages; DROP TABLE downloads;
                      PRAGMA user_version = 2;",
                 )
                 .unwrap();
@@ -400,7 +602,7 @@ mod tests {
             drop(store);
 
             let store = Arc::new(SqliteStore::open(path).unwrap());
-            assert_eq!(schema_version(&store.conn().unwrap()), 15);
+            assert_eq!(schema_version(&store.conn().unwrap()), 19);
             assert_eq!(
                 ManageProfiles::new(store.clone()).list().unwrap(),
                 expected_profiles

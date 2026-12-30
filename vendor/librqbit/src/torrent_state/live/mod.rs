@@ -218,6 +218,11 @@ pub struct TorrentStateLive {
 }
 
 impl TorrentStateLive {
+    /// Limits scoped to this torrent, independent of the session (AD-177).
+    pub fn transfer_limits(&self) -> &Limits {
+        &self.ratelimits
+    }
+
     fn max_request_window(&self) -> usize {
         self.shared
             .options

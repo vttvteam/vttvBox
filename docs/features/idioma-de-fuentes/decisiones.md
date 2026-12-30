@@ -1,3 +1,7 @@
+> Estado: aprobado
+> Última actualización: 2026-12-24
+> Modo: new-feature
+
 # Decisiones: idioma de las fuentes
 
 ## AD-105: Idioma de audio por perfil
@@ -119,3 +123,15 @@
 **Consecuencias.** Lo guardado no se toca: se interpreta al leerlo. Una pista que solo dice «español» se sigue llamando así, y un perfil que tenía ese audio lo conserva.
 
 **Estado** Activa.
+
+## AD-219: El texto precisa una pista que solo dice «español»
+
+Date: 2026-12-29
+Context: un archivo con «Castellano» en su nombre salía como «Español» al comprobarlo, porque sus pistas o las banderas del addon solo dicen «español». El nombre del archivo no se leía, y lo comprobado vale más que el texto (CA-65.5).
+Alternatives considered:
+- A) Si las pistas dicen «español» sin precisar, usar la variante del texto o, si no la dice, la del nombre del archivo.
+- B) Seguir solo con las pistas. Descarta un dato que se conoce y llena la lista de «Español».
+- C) Que el texto mande siempre sobre las pistas. El texto puede anunciar idiomas que el archivo no trae.
+Decision: A, propuesta del asistente, aprobada por el usuario (2026-12-29).
+Consequences: esas fuentes dejan de contar en la otra variante: una que dice «Castellano» ya no sale con el filtro «Latino». El nombre del archivo precisa un español y, si el texto de ningún addon dice un idioma ni lo dicen las pistas, da los suyos (cambiado el 2026-12-29 con la aprobación del usuario; antes no añadía idiomas). Si dos addons dan el mismo torrent, el texto de cualquiera vale más que el nombre del archivo. El texto no añade un español que las pistas no traen, ni contradice una variante que ya digan. Si el texto dice las dos, cuenta en las dos. La pista que suena se elige igual.
+Status: active

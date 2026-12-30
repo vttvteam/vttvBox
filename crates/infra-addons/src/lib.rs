@@ -10,20 +10,24 @@
 //! dirección de Cinemeta en el binario (AD-22, AD-23).
 
 mod catalogs;
+mod downloads;
+mod tracks;
 
 use application::{
-    AddonError, AddonSource, FoundSubtitle, StreamError, StreamProvider, StreamTarget,
-    SubtitleFinder,
+    AddonError, AddonSource, FoundSubtitle, SourceProbe, StreamError, StreamProvider, StreamTarget,
+    SubtitleFinder, Tracks,
 };
-use domain::{Addon, Stream, StreamSource, Subtitle, TorrentFile, is_known_non_media};
+use domain::{Addon, Stream, StreamSource, Subtitle, TorrentFile, is_known_non_media, is_packed};
 use futures::future;
-use http::Request;
-use reqwest::blocking::Client;
+use http::{Request, StatusCode};
+use reqwest::blocking::{Client, RequestBuilder, Response};
+use reqwest::header::{CONTENT_RANGE, CONTENT_TYPE, RANGE, USER_AGENT};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::future::Future;
 use std::io::Read;
 use std::sync::OnceLock;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 use stremio_core::addon_transport::{AddonHTTPTransport, AddonTransport};
 use stremio_core::models::ctx::Ctx;
@@ -37,9 +41,13 @@ use url::Url;
 /// Espera máxima total al manifiesto de un addon, reintentos incluidos (RNF-04.1,
 /// conexión estable). La de los streams la fija quien llama (`Connection::addon_wait`).
 const BUDGET: Duration = Duration::from_secs(10);
+/// Motivo de un agotamiento de la espera; `stream_error` lo reconoce por este texto.
 const TIMED_OUT: &str = "el addon no respondió a tiempo";
+/// Tamaño máximo de una respuesta, en bytes.
 const MAX_BODY: u64 = 1024 * 1024;
+/// Intentos de cada petición, contando el primero.
 const ATTEMPTS: u32 = 3;
+/// Espera antes del primer reintento.
 const FIRST_BACKOFF: Duration = Duration::from_millis(250);
 /// Subtítulos que se aceptan por stream: un addon no puede llenar la interfaz ni a mpv (AD-28).
 const MAX_SUBTITLES: usize = 30;
@@ -88,6 +96,7 @@ fn parse_manifest_url(input: &str) -> Result<Url, AddonError> {
     Ok(url)
 }
 
+/// Traduce un fallo al pedir un manifiesto.
 fn env_error(error: EnvError) -> AddonError {
     match error {
         EnvError::Fetch(reason) => AddonError::Unavailable(reason),
@@ -133,13 +142,37 @@ impl StreamProvider for StremioAddons {
     ) -> Result<Vec<FoundSubtitle>, StreamError> {
         find_subtitles(&addon.manifest_url, target, wait)
     }
+
+    fn answers(&self, url: &str, wait: Duration) -> Result<SourceProbe, StreamError> {
+        if !is_http(url) {
+            return Err(StreamError::InvalidResponse("dirección no válida".into()));
+        }
+        retry_within(wait, Instant::now, std::thread::sleep, |remaining| {
+            first_bytes(url, remaining)
+        })
+        .map_err(stream_error)
+    }
+
+    fn tracks(
+        &self,
+        url: &str,
+        wait: Duration,
+        cancelled: &AtomicBool,
+    ) -> Result<Tracks, StreamError> {
+        let url = (Url::parse(url).ok())
+            .filter(|url| matches!(url.scheme(), "http" | "https"))
+            .ok_or_else(|| StreamError::InvalidResponse("dirección no válida".into()))?;
+        tracks::read(url, wait, cancelled).map_err(stream_error)
+    }
 }
 
 /// Servicio público de subtítulos que se usa de respaldo (HU-41, AD-74). Habla el protocolo de
 /// addons, pero no es un addon instalado: no aparece en Configuración ni ofrece streams.
 const OPENSUBTITLES_V3: &str = "https://opensubtitles-v3.strem.io/manifest.json";
 
+/// Servicio de subtítulos de respaldo, con una dirección fija (AD-74).
 pub struct FallbackSubtitles {
+    /// Dirección de su manifiesto.
     manifest_url: String,
 }
 
@@ -168,6 +201,7 @@ impl SubtitleFinder for FallbackSubtitles {
     }
 }
 
+/// Pide a un manifiesto los subtítulos de `target`, sin pasar de `wait` en total.
 fn find_subtitles(
     manifest_url: &str,
     target: &StreamTarget,
@@ -196,8 +230,10 @@ fn find_subtitles(
         .collect())
 }
 
+/// Respuesta al recurso `subtitles`.
 #[derive(Deserialize)]
 struct SubtitlesBody {
+    /// Los elementos se leen uno a uno, para que uno mal formado no descarte a los demás.
     subtitles: Vec<serde_json::Value>,
 }
 
@@ -210,6 +246,7 @@ fn parse_subtitle(raw: serde_json::Value) -> Option<Subtitle> {
     })
 }
 
+/// Traduce un fallo al pedir streams o subtítulos.
 fn stream_error(error: EnvError) -> StreamError {
     match error {
         EnvError::Fetch(reason) if reason == TIMED_OUT => StreamError::TimedOut,
@@ -261,8 +298,10 @@ fn resource_url(
     Ok(url)
 }
 
+/// Respuesta al recurso `stream`.
 #[derive(Deserialize)]
 struct StreamsBody {
+    /// Los elementos se leen uno a uno, para que uno mal formado no descarte a los demás.
     streams: Option<Vec<serde_json::Value>>,
 }
 
@@ -270,17 +309,23 @@ struct StreamsBody {
 /// `fileIdx` y `sources` opcionales, AD-34). Los demás (YouTube, enlaces externos) no se ofrecen.
 #[derive(Deserialize)]
 struct RawStream {
+    /// Dirección directa, si no es un torrent.
     url: Option<String>,
+    /// Hash del torrent, si lo es.
     #[serde(rename = "infoHash")]
     info_hash: Option<String>,
+    /// Archivo del torrent que hay que reproducir.
     #[serde(rename = "fileIdx")]
     file_idx: Option<u32>,
     /// `tracker:<dirección>` o `dht:<hash>`; un elemento mal formado se descarta solo.
     #[serde(default)]
     sources: Vec<serde_json::Value>,
+    /// Nombre que le da el addon.
     name: Option<String>,
+    /// Descripción libre, que algunos addons mandan como `title`.
     #[serde(alias = "title")]
     description: Option<String>,
+    /// Indicaciones para el reproductor: tamaño, nombre del archivo y grupo de episodios.
     #[serde(rename = "behaviorHints")]
     behavior_hints: Option<serde_json::Value>,
     /// Subtítulos del propio stream (AD-28). Un elemento mal formado se descarta solo.
@@ -288,27 +333,35 @@ struct RawStream {
     subtitles: Vec<serde_json::Value>,
 }
 
+impl RawStream {
+    /// El archivo que declara `behaviorHints.filename`.
+    fn file_name(&self) -> Option<&str> {
+        let name = self.behavior_hints.as_ref()?.get("filename")?.as_str()?;
+        Some(name.trim()).filter(|name| !name.is_empty())
+    }
+}
+
+/// Lo que se lee de `behaviorHints` sobre el archivo.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawVideoHints {
+    /// Tamaño del vídeo en bytes.
     video_size: Option<u64>,
 }
 
 /// Subtítulo de un stream: `{"id": …, "url": …, "lang": "spa"}`.
 #[derive(Deserialize)]
 struct RawSubtitle {
+    /// Dirección del archivo.
     url: String,
+    /// Idioma que declara, si lo declara.
     lang: Option<String>,
 }
 
 /// Si la dirección o el nombre que declara el addon (`behaviorHints.filename`) son de un
 /// archivo que no es multimedia (HU-40). En un torrent decide el motor, que ve sus archivos.
 fn is_non_media_url(raw: &RawStream) -> bool {
-    let named = raw
-        .behavior_hints
-        .as_ref()
-        .and_then(|hints| hints.get("filename")?.as_str())
-        .is_some_and(|name| is_known_non_media(name.trim()));
+    let named = raw.file_name().is_some_and(is_known_non_media);
     let path = raw
         .url
         .as_deref()
@@ -317,6 +370,7 @@ fn is_non_media_url(raw: &RawStream) -> bool {
     named || path
 }
 
+/// Si la dirección es `http` o `https`.
 fn is_http(url: &str) -> bool {
     Url::parse(url).is_ok_and(|u| matches!(u.scheme(), "http" | "https"))
 }
@@ -350,6 +404,8 @@ fn source(raw: &RawStream) -> Option<StreamSource> {
     }))
 }
 
+/// Lee una respuesta de streams y descarta los que no se pueden reproducir. `addon` es el nombre
+/// con que se marcan.
 fn parse_streams(body: &[u8], addon: &str) -> Result<Vec<Stream>, StreamError> {
     let body: StreamsBody = serde_json::from_slice(body)
         .map_err(|_| StreamError::InvalidResponse("no es una respuesta de streams".into()))?;
@@ -358,9 +414,11 @@ fn parse_streams(body: &[u8], addon: &str) -> Result<Vec<Stream>, StreamError> {
         .unwrap_or_default()
         .into_iter()
         .filter_map(|value| serde_json::from_value::<RawStream>(value).ok())
+        .filter(|raw| !raw.file_name().is_some_and(is_packed))
         .filter_map(|raw| source(&raw).map(|source| (raw, source)))
         .map(|(raw, source)| Stream {
             addon: addon.to_owned(),
+            file_name: raw.file_name().map(str::to_owned),
             name: raw.name.unwrap_or_default().trim().to_owned(),
             description: raw.description.unwrap_or_default().trim().to_owned(),
             binge_group: raw
@@ -388,6 +446,7 @@ fn parse_streams(body: &[u8], addon: &str) -> Result<Vec<Stream>, StreamError> {
 /// `Env` mínimo: solo `fetch` hace trabajo real, que es lo único que usa el transporte.
 struct HttpEnv;
 
+/// Cliente HTTP que comparten todas las peticiones.
 fn client() -> Result<&'static Client, EnvError> {
     static CLIENT: OnceLock<Result<Client, String>> = OnceLock::new();
     CLIENT
@@ -402,19 +461,87 @@ fn client() -> Result<&'static Client, EnvError> {
 
 /// Un intento. El `bool` del error indica si vale la pena reintentar.
 fn attempt(request: &Request<()>, timeout: Duration) -> Result<Vec<u8>, (EnvError, bool)> {
-    let response = client()
-        .map_err(|e| (e, false))?
-        .get(request.uri().to_string())
-        .timeout(timeout)
-        .send()
-        .map_err(|e| {
-            let reason = if e.is_timeout() {
-                TIMED_OUT.to_owned()
-            } else {
-                e.without_url().to_string()
-            };
-            (EnvError::Fetch(reason), true)
-        })?;
+    let client = client().map_err(|e| (e, false))?;
+    let response = send(client.get(request.uri().to_string()).timeout(timeout))?;
+    read_body(response)
+}
+
+/// El tamaño entero que declara un `Content-Range` (`bytes 0-65535/1234`).
+fn whole_size(range: &str) -> Option<u64> {
+    range.rsplit_once('/')?.1.trim().parse().ok()
+}
+
+/// Con lo que empieza toda lista HLS.
+const HLS_START: &[u8] = b"#EXTM3U";
+
+/// Cuánto se mira del principio de una fuente.
+const START_BYTES: u64 = 64;
+
+/// Lo que seguro no es video: un comprimido, un programa, un documento o texto, como un error en
+/// JSON o una página (AD-204).
+fn not_video(start: &[u8]) -> bool {
+    let packed: [&[u8]; 5] = [b"PK\x03\x04", b"Rar!", b"7z\xbc\xaf", b"%PDF", b"MZ"];
+    let text = start
+        .iter()
+        .all(|&byte| byte >= b' ' || matches!(byte, b'\t' | b'\n' | b'\r'));
+    text || packed.iter().any(|mark| start.starts_with(mark))
+}
+
+/// Pide el principio de un vídeo y lee solo su primer trozo (HU-122).
+fn first_bytes(url: &str, timeout: Duration) -> Result<SourceProbe, (EnvError, bool)> {
+    let client = client().map_err(|e| (e, false))?;
+    let request = client
+        .get(url)
+        .header(RANGE, "bytes=0-65535")
+        // La del reproductor: hay servidores que rechazan una petición sin ella.
+        .header(USER_AGENT, "libmpv")
+        .timeout(timeout);
+    let response = send(request)?;
+    let kind = response.headers().get(CONTENT_TYPE);
+    if kind.is_some_and(|kind| kind.as_bytes().starts_with(b"text/html")) {
+        let reason = "respondió una página web en lugar de un vídeo";
+        return Err((EnvError::Other(reason.into()), false));
+    }
+    let listed = kind
+        .and_then(|kind| kind.to_str().ok())
+        .is_some_and(|kind| kind.to_ascii_lowercase().contains("mpegurl"));
+    let size = if response.status() == StatusCode::PARTIAL_CONTENT {
+        let range = response.headers().get(CONTENT_RANGE);
+        range.and_then(|range| whole_size(range.to_str().ok()?))
+    } else {
+        response.content_length()
+    };
+    let mut start = Vec::new();
+    match response.take(START_BYTES).read_to_end(&mut start) {
+        Ok(1..) => {
+            let hls = listed || start.starts_with(HLS_START);
+            if !hls && not_video(&start) {
+                let reason = "respondió algo que no es un video";
+                return Err((EnvError::Other(reason.into()), false));
+            }
+            Ok(SourceProbe {
+                size: size.filter(|_| !hls),
+                hls,
+            })
+        }
+        Ok(0) => Err((EnvError::Other("la respuesta está vacía".into()), false)),
+        Err(_) => Err((
+            EnvError::Fetch("se interrumpió la lectura de la respuesta".into()),
+            true,
+        )),
+    }
+}
+
+/// Envía `request` y exige una respuesta correcta.
+fn send(request: RequestBuilder) -> Result<Response, (EnvError, bool)> {
+    let response = request.send().map_err(|e| {
+        let reason = if e.is_timeout() {
+            TIMED_OUT.to_owned()
+        } else {
+            e.without_url().to_string()
+        };
+        (EnvError::Fetch(reason), true)
+    })?;
     let status = response.status();
     if !status.is_success() {
         let reason = format!("estado HTTP {}", status.as_u16());
@@ -424,6 +551,11 @@ fn attempt(request: &Request<()>, timeout: Duration) -> Result<Vec<u8>, (EnvErro
             Err((EnvError::Other(reason), false))
         };
     }
+    Ok(response)
+}
+
+/// El cuerpo de una respuesta, con su límite de tamaño.
+fn read_body(response: Response) -> Result<Vec<u8>, (EnvError, bool)> {
     let too_big = || {
         (
             EnvError::Other("la respuesta supera el límite de tamaño".into()),
@@ -633,6 +765,8 @@ mod tests {
             {"url": "https://127.0.0.1:1/b.mp4", "description": "otra", "behaviorHints": {"videoSize": "mal declarado", "bingeGroup": "x|1080p"}},
             {"url": "file:///C:/secreto.mkv"},
             {"url": "edl://x"},
+            {"url": "http://127.0.0.1:1/c", "behaviorHints": {"filename": "disco.ISO"}},
+            {"infoHash": "0123456789012345678901234567890123456789", "behaviorHints": {"filename": "partes.rar"}},
             {"ytId": "xyz"},
             {"url": 5},
             "no es un objeto"

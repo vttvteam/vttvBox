@@ -2,6 +2,8 @@
 
 use crate::stream_language::language;
 
+/// Idioma de un audio o de unos subtítulos. Separa las variantes del español porque la aplicación
+/// las ofrece por separado.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Language {
     /// Español latino.
@@ -10,7 +12,9 @@ pub enum Language {
     SpanishSpain,
     /// Español sin precisar cuál.
     Spanish,
+    /// Inglés.
     English,
+    /// Japonés.
     Japanese,
     /// Otro, con su código ISO 639-2/T (o el de dos letras, si no está en `KNOWN`);
     /// [`Language::OTHER`] si no se sabe cuál.
@@ -20,7 +24,9 @@ pub enum Language {
 /// Otros idiomas con nombre: ISO 639-1, 639-2/T, 639-2/B y nombre.
 // shortcut: los más habituales como idioma original; el resto se compara por su código tal cual
 // y se muestra como «Otro idioma». Añadir filas cuando haga falta.
-const KNOWN: [(&str, &str, &str, &str); 52] = [
+const KNOWN: [(&str, &str, &str, &str); 54] = [
+    ("sl", "slv", "slv", "Esloveno"),
+    ("nan", "nan", "nan", "Taiwanés"),
     ("ar", "ara", "ara", "Árabe"),
     ("bg", "bul", "bul", "Búlgaro"),
     ("bn", "ben", "ben", "Bengalí"),
@@ -93,8 +99,8 @@ impl Language {
         Self::English,
         Self::Japanese,
     ];
-    /// Los que además admite el audio de un perfil, para «Más idiomas» (CA-66.8).
-    pub const MORE_AUDIO_CHOICES: [Self; 8] = [
+    /// Resto del catálogo de audio del perfil (HU-133).
+    pub const MORE_AUDIO_CHOICES: [Self; 38] = [
         Self::Other(*b"fra"),
         Self::Other(*b"ita"),
         Self::Other(*b"deu"),
@@ -103,9 +109,61 @@ impl Language {
         Self::Other(*b"zho"),
         Self::Other(*b"rus"),
         Self::Other(*b"hin"),
+        Self::Other(*b"nan"),
+        Self::Other(*b"nld"),
+        Self::Other(*b"tel"),
+        Self::Other(*b"tam"),
+        Self::Other(*b"pol"),
+        Self::Other(*b"lit"),
+        Self::Other(*b"lav"),
+        Self::Other(*b"est"),
+        Self::Other(*b"ces"),
+        Self::Other(*b"slk"),
+        Self::Other(*b"slv"),
+        Self::Other(*b"hun"),
+        Self::Other(*b"ron"),
+        Self::Other(*b"bul"),
+        Self::Other(*b"srp"),
+        Self::Other(*b"hrv"),
+        Self::Other(*b"ukr"),
+        Self::Other(*b"ell"),
+        Self::Other(*b"dan"),
+        Self::Other(*b"fin"),
+        Self::Other(*b"swe"),
+        Self::Other(*b"nor"),
+        Self::Other(*b"tur"),
+        Self::Other(*b"ara"),
+        Self::Other(*b"fas"),
+        Self::Other(*b"heb"),
+        Self::Other(*b"vie"),
+        Self::Other(*b"ind"),
+        Self::Other(*b"msa"),
+        Self::Other(*b"tha"),
     ];
     /// Subtítulos que se ofrecen en un perfil.
-    pub const SUBTITLE_CHOICES: [Self; 3] = [Self::SpanishLatam, Self::SpanishSpain, Self::English];
+    pub const SUBTITLE_CHOICES: [Self; 42] = {
+        let mut result = [Self::OTHER; 42];
+        let mut i = 0;
+        while i < result.len() {
+            result[i] = if i < Self::AUDIO_CHOICES.len() {
+                Self::AUDIO_CHOICES[i]
+            } else {
+                Self::MORE_AUDIO_CHOICES[i - Self::AUDIO_CHOICES.len()]
+            };
+            i += 1;
+        }
+        result
+    };
+
+    /// Catálogo común a los dos selectores, con las variantes de español primero.
+    pub fn profile_choices() -> Vec<Self> {
+        let mut choices = Self::SUBTITLE_CHOICES.to_vec();
+        choices[2..].sort_by_key(|language| match language.name() {
+            Some("Árabe") => Some("Arabe"),
+            name => name,
+        });
+        choices
+    }
 
     /// Si el audio de un perfil puede ser este. «Español» no se ofrece: llega de la versión
     /// publicada (AD-108).
@@ -150,6 +208,28 @@ impl Language {
 
     /// Las dos variantes del español, que se eligen por separado (AD-111).
     pub const SPANISH_VARIANTS: [Self; 2] = [Self::SpanishLatam, Self::SpanishSpain];
+
+    /// Las variantes del español que hay en `found`, en su orden.
+    pub fn spanish_variants(found: &[Self]) -> Vec<Self> {
+        let variant = |language: &&Self| Self::SPANISH_VARIANTS.contains(language);
+        found.iter().filter(variant).copied().collect()
+    }
+
+    /// `found` con el español sin precisar cambiado por las variantes `said`, que se saben por otro
+    /// lado. Si `found` ya precisa alguna, queda igual (AD-219).
+    pub fn with_spanish(found: Vec<Self>, said: &[Self]) -> Vec<Self> {
+        if said.is_empty() || !Self::spanish_variants(&found).is_empty() {
+            return found;
+        }
+        let mut precise = Vec::with_capacity(found.len());
+        for language in found {
+            match language {
+                Self::Spanish => precise.extend_from_slice(said),
+                other => precise.push(other),
+            }
+        }
+        precise
+    }
 
     /// Nombre en español; `None` si no se conoce.
     pub fn name(self) -> Option<&'static str> {
@@ -289,7 +369,7 @@ fn packed(code: &str) -> [u8; 3] {
 }
 
 /// Regiones de `es-XX` que cuentan como español latino.
-const AMERICAN_SPANISH: [&str; 21] = [
+pub(crate) const AMERICAN_SPANISH: [&str; 21] = [
     "419", "ar", "bo", "cl", "co", "cr", "cu", "do", "ec", "gt", "hn", "mx", "ni", "pa", "pe",
     "pr", "py", "sv", "us", "uy", "ve",
 ];
@@ -342,6 +422,21 @@ fn words(text: &str) -> impl Iterator<Item = String> {
 #[cfg(test)]
 mod tests {
     use super::Language::{self, *};
+
+    #[test]
+    fn profile_catalog_has_distinct_codes_and_round_trips() {
+        let choices = Language::profile_choices();
+        assert_eq!(choices.len(), 42);
+        for (i, &language) in choices.iter().enumerate() {
+            assert!(!choices[..i].contains(&language));
+            assert!(language.name().is_some());
+            assert_eq!(Language::from_code(language.code()), Some(language));
+            assert_eq!(
+                Language::of_track(Some(language.code()), None),
+                Some(language)
+            );
+        }
+    }
 
     const FRENCH: Language = Other(*b"fra");
 

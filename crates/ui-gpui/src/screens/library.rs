@@ -1,6 +1,7 @@
 //! Pestañas de Biblioteca y acciones del perfil activo.
 
 mod collections;
+mod downloads;
 mod summary;
 
 use super::{catalog::CatalogView, library_history};
@@ -20,6 +21,7 @@ use application::{
 };
 pub(super) use collections::DIALOG as COLLECTION_DIALOG;
 use domain::{Preferences, ProfileId, Title};
+pub(super) use downloads::{DISCARD, WATCH, play_key};
 use gpui::{
     App, Context, Div, FontWeight, Global, Image, ObjectFit, Rems, ScrollHandle, Window,
     accesskit::Role, div, img, prelude::*, px, rems,
@@ -29,12 +31,17 @@ use std::{collections::HashMap, sync::Arc};
 /// Servicio y perfil de la ventana activa, compartidos por la biblioteca y las fichas.
 pub(crate) struct ActiveLibrary(pub Option<LibrarySession>);
 
+/// Lo que las pantallas necesitan del perfil activo.
 pub(crate) struct LibrarySession {
+    /// Perfil activo.
     pub profile: ProfileId,
     /// Audio y subtítulos del perfil (HU-64, HU-60).
     pub preferences: Preferences,
+    /// Favoritos y pendientes.
     pub service: Result<ManageLibrary, String>,
+    /// Colecciones.
     pub collections: Result<ManageCollections, String>,
+    /// Catálogo, para las imágenes de las tarjetas.
     pub catalog: Option<BrowseCatalog>,
     /// Donde se guarda lo que el perfil eligió en «Elegir fuente» (HU-66).
     pub settings: Option<ManageSettings>,
@@ -49,31 +56,90 @@ pub(crate) struct Languages(pub bool);
 impl Global for Languages {}
 
 impl Languages {
+    /// Si se usa todo lo del idioma de audio y subtítulos (HU-61).
     pub(crate) fn on(cx: &App) -> bool {
         cx.try_global::<Self>().is_none_or(|languages| languages.0)
     }
 }
 
+/// Si se ofrece omitir las intros (HU-102).
+pub(crate) struct SkipIntros(pub bool);
+
+impl Global for SkipIntros {}
+
+impl SkipIntros {
+    /// Encendido mientras no se apague.
+    pub(crate) fn on(cx: &App) -> bool {
+        cx.try_global::<Self>().is_none_or(|skip| skip.0)
+    }
+}
+
+/// Si se prueban solas las primeras fuentes al abrir la lista (HU-122).
+pub(crate) struct TestSources(pub bool);
+
+impl Global for TestSources {}
+
+impl TestSources {
+    /// Apagado mientras no se encienda.
+    pub(crate) fn on(cx: &App) -> bool {
+        cx.try_global::<Self>().is_some_and(|test| test.0)
+    }
+}
+
+/// Si las que no cargan van al final de la lista (HU-124).
+pub(crate) struct DiscardSilent(pub bool);
+
+impl Global for DiscardSilent {}
+
+impl DiscardSilent {
+    /// Encendido mientras no se apague.
+    pub(crate) fn on(cx: &App) -> bool {
+        cx.try_global::<Self>().is_none_or(|discard| discard.0)
+    }
+}
+
+/// Cuántas fuentes deben responder al probarlas solas (CA-122.10 y CA-158.1).
+pub(crate) struct TestCount(pub u32);
+
+impl Global for TestCount {}
+
+impl TestCount {
+    /// Las de partida mientras no se elija otra cosa.
+    pub(crate) fn get(cx: &App) -> u32 {
+        cx.try_global::<Self>()
+            .map_or(application::DEFAULT_TEST_COUNT, |count| count.0)
+    }
+}
+
 impl ActiveLibrary {
+    /// Perfil activo y su biblioteca, o el texto que explica por qué no hay.
     pub(crate) fn get(cx: &App) -> Result<(ProfileId, ManageLibrary), String> {
         let session =
             Self::session(cx).ok_or_else(|| "Elige un perfil para guardar títulos.".to_owned())?;
         Ok((session.profile, session.service.clone()?))
     }
 
+    /// Perfil activo y sus colecciones, o el texto que explica por qué no hay.
     pub(crate) fn collections(cx: &App) -> Result<(ProfileId, ManageCollections), String> {
         let session =
             Self::session(cx).ok_or_else(|| "Elige un perfil para guardar títulos.".to_owned())?;
         Ok((session.profile, session.collections.clone()?))
     }
 
+    /// Idiomas del perfil activo; sin preferencia si esa función está apagada.
     pub(crate) fn preferences(cx: &App) -> Preferences {
         Self::session(cx)
             .filter(|_| Languages::on(cx))
-            .map_or_else(Preferences::default, |session| session.preferences)
+            .map_or_else(Preferences::default, |session| session.preferences.clone())
     }
 
-    /// Si no se puede leer, rige el audio del perfil.
+    /// Ajustes del perfil al abrir un vídeo.
+    pub(crate) fn playback_defaults(cx: &App) -> application::PlaybackDefaults {
+        Self::session(cx)
+            .and_then(|s| s.settings.as_ref()?.playback(s.profile).ok())
+            .unwrap_or_default()
+    }
+    /// Pestaña guardada en el perfil activo.
     pub(crate) fn source_prefs(cx: &App) -> SourcePrefs {
         let saved = Self::session(cx).and_then(|session| {
             let settings = session.settings.as_ref()?;
@@ -95,20 +161,55 @@ impl ActiveLibrary {
         }
     }
 
+    /// Rige al instante aunque no se pueda guardar (CA-122.1).
+    pub(crate) fn set_test_sources(on: bool, cx: &mut App) {
+        cx.set_global(TestSources(on));
+        if let Some(settings) = Self::session(cx).and_then(|session| session.settings.as_ref())
+            && let Err(error) = settings.set_test_sources(on)
+        {
+            tracing::warn!(%error, "no se pudo guardar si se prueban las fuentes");
+        }
+    }
+
+    /// Como `set_test_sources`.
+    pub(crate) fn set_discard_silent(on: bool, cx: &mut App) {
+        cx.set_global(DiscardSilent(on));
+        if let Some(settings) = Self::session(cx).and_then(|session| session.settings.as_ref())
+            && let Err(error) = settings.set_discard_silent(on)
+        {
+            tracing::warn!(%error, "no se pudo guardar si se descartan las fuentes");
+        }
+    }
+
+    /// Como `set_test_sources`.
+    pub(crate) fn set_test_count(count: u32, cx: &mut App) {
+        cx.set_global(TestCount(count));
+        if let Some(settings) = Self::session(cx).and_then(|session| session.settings.as_ref())
+            && let Err(error) = settings.set_test_count(count)
+        {
+            tracing::warn!(%error, "no se pudo guardar cuántas fuentes se prueban");
+        }
+    }
+
     fn session(cx: &App) -> Option<&LibrarySession> {
         cx.try_global::<Self>()?.0.as_ref()
     }
 }
 
+/// Listas fijas de la biblioteca.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SavedList {
+    /// Favoritos.
     Favorites,
+    /// Pendientes.
     Watchlist,
 }
 
 impl SavedList {
+    /// Todas, en el orden en que se muestran.
     pub(crate) const ALL: [Self; 2] = [Self::Favorites, Self::Watchlist];
 
+    /// La lista correspondiente de los casos de uso.
     pub(crate) fn kind(self) -> LibraryList {
         match self {
             Self::Favorites => LibraryList::Favorites,
@@ -116,6 +217,7 @@ impl SavedList {
         }
     }
 
+    /// Identificador para el foco y los elementos.
     pub(crate) fn key(self) -> &'static str {
         match self {
             Self::Favorites => "favorites",
@@ -123,6 +225,7 @@ impl SavedList {
         }
     }
 
+    /// Nombre que se muestra.
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Favorites => "Favoritos",
@@ -147,6 +250,7 @@ enum Tab {
     Summary,
     Saved(SavedList),
     Collections,
+    Downloads,
     History,
 }
 
@@ -156,6 +260,7 @@ impl Tab {
             Self::Summary => "summary",
             Self::Saved(list) => list.key(),
             Self::Collections => "collections",
+            Self::Downloads => "downloads",
             Self::History => "history",
         }
     }
@@ -165,6 +270,7 @@ impl Tab {
             Self::Summary => "Resumen",
             Self::Saved(list) => list.label(),
             Self::Collections => "Colecciones",
+            Self::Downloads => "Descargas",
             Self::History => "Historial",
         }
     }
@@ -179,6 +285,7 @@ pub(super) struct Library {
     summary: Option<summary::Summary>,
     summary_scroll: ScrollHandle,
     collections: collections::Collections,
+    downloads: downloads::DownloadsTab,
     posters: HashMap<String, Option<Arc<Image>>>,
     removal: Option<ProgressEntry>,
     remove_error: Option<String>,
@@ -199,6 +306,7 @@ impl Library {
             summary: None,
             summary_scroll: ScrollHandle::new(),
             collections: collections::Collections::default(),
+            downloads: downloads::DownloadsTab::default(),
             posters: HashMap::new(),
             removal: None,
             remove_error: None,
@@ -263,7 +371,7 @@ impl Library {
         self.summary = None;
         self.remove_error = None;
         self.collections.data = None;
-        if matches!(self.tab, Tab::Saved(_) | Tab::Collections) {
+        if matches!(self.tab, Tab::Saved(_) | Tab::Collections | Tab::Downloads) {
             return;
         }
         self.entries = self
@@ -274,7 +382,7 @@ impl Library {
                 match self.tab {
                     Tab::Summary => service.continue_watching(self.profile),
                     Tab::History => service.history(self.profile),
-                    Tab::Saved(_) | Tab::Collections => Ok(Vec::new()),
+                    Tab::Saved(_) | Tab::Collections | Tab::Downloads => Ok(Vec::new()),
                 }
                 .map_err(crate::messages::progress)
             });
@@ -328,7 +436,7 @@ impl Library {
         let tabs = [Tab::Summary]
             .into_iter()
             .chain(SavedList::ALL.map(Tab::Saved))
-            .chain([Tab::Collections, Tab::History])
+            .chain([Tab::Collections, Tab::Downloads, Tab::History])
             .map(|tab| {
                 input::clickable(
                     chip(tab.key(), tab.label().into(), self.tab == tab)
@@ -353,6 +461,7 @@ impl Library {
         }
         let body = match (self.tab, &self.entries) {
             (Tab::Collections, _) => self.render_collections(cx),
+            (Tab::Downloads, _) => self.render_downloads(cx),
             (Tab::Saved(list), _) => self.saved_list(list, open, cx),
             (_, Err(error)) => div().text_color(theme::error()).child(error.clone()),
             (Tab::Summary, Ok(entries)) => {
@@ -393,6 +502,8 @@ impl Library {
             .child(body)
             .children(self.removal.as_ref().map(|entry| self.confirm(entry, cx)))
             .children(self.collection_dialog(cx))
+            .children(self.discard_dialog(cx))
+            .children(self.watch_dialog(cx))
     }
 
     fn saved_list(
@@ -489,9 +600,12 @@ impl Library {
     }
 
     fn cover(&self, url: Option<&str>) -> Div {
-        let image = url
-            .and_then(|url| self.posters.get(url))
-            .and_then(Option::as_ref);
+        let image = url.and_then(|url| self.posters.get(url));
+        Self::framed(image.and_then(Option::as_ref))
+    }
+
+    /// Un póster, o su hueco.
+    fn framed(image: Option<&Arc<Image>>) -> Div {
         div()
             .flex_shrink_0()
             .rounded_md()
@@ -515,6 +629,8 @@ impl Library {
         let chosen = openable(title);
         let card = input::clickable(
             theme::pointer(div().id(("saved-title", index)))
+                .role(Role::Button)
+                .aria_label(title.name.clone())
                 .flex()
                 .items_center()
                 .flex_1()

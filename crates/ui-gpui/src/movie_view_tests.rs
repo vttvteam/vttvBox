@@ -174,6 +174,7 @@ fn stream(source: StreamSource) -> Stream {
         name: "Fuente de prueba".into(),
         description: String::new(),
         size_bytes: None,
+        file_name: None,
         binge_group: None,
         source,
         subtitles: vec![],
@@ -210,6 +211,41 @@ fn without_addons_the_focus_goes_to_the_way_to_add_one(cx: &mut TestAppContext) 
     update_sources(&page, report(vec![]), cx);
     assert!(cx.debug_bounds("sources-empty").is_some());
     focus_is("sources/addons", cx);
+}
+
+/// CA-151.1 a CA-151.3: cada motivo tiene su pantalla y un botón con el foco.
+#[gpui::test]
+fn each_failed_search_says_why_and_offers_one_action(cx: &mut TestAppContext) {
+    use crate::messages;
+    let (page, cx, _) = movie_page(cx);
+    for (message, retryable, screen, action) in [
+        (messages::NO_KEY, false, "sources-no-key", "sources/key"),
+        (messages::TMDB, false, "sources-rejected", "sources/key"),
+        (messages::VAULT, false, "sources-vault", "sources/key"),
+        (messages::OFFLINE, true, "sources-offline", "sources/retry"),
+        (messages::SOURCES, true, "sources-failed", "sources/retry"),
+        (messages::STORE, false, "sources-failed", "sources/close"),
+        (
+            messages::NO_IMDB,
+            false,
+            "sources-unrecognized",
+            "sources/close",
+        ),
+    ] {
+        let message = message.to_owned();
+        // Como en la aplicación: se abre, se busca y el fallo llega.
+        click(sources::TRIGGER, cx);
+        update_sources(&page, StreamsState::Loading, cx);
+        update_sources(&page, StreamsState::Failed { message, retryable }, cx);
+        assert!(cx.debug_bounds(screen).is_some(), "{screen}");
+        focus_is(action, cx);
+        if action == "sources/close" {
+            click("sources/dismiss", cx);
+        } else {
+            click("sources/close", cx);
+        }
+        page.read_with(cx, |page, cx| assert!(!page.movie.read(cx).sources_open));
+    }
 }
 
 #[gpui::test]
@@ -256,16 +292,14 @@ fn loading_empty_and_failed_render_inside_the_modal(cx: &mut TestAppContext) {
     );
     assert!(cx.debug_bounds("sources-error").is_none());
     assert!(cx.debug_bounds("sources-silent").is_none());
-    assert!(cx.debug_bounds("source-seeds-1-0").is_none());
     let mut seeded = torrent_stream();
     seeded.description = "👤 45".into();
     update_sources(&page, ready(vec![seeded]), cx);
-    assert!(cx.debug_bounds("source-seeds-0-0").is_some());
     update_sources(&page, ready(vec![]), cx);
     click("sources/retry", cx);
     cx.run_until_parked();
     // La página de prueba no tiene servicio de fuentes: reintentar vuelve a pedirlas y lo dice.
-    assert!(cx.debug_bounds("sources-error").is_some());
+    assert!(cx.debug_bounds("sources-failed").is_some());
     cx.simulate_keystrokes("escape");
     cx.update(|_, cx| assert_eq!(input::top_dialog(cx), None));
     focus_is(sources::TRIGGER, cx);
@@ -358,15 +392,15 @@ fn clicking_torrent_requests_consent_and_escape_restores_the_row(cx: &mut TestAp
 }
 
 #[gpui::test]
-fn activating_from_the_header_asks_for_the_same_consent(cx: &mut TestAppContext) {
+fn activating_from_the_card_asks_for_the_consent(cx: &mut TestAppContext) {
     let (page, cx, _) = movie_page(cx);
     click(sources::TRIGGER, cx);
     update_sources(&page, ready(vec![torrent_stream()]), cx);
-    click("sources/engine", cx);
+    click("sources/row/0-0", cx);
     cx.update(|_, cx| assert_eq!(input::top_dialog(cx), Some(torrent_panel::DIALOG)));
     cx.simulate_keystrokes("escape");
     cx.update(|_, cx| assert_eq!(input::top_dialog(cx), Some(sources::DIALOG)));
-    focus_is("sources/engine", cx);
+    focus_is("sources/row/0-0", cx);
 }
 
 #[gpui::test]
@@ -389,18 +423,113 @@ fn reopening_sources_starts_the_list_at_the_top(cx: &mut TestAppContext) {
     focus_is("sources/row/0-0", cx);
 }
 
+/// Regresión: tras mover la lista y llegar más fuentes, se podía desplazar hasta un hueco vacío.
 #[gpui::test]
-fn six_sources_fit_without_scrolling_at_1280_by_720(cx: &mut TestAppContext) {
+fn the_list_cannot_be_scrolled_past_its_last_row(cx: &mut TestAppContext) {
+    let (page, cx, _) = movie_page(cx);
+    cx.simulate_keystrokes("enter");
+    update_sources(&page, ready(vec![http(); 20]), cx);
+    let list = cx.debug_bounds("sources-list").unwrap();
+    // Los fotogramas que la lista pide al pintar: las pruebas no tienen bucle.
+    let settle = |cx: &mut VisualTestContext| {
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.simulate_next_frame(cx);
+            });
+        }
+        cx.run_until_parked();
+    };
+    let scroll = |pixels: f32, cx: &mut VisualTestContext| {
+        cx.simulate_event(gpui::ScrollEvent {
+            position: list.center(),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(pixels))),
+            ..Default::default()
+        });
+        settle(cx);
+    };
+    scroll(-200., cx);
+    update_sources(&page, ready(vec![http(); 30]), cx);
+    settle(cx);
+    scroll(-20_000., cx);
+    let last = cx.debug_bounds("source-0-29").unwrap();
+    assert!(last.bottom() > list.top() && last.top() < list.bottom());
+}
+
+/// Fila que lleva el icono de la señalada.
+fn lit(cx: &mut VisualTestContext) -> Option<usize> {
+    let mark = cx.debug_bounds("sources-lit")?.center();
+    (0..9).find(|n| {
+        cx.debug_bounds(format!("source-0-{n}").leak())
+            .is_some_and(|row| row.contains(&mark))
+    })
+}
+
+/// CA-161.1 y CA-161.2: con teclado se señala la enfocada; con ratón, la propuesta aunque el foco
+/// esté en los filtros.
+#[gpui::test]
+fn the_lit_row_is_the_one_enter_plays(cx: &mut TestAppContext) {
+    let (page, cx, _) = movie_page(cx);
+    cx.simulate_keystrokes("enter");
+    update_sources(&page, ready(copies(torrent_stream(), 3)), cx);
+    focus_is("sources/row/0-0", cx);
+    assert_eq!(lit(cx), Some(0));
+    cx.simulate_keystrokes("down");
+    focus_is("sources/row/0-1", cx);
+    assert_eq!(lit(cx), Some(1));
+    cx.simulate_keystrokes("up up");
+    focus_is(sources::FILTERS, cx);
+    assert_eq!(lit(cx), None, "Enter abriría los filtros");
+    // El primer movimiento solo dice dónde estaba el ratón.
+    for x in [1., 2.] {
+        cx.simulate_mouse_move(point(px(x), px(1.)), None, Modifiers::default());
+    }
+    cx.run_until_parked();
+    assert_eq!(lit(cx), Some(0));
+}
+
+/// CA-161.5: con el motor apagado se puede activar sin elegir ninguna fuente.
+#[gpui::test]
+fn the_engine_can_be_turned_on_above_the_table(cx: &mut TestAppContext) {
+    let (page, cx, _) = movie_page(cx);
+    click(sources::TRIGGER, cx);
+    let direct = stream(StreamSource::Url("http://127.0.0.1/a.mkv".into()));
+    update_sources(&page, ready(vec![direct]), cx);
+    assert!(cx.debug_bounds("sources-engine-off").is_none());
+    update_sources(&page, ready(copies(torrent_stream(), 2)), cx);
+    assert!(cx.debug_bounds("sources-engine-off").is_some());
+    click("sources/engine", cx);
+    cx.update(|_, cx| assert_eq!(input::top_dialog(cx), Some(torrent_panel::DIALOG)));
+}
+
+/// CA-161.8: seis filas sin desplazar.
+#[gpui::test]
+fn six_rows_fit_at_1280_by_720(cx: &mut TestAppContext) {
     let (page, cx, _) = movie_page(cx);
     cx.simulate_resize(gpui::size(px(1280.), px(720.)));
     cx.simulate_keystrokes("enter");
-    update_sources(&page, ready(vec![torrent_stream(); 9]), cx);
-    let sixth = cx.debug_bounds("source-0-5").unwrap();
-    let detail = cx.debug_bounds("sources-detail").unwrap();
+    update_sources(&page, ready(copies(torrent_stream(), 9)), cx);
+    // La página de prueba tiene encima su botón: la ventana crece lo que él ocupa.
+    let panel = cx.debug_bounds("sources-panel").unwrap();
+    cx.simulate_resize(gpui::size(px(1280.), px(1440.) - panel.size.height));
+    cx.run_until_parked();
+    assert_eq!(
+        cx.debug_bounds("sources-panel").unwrap().size.height,
+        px(720.)
+    );
+    let list = cx.debug_bounds("sources-list").unwrap();
+    for n in 0..6 {
+        let row = cx.debug_bounds(format!("source-0-{n}").leak()).unwrap();
+        assert!(
+            row.top() >= list.top() && row.bottom() <= list.bottom(),
+            "{n}: {row:?} {list:?}"
+        );
+    }
+    // Queda lista por debajo: su borde se difumina.
+    assert!(cx.debug_bounds("list-more").is_some());
     let panel = cx.debug_bounds("sources-panel").unwrap();
     assert_eq!(panel.size.width, px(520.));
-    assert!(cx.debug_bounds("sources-engine-off").is_some());
-    assert!(sixth.bottom() <= detail.top(), "{sixth:?} {detail:?}");
+    assert!(cx.debug_bounds("sources-lit").is_some());
 }
 
 /// Filas enteras con idioma, en el peor caso: pie del mando y aviso de que ninguna fuente lo
@@ -424,7 +553,7 @@ fn rows_with_a_language(
         cx.run_until_parked();
     }
     cx.simulate_keystrokes("enter");
-    update_sources(&page, ready(vec![torrent_stream(); 9]), cx);
+    update_sources(&page, ready(copies(torrent_stream(), 9)), cx);
     // La página de prueba tiene encima su botón: la ventana crece lo que él ocupa.
     let panel = cx.debug_bounds("sources-panel").unwrap();
     cx.simulate_resize(gpui::size(px(width), px(2. * height) - panel.size.height));
@@ -447,16 +576,16 @@ fn three_sources_fit_on_television_with_a_language(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn four_sources_fit_on_television_with_the_engine_on(cx: &mut TestAppContext) {
+fn three_sources_fit_on_television_with_the_engine_on(cx: &mut TestAppContext) {
     let rows = rows_with_a_language(cx, (1266., 682., 20.), true);
-    assert!(rows >= 4, "{rows}");
+    assert!(rows >= 3, "{rows}");
 }
 
-/// CA-52.3, también con idioma.
+/// CA-147.6, también con idioma y el pie del mando.
 #[gpui::test]
-fn six_sources_fit_on_desktop_with_a_language(cx: &mut TestAppContext) {
+fn five_sources_fit_on_desktop_with_a_language(cx: &mut TestAppContext) {
     let rows = rows_with_a_language(cx, (1280., 720., 16.), false);
-    assert!(rows >= 6, "{rows}");
+    assert!(rows >= 5, "{rows}");
 }
 
 fn torrent_stream() -> Stream {
@@ -686,15 +815,18 @@ mod lookup;
 #[path = "movie_view_check_tests.rs"]
 mod check;
 
-/// Proveedor de una ficha sin recomendaciones propias, como Cinemeta.
-struct Sheet(usize);
+/// Proveedor de una ficha con tantas personas y con recomendaciones de esas portadas.
+struct Sheet(usize, &'static [&'static str]);
 
 impl application::MetadataProvider for Sheet {
     fn list(&self, _: domain::TitleKind) -> Result<Vec<Title>, application::MetadataError> {
         Ok(vec![])
     }
-    fn poster(&self, _: &str) -> Result<Vec<u8>, application::MetadataError> {
-        Err(application::MetadataError::Unavailable("prueba".into()))
+    fn poster(&self, url: &str) -> Result<Vec<u8>, application::MetadataError> {
+        Err(match url {
+            "no-existe" => application::MetadataError::NotFound,
+            _ => application::MetadataError::Unavailable("prueba".into()),
+        })
     }
     fn imdb_id(
         &self,
@@ -708,228 +840,129 @@ impl application::MetadataProvider for Sheet {
         _: domain::TitleKind,
         _: u64,
     ) -> Result<domain::TitleDetails, application::MetadataError> {
-        Ok(sample_details(self.0, 0))
+        let mut details = sample_details(self.0, self.1.len() as u64);
+        for (title, poster) in details.recommendations.iter_mut().zip(self.1) {
+            title.poster = Some((*poster).into());
+        }
+        Ok(details)
     }
     fn episodes(&self, _: u64, _: u16) -> Result<Vec<Episode>, application::MetadataError> {
         Ok(vec![])
     }
 }
 
-/// Dos relacionados con tarjeta completa.
-struct TwoRelated;
+/// Dónde empieza cada parte de la ficha.
+fn tops<const N: usize>(selectors: [&'static str; N], cx: &mut VisualTestContext) -> [f32; N] {
+    selectors.map(|selector| f32::from(cx.debug_bounds(selector).expect(selector).top()))
+}
 
-impl application::RelatedProvider for TwoRelated {
-    fn related(&self, _: &domain::TitleDetails) -> Result<Vec<Title>, application::MetadataError> {
-        let mut titles = sample_details(0, 2).recommendations;
-        for title in &mut titles {
-            title.poster = Some("portada".into());
+/// CA-54.5: los bloques ocupan lo mismo que el contenido, se conozca o no la sinopsis al abrir y
+/// sean cuales sean el alto de la ventana y lo largo del texto.
+#[gpui::test]
+fn nothing_moves_when_the_sheet_arrives(cx: &mut TestAppContext) {
+    let (page, cx, _) = movie_page(cx);
+    let movie = page.read_with(cx, |page, _| page.movie.clone());
+    let long = "palabra ".repeat(200);
+    let medium = "palabra ".repeat(25);
+    let cases = [
+        // La primera se abre conociendo la sinopsis; con la vacía, el sitio queda reservado.
+        (long.as_str(), long.as_str()),
+        (medium.as_str(), medium.as_str()),
+        ("", long.as_str()),
+        ("", "Corta."),
+        ("", ""),
+    ];
+    for (known, arrived) in cases {
+        for height in [500., 1000.] {
+            cx.simulate_resize(gpui::size(px(1280.), px(height)));
+            let catalog = BrowseCatalog::new(Arc::new(Sheet(6, &["portada"])));
+            movie.update(cx, |movie, cx| {
+                movie.detail = Detail::new();
+                let Watch::Movie(title) = &mut movie.watch else {
+                    unreachable!()
+                };
+                title.synopsis = known.into();
+                movie.load_details(catalog, cx);
+                cx.notify();
+            });
+            for _ in 0..2 {
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+            }
+            assert!(cx.debug_bounds("skeleton").is_some());
+            let before = tops(["sheet-title", "sheet-actions", "cast-member-loading"], cx);
+
+            cx.run_until_parked();
+            movie.update(cx, |movie, cx| {
+                let mut details = sample_details(6, 1);
+                details.title.synopsis = arrived.into();
+                if arrived.is_empty() {
+                    details.directors.clear();
+                }
+                movie.set_details_for_test(details);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("skeleton").is_none());
+            let after = tops(["sheet-title", "sheet-actions", "cast-member"], cx);
+            for (before, after) in before.iter().zip(after) {
+                let sizes = (known.len(), arrived.len(), height);
+                assert!(
+                    (before - after).abs() < 1.,
+                    "{sizes:?}: {before} -> {after}"
+                );
+            }
         }
-        Ok(titles)
     }
 }
 
-fn suggesting(cast: usize) -> BrowseCatalog {
-    BrowseCatalog::new(Arc::new(Sheet(cast))).with_related(Arc::new(TwoRelated))
-}
-
+/// CA-47.2: la que no existe sale de la fila; con un fallo pasajero el título se queda.
 #[gpui::test]
-fn related_titles_arrive_after_the_sheet_without_moving_focus_or_content(cx: &mut TestAppContext) {
+fn a_related_title_whose_cover_does_not_exist_leaves_the_row(cx: &mut TestAppContext) {
     let (page, cx, _) = movie_page(cx);
     let movie = page.read_with(cx, |page, _| page.movie.clone());
-    movie.update(cx, |movie, cx| movie.load_details(suggesting(3), cx));
+    let catalog = BrowseCatalog::new(Arc::new(Sheet(0, &["no-existe", "portada"])));
+    movie.update(cx, |movie, cx| movie.load_details(catalog, cx));
     cx.run_until_parked();
-    assert!(painted_section("movie-more", cx));
-    assert_eq!(
-        movie.read_with(cx, |movie, _| movie.detail.more_heading()),
-        "También te puede gustar"
-    );
-    focus_is(sources::TRIGGER, cx);
+    let shown = movie.read_with(cx, |movie, _| {
+        let details = movie.detail.details().unwrap();
+        details
+            .recommendations
+            .iter()
+            .map(|t| t.id)
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(shown, [11]);
 
-    // La persona está en «Volver» cuando llega la lista: ni el foco ni lo pintado se mueven.
-    cx.simulate_keystrokes("up");
-    cx.run_until_parked();
+    // Con el foco en otro de la fila, se queda en él.
     movie.update(cx, |movie, cx| {
-        movie.set_details_for_test(sample_details(3, 0));
+        let mut details = sample_details(0, 3);
+        for title in &mut details.recommendations {
+            title.poster = Some(title.id.to_string());
+        }
+        movie.set_details_for_test(details);
         cx.notify();
     });
     cx.run_until_parked();
-    let cast = cx.debug_bounds("movie-cast");
-    assert!(!painted_section("movie-more", cx));
+    cx.update(|window, cx| input::focus_for_test("movie/more/11", window, cx));
     movie.update(cx, |movie, cx| {
-        let titles = sample_details(0, 2).recommendations;
-        // La de una carga anterior no entra.
-        assert!(
-            !movie
-                .detail
-                .suggest(movie.detail.generation - 1, titles.clone())
-        );
-        assert!(movie.detail.details().unwrap().recommendations.is_empty());
-        assert!(movie.detail.suggest(movie.detail.generation, titles));
+        let gone = application::MetadataError::NotFound;
+        movie.detail.picture_failed("10".into(), &gone);
         cx.notify();
     });
     cx.run_until_parked();
-    assert!(painted_section("movie-more", cx));
-    assert_eq!(cx.debug_bounds("movie-cast"), cast);
-    focus_is("movie/back", cx);
+    assert!(!cx.update(|_, cx| input::is_painted_for_test("movie/more/10", cx)));
+    focus_is("movie/more/11", cx);
 }
 
 #[gpui::test]
-fn a_sheet_without_suggestions_keeps_its_heading_and_has_no_empty_row(cx: &mut TestAppContext) {
+fn a_sheet_without_recommendations_has_no_empty_row(cx: &mut TestAppContext) {
     let (page, cx, _) = movie_page(cx);
     let movie = page.read_with(cx, |page, _| page.movie.clone());
-    let catalog = BrowseCatalog::new(Arc::new(Sheet(1)));
+    let catalog = BrowseCatalog::new(Arc::new(Sheet(1, &[])));
     movie.update(cx, |movie, cx| movie.load_details(catalog, cx));
     cx.run_until_parked();
     assert!(painted_section("movie-cast", cx));
     assert!(!painted_section("movie-more", cx));
-    assert_eq!(
-        movie.read_with(cx, |movie, _| movie.detail.more_heading()),
-        "Más como esta"
-    );
-}
-
-/// Foto para «Actor 0» y para una persona que solo conoce la fuente; `Err` si está caída.
-struct Faces(bool);
-
-impl application::PortraitProvider for Faces {
-    fn performers(
-        &self,
-        _: &str,
-    ) -> Result<Vec<application::Performer>, application::MetadataError> {
-        if !self.0 {
-            return Err(application::MetadataError::Unavailable("prueba".into()));
-        }
-        Ok(["Actor 0", "Otra Persona"]
-            .map(|name| application::Performer {
-                name: name.into(),
-                file: Some(name.into()),
-                prominence: 1,
-            })
-            .into())
-    }
-    fn portraits(
-        &self,
-        files: &[String],
-    ) -> Result<Vec<Option<application::Portrait>>, application::MetadataError> {
-        Ok(files
-            .iter()
-            .map(|file| {
-                Some(application::Portrait {
-                    url: file.clone(),
-                    credit: application::PhotoCredit {
-                        author: "Autora".into(),
-                        license: "CC BY 4.0".into(),
-                        license_url: format!("https://creativecommons.org/{}", file.len()),
-                        source_url: format!("https://commons.wikimedia.org/{}", file.len()),
-                    },
-                })
-            })
-            .collect())
-    }
-    fn photo(&self, _: &str) -> Result<Vec<u8>, application::MetadataError> {
-        Ok(Vec::new())
-    }
-}
-
-fn cast_names(movie: &Entity<MovieView>, cx: &mut VisualTestContext) -> Vec<String> {
-    movie.read_with(cx, |movie, _| {
-        let details = movie.detail.details().unwrap();
-        details.cast.iter().map(|m| m.name.clone()).collect()
-    })
-}
-
-#[gpui::test]
-fn photo_credits_open_and_close_with_keyboard_mouse_and_gamepad(cx: &mut TestAppContext) {
-    use crate::input::gamepad::{Command as Pad, connect_for_test};
-    let (page, cx, _) = movie_page(cx);
-    let movie = page.read_with(cx, |page, _| page.movie.clone());
-    let catalog = suggesting(1).with_portraits(Arc::new(Faces(true)));
-    movie.update(cx, |movie, cx| movie.load_details(catalog, cx));
-    cx.run_until_parked();
-    assert_eq!(cast_names(&movie, cx), ["Actor 0", "Otra Persona"]);
-    assert!(painted_section("movie-more", cx));
-    focus_is(sources::TRIGGER, cx);
-
-    // Teclado: bajar hasta la acción, abrir, abrir la licencia y cerrar con Esc.
-    cx.simulate_keystrokes("down");
-    focus_is("sheet/photo-credits", cx);
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-    focus_is("credits/license/0", cx);
-    cx.simulate_keystrokes("enter");
-    assert_eq!(
-        cx.opened_url().as_deref(),
-        Some("https://creativecommons.org/7")
-    );
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    cx.update(|_, cx| assert_eq!(input::top_dialog(cx), None));
-    focus_is("sheet/photo-credits", cx);
-    assert!(!page.read_with(cx, |page, _| page.went_back));
-
-    // Ratón.
-    click("sheet/photo-credits", cx);
-    cx.run_until_parked();
-    click("credits/source/1", cx);
-    assert_eq!(
-        cx.opened_url().as_deref(),
-        Some("https://commons.wikimedia.org/12")
-    );
-    click("credits/close", cx);
-    cx.run_until_parked();
-    cx.update(|_, cx| assert_eq!(input::top_dialog(cx), None));
-
-    // Mando.
-    let mut send = connect_for_test(cx);
-    cx.update(|window, cx| input::focus_for_test("sheet/photo-credits", window, cx));
-    send(Pad::Activate, cx);
-    cx.run_until_parked();
-    focus_is("credits/license/0", cx);
-    send(Pad::Back, cx);
-    cx.run_until_parked();
-    cx.update(|_, cx| assert_eq!(input::top_dialog(cx), None));
-    focus_is("sheet/photo-credits", cx);
-}
-
-#[gpui::test]
-fn a_failing_photo_source_leaves_the_sheet_as_it_was(cx: &mut TestAppContext) {
-    let (page, cx, _) = movie_page(cx);
-    let movie = page.read_with(cx, |page, _| page.movie.clone());
-    let catalog = suggesting(1).with_portraits(Arc::new(Faces(false)));
-    movie.update(cx, |movie, cx| movie.load_details(catalog, cx));
-    cx.run_until_parked();
-
-    assert_eq!(cast_names(&movie, cx), ["Actor 0"]);
-    assert!(!cx.update(|_, cx| input::is_painted_for_test("sheet/photo-credits", cx)));
-    assert!(painted_section("movie-more", cx));
-    focus_is(sources::TRIGGER, cx);
-}
-
-#[gpui::test]
-fn a_late_cast_is_dropped_and_a_current_one_keeps_the_focus(cx: &mut TestAppContext) {
-    let (page, cx, _) = movie_page(cx);
-    let movie = page.read_with(cx, |page, _| page.movie.clone());
-    movie.update(cx, |movie, cx| {
-        movie.load_details(BrowseCatalog::new(Arc::new(Sheet(1))), cx)
-    });
-    cx.run_until_parked();
-    let photos = suggesting(1)
-        .with_portraits(Arc::new(Faces(true)))
-        .cast_photos(&sample_details(1, 0), 6)
-        .unwrap()
-        .unwrap();
-    let synopsis = cx.debug_bounds("sheet-title");
-    movie.update(cx, |movie, cx| {
-        let generation = movie.detail.generation;
-        assert!(!movie.detail.portray(generation - 1, photos.clone()));
-        assert_eq!(movie.detail.details().unwrap().cast.len(), 1);
-        assert!(movie.detail.portray(generation, photos));
-        cx.notify();
-    });
-    cx.run_until_parked();
-    assert_eq!(cast_names(&movie, cx).len(), 2);
-    assert_eq!(cx.debug_bounds("sheet-title"), synopsis);
-    focus_is(sources::TRIGGER, cx);
 }
 
 /// Sesión de un perfil con idioma de audio (HU-64); se lee al abrir las fuentes.
@@ -938,6 +971,7 @@ fn speaks(language: Option<Language>, cx: &mut VisualTestContext) {
         domain::Preferences {
             audio: language.map(domain::AudioPreference::Language),
             subtitles: None,
+            ..Default::default()
         },
         cx,
     );
@@ -959,7 +993,25 @@ fn prefers(preferences: domain::Preferences, cx: &mut VisualTestContext) {
 fn seeded(description: &str) -> Stream {
     let mut stream = torrent_stream();
     stream.description = description.into();
+    // Cada descripción es un torrent distinto: los iguales se unen.
+    if let StreamSource::Torrent(file) = &mut stream.source {
+        let hash = |sum: u128, byte| sum.wrapping_mul(131).wrapping_add(u128::from(byte));
+        file.info_hash = format!("{:040x}", description.bytes().fold(0, hash));
+    }
     stream
+}
+
+/// `count` fuentes iguales en todo menos en su archivo: las del mismo se unen.
+fn copies(stream: Stream, count: u32) -> Vec<Stream> {
+    (0..count)
+        .map(|index| {
+            let mut copy = stream.clone();
+            if let StreamSource::Torrent(file) = &mut copy.source {
+                file.file_index = Some(index);
+            }
+            copy
+        })
+        .collect()
 }
 
 /// La primera tiene más semillas y es en inglés; la segunda, en latino.
@@ -997,17 +1049,18 @@ fn chosen(page: &Entity<MoviePage>, wanted: &[Language], cx: &mut VisualTestCont
     });
 }
 
-/// Abre los idiomas, pulsa `keys` y vuelve a la lista.
+/// Abre los filtros, pulsa `keys` y aplica.
 fn pick(keys: &[&str], cx: &mut VisualTestContext) {
-    click(sources::OPEN_TABS, cx);
+    click(sources::FILTERS, cx);
     for key in keys {
         click(key, cx);
         focus_is(key, cx);
     }
-    cx.simulate_keystrokes("escape");
-    focus_is(sources::OPEN_TABS, cx);
+    click(APPLY, cx);
+    focus_is(sources::FILTERS, cx);
 }
 
+const APPLY: &str = "sources/filters/apply";
 const LATINO_TAB: &str = "sources/tab/es-419";
 const ALL_TAB: &str = "sources/tab/all";
 const ENGLISH_TAB: &str = "sources/tab/en";
@@ -1018,12 +1071,14 @@ fn choosing_languages_keeps_the_focus_and_the_list_returns_to_the_top(cx: &mut T
     speaks(Some(Language::SpanishLatam), cx);
     click(sources::TRIGGER, cx);
     update_sources(&page, StreamsState::Loading, cx);
-    let strip = cx.debug_bounds("sources-tabs").expect("desde la carga");
+    let strip = cx
+        .debug_bounds("sources-filters-open")
+        .expect("desde la carga");
 
     let mut streams = two_languages();
-    streams.extend(vec![seeded("👤 1"); 20]);
+    streams.extend(copies(seeded("👤 1"), 20));
     update_sources(&page, addons(streams.clone(), vec![]), cx);
-    assert_eq!(cx.debug_bounds("sources-tabs").unwrap(), strip);
+    assert_eq!(cx.debug_bounds("sources-filters-open").unwrap(), strip);
     chosen(&page, &[Language::SpanishLatam], cx);
     // La de latino y, debajo, las que no lo dicen; la de inglés no.
     above("source-0-1", "sources-unknown", cx);
@@ -1031,30 +1086,39 @@ fn choosing_languages_keeps_the_focus_and_the_list_returns_to_the_top(cx: &mut T
     assert!(cx.debug_bounds("source-0-0").is_none());
     focus_is("sources/row/0-1", cx);
 
-    // Arriba lleva a los idiomas y abajo, a la primera fila.
+    // Arriba lleva a los filtros y abajo, a la primera fila.
     cx.simulate_keystrokes("up");
-    focus_is(sources::OPEN_TABS, cx);
+    focus_is(sources::FILTERS, cx);
     cx.simulate_keystrokes("down");
     focus_is("sources/row/0-1", cx);
 
-    // Con el teclado: se marca otro sin quitar el primero, y Esc solo cierra los idiomas.
+    // Con el teclado: se marca otro sin quitar el primero; nada cambia hasta «Aplicar».
     let scroll = page.read_with(cx, |page, cx| page.movie.read(cx).streams_scroll.clone());
     scroll.set_offset(point(px(0.), px(-200.)));
-    cx.update(|window, cx| input::focus_for_test(sources::OPEN_TABS, window, cx));
+    cx.update(|window, cx| input::focus_for_test(sources::FILTERS, window, cx));
     cx.simulate_keystrokes("enter");
     focus_is(LATINO_TAB, cx);
-    above(LATINO_TAB, ALL_TAB, cx);
     above(ALL_TAB, ENGLISH_TAB, cx);
-    cx.simulate_keystrokes("down down enter");
+    cx.simulate_keystrokes("left down enter");
     focus_is(ENGLISH_TAB, cx);
-    cx.simulate_keystrokes("escape");
-    focus_is(sources::OPEN_TABS, cx);
+    chosen(&page, &[Language::SpanishLatam], cx);
+    assert_eq!(scroll.offset(), point(px(0.), px(-200.)));
+    cx.update(|window, cx| input::focus_for_test(APPLY, window, cx));
+    cx.simulate_keystrokes("enter");
+    focus_is(sources::FILTERS, cx);
     chosen(&page, &[Language::SpanishLatam, Language::English], cx);
     assert_eq!(scroll.offset(), point(px(0.), px(0.)));
     above("source-0-0", "source-0-1", cx);
     above("source-0-1", "sources-unknown", cx);
 
-    // Quitar los dos deja todas, y «Todas» quita los que haya.
+    // Esc descarta lo marcado sin aplicar (CA-156.5).
+    click(sources::FILTERS, cx);
+    click(ENGLISH_TAB, cx);
+    cx.simulate_keystrokes("escape");
+    focus_is(sources::FILTERS, cx);
+    chosen(&page, &[Language::SpanishLatam, Language::English], cx);
+
+    // Quitar los dos deja todas, y «Todos» quita los que haya.
     pick(&[LATINO_TAB, ENGLISH_TAB], cx);
     chosen(&page, &[], cx);
     pick(&[ENGLISH_TAB, ALL_TAB], cx);
@@ -1064,18 +1128,30 @@ fn choosing_languages_keeps_the_focus_and_the_list_returns_to_the_top(cx: &mut T
 
     // Otro addon trae un idioma nuevo con los idiomas a la vista: va al final sin mover los
     // demás ni el foco.
-    click(sources::OPEN_TABS, cx);
+    click(sources::FILTERS, cx);
     let places = [LATINO_TAB, ALL_TAB, ENGLISH_TAB].map(|key| cx.debug_bounds(key).unwrap().top());
     let french = vec![seeded("👤 500 French"), seeded("👤 400 French")];
-    update_sources(&page, addons(streams, french), cx);
+    update_sources(&page, addons(streams.clone(), french.clone()), cx);
     focus_is(ALL_TAB, cx);
     assert_eq!(
         [LATINO_TAB, ALL_TAB, ENGLISH_TAB].map(|key| cx.debug_bounds(key).unwrap().top()),
         places
     );
+    above(LATINO_TAB, "sources/tab/fr", cx);
+    // Con más de tres, los demás están en la lista entera (CA-156.3).
+    assert!(cx.debug_bounds("sources-all-languages").is_none());
+    let mut more = french;
+    more.push(seeded("👤 3 German"));
+    update_sources(&page, addons(streams, more), cx);
+    assert!(cx.debug_bounds("sources/tab/de").is_none());
+    click("sources/filters/languages", cx);
+    focus_is(ALL_TAB, cx);
     above(ENGLISH_TAB, "sources/tab/fr", cx);
+    above("sources/tab/fr", "sources/tab/de", cx);
     click("sources/languages-done", cx);
-    focus_is(sources::OPEN_TABS, cx);
+    focus_is("sources/filters/languages", cx);
+    cx.simulate_keystrokes("escape");
+    focus_is(sources::FILTERS, cx);
     above("source-1-0", "source-0-0", cx);
 
     // Mirar los idiomas sin cambiarlos no mueve la lista.
@@ -1092,7 +1168,7 @@ fn languages_chosen_while_loading_keep_the_focus_when_sources_arrive(cx: &mut Te
     update_sources(&page, StreamsState::Loading, cx);
     pick(&[ALL_TAB], cx);
     update_sources(&page, ready(two_languages()), cx);
-    focus_is(sources::OPEN_TABS, cx);
+    focus_is(sources::FILTERS, cx);
     above("source-0-0", "source-0-1", cx);
 }
 
@@ -1101,7 +1177,7 @@ fn languages_chosen_while_loading_keep_the_focus_when_sources_arrive(cx: &mut Te
 fn a_long_list_paints_only_what_is_near_the_view(cx: &mut TestAppContext) {
     let (page, cx, _) = movie_page(cx);
     click(sources::TRIGGER, cx);
-    update_sources(&page, ready(vec![seeded("👤 1"); 300]), cx);
+    update_sources(&page, ready(copies(seeded("👤 1"), 300)), cx);
     let painted = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
             (0..300)
@@ -1143,7 +1219,7 @@ fn without_a_language_all_is_chosen_and_the_order_is_the_classic(cx: &mut TestAp
     focus_is("sources/row/0-0", cx);
     // La fila sí dice lo que declara la fuente (CA-64.4).
     assert!(cx.debug_bounds("source-audio-0-1").is_some());
-    click(sources::OPEN_TABS, cx);
+    click(sources::FILTERS, cx);
     above(ALL_TAB, ENGLISH_TAB, cx);
 }
 
@@ -1156,7 +1232,7 @@ fn plain_spanish_is_offered_as_its_two_variants(cx: &mut TestAppContext) {
     click(sources::TRIGGER, cx);
     update_sources(&page, ready(vec![seeded("👤 9 🇪🇸"), seeded("English")]), cx);
     chosen(&page, &Language::SPANISH_VARIANTS, cx);
-    click(sources::OPEN_TABS, cx);
+    click(sources::FILTERS, cx);
     assert!(cx.debug_bounds(LATINO_TAB).is_some());
     assert!(cx.debug_bounds("sources/tab/es-ES").is_some());
     assert!(cx.debug_bounds("sources/tab/es").is_none());
@@ -1170,10 +1246,14 @@ fn the_other_spanish_goes_before_languages_with_more_sources(cx: &mut TestAppCon
     click(sources::TRIGGER, cx);
     let streams = ["English", "English", "Castellano", "Latino"].map(seeded);
     update_sources(&page, addons(streams.to_vec(), vec![]), cx);
-    click(sources::OPEN_TABS, cx);
-    above(LATINO_TAB, ALL_TAB, cx);
-    above(ALL_TAB, "sources/tab/es-ES", cx);
-    above("sources/tab/es-ES", ENGLISH_TAB, cx);
+    click(sources::FILTERS, cx);
+    // De izquierda a derecha y de arriba abajo.
+    let place = |key: &'static str, cx: &mut VisualTestContext| {
+        let tile = cx.debug_bounds(key).unwrap();
+        (tile.top(), tile.left())
+    };
+    let places = [ALL_TAB, LATINO_TAB, "sources/tab/es-ES", ENGLISH_TAB].map(|key| place(key, cx));
+    assert!(places.is_sorted(), "{places:?}");
 }
 
 /// CA-66.4: la del perfil sale aunque no haya ninguna, y lo dice cuando ya respondieron todos
@@ -1205,7 +1285,10 @@ fn the_profile_tab_shows_with_nothing_and_says_so_once_all_answered(cx: &mut Tes
     assert!(cx.debug_bounds("sources-more").is_none());
     above("sources-no-language", "source-0-2", cx);
     above("sources-unknown", "source-0-2", cx);
-    assert_eq!(cx.debug_bounds("source-0-2").unwrap(), row);
+    // Arriba del todo no hay desplazamiento que compense: la
+    // enfocada se mueve como mucho una fila.
+    let moved = row.top() - cx.debug_bounds("source-0-2").unwrap().top();
+    assert!(moved >= px(0.) && moved <= row.size.height, "{moved:?}");
     focus_is("sources/row/0-2", cx);
 }
 
@@ -1223,6 +1306,7 @@ fn the_chosen_tab_is_remembered_for_each_profile(cx: &mut TestAppContext) {
                 preferences: domain::Preferences {
                     audio: Some(domain::AudioPreference::Language(Language::SpanishLatam)),
                     subtitles: None,
+                    ..Default::default()
                 },
                 service: Err("sin listas".into()),
                 collections: Err("sin colecciones".into()),
@@ -1247,8 +1331,8 @@ fn the_chosen_tab_is_remembered_for_each_profile(cx: &mut TestAppContext) {
     chosen(&page, &[Language::English], cx);
 }
 
-/// CA-66.10: con todo lo que puede decir una fila, en Televisión a 1600 × 900 y 125 % lo único
-/// que se recorta es el nombre del addon. La letra de las pruebas es más ancha que la real.
+/// CA-147.2: con todo lo que puede decir una fila, en Televisión a 1600 × 900 y 125 % cada dato
+/// queda en su columna. La letra de las pruebas es más ancha que la real.
 fn the_fullest_row_fits(cx: &mut TestAppContext, engine_on: bool) {
     let engine = TestEngine(Default::default(), engine_on);
     let (page, cx, _) = movie_page_with(cx, engine);
@@ -1275,21 +1359,17 @@ fn the_fullest_row_fits(cx: &mut TestAppContext, engine_on: bool) {
         url: "http://127.0.0.1/prueba.srt".into(),
         lang: "spa".into(),
     });
-    update_sources(&page, ready(vec![full]), cx);
-    let row = cx.debug_bounds("source-0-0").unwrap();
-    assert_eq!(row.size.height, px(70.));
-    let edge = match cx.debug_bounds("sources/check/0-0") {
-        Some(check) => check.left(),
-        None => row.right(),
-    };
-    assert_eq!(cx.debug_bounds("sources/check/0-0").is_some(), engine_on);
-    let last = if engine_on {
-        "source-subtitles-0-0"
-    } else {
-        "source-torrent-0-0"
-    };
-    let last = cx.debug_bounds(last).unwrap();
-    assert!(last.right() <= edge, "{last:?} {row:?} {edge:?}");
+    update_sources(&page, ready(copies(full, 2)), cx);
+    let row = cx.debug_bounds("source-0-1").unwrap();
+    assert_eq!(row.size.height, px(55.));
+    assert_eq!(cx.debug_bounds("sources/check/0-1").is_some(), engine_on);
+    let audio = cx.debug_bounds("source-audio-0-1").unwrap();
+    let subtitles = cx.debug_bounds("source-subtitles-0-1").unwrap();
+    let size = cx.debug_bounds("source-size-0-1").unwrap();
+    assert!(audio.right() <= subtitles.left(), "{audio:?} {subtitles:?}");
+    assert!(subtitles.right() <= size.left(), "{subtitles:?} {size:?}");
+    assert!(size.right() <= row.right(), "{size:?} {row:?}");
+    assert_eq!(cx.debug_bounds("source-torrent-0-1").is_some(), !engine_on);
 }
 
 #[gpui::test]
@@ -1311,6 +1391,7 @@ fn audio_track(id: u32, lang: &str, selected: bool) -> application::Track {
         external: false,
         forced: false,
         hearing_impaired: false,
+        visual_impaired: false,
     }
 }
 
@@ -1380,7 +1461,7 @@ fn tracks_of<'a>(
     playing(&player, vec![audio_track(1, lang, true)], cx);
     let view = movie.read_with(cx, |movie, _| movie.playback().unwrap().clone());
     frame(&view, &player, cx);
-    cx.simulate_keystrokes("t");
+    cx.simulate_keystrokes("t down enter");
     cx.run_until_parked();
     assert!(cx.debug_bounds("player-tracks-panel").is_some());
     (page, cx, player)
@@ -1389,6 +1470,11 @@ fn tracks_of<'a>(
 /// CA-64.7: la última acción del panel de pistas vuelve a la lista sin salir del título.
 fn choose_another_returns_to_the_list(cx: &mut TestAppContext, from_library: bool) {
     let (page, cx, player) = tracks_of(cx, from_library, "spa");
+    let back = cx.debug_bounds("menu-back").unwrap();
+    let title = cx.debug_bounds("menu-title").unwrap();
+    let source = cx.debug_bounds("player-other-source").unwrap();
+    assert!(back.right() <= title.left());
+    assert!(source.top() > title.bottom());
     click("player/tracks/other", cx);
     cx.run_until_parked();
     let movie = page.read_with(cx, |page, _| page.movie.clone());
@@ -1467,6 +1553,7 @@ fn the_subtitles_of_a_profile_do_not_pass_to_the_next_one(cx: &mut TestAppContex
     let spanish = domain::Preferences {
         audio: Some(domain::AudioPreference::Language(Language::SpanishLatam)),
         subtitles: Some(Language::SpanishLatam),
+        ..Default::default()
     };
     let subtitle = || audio_track(7, "spa", false);
     let chosen = |player: &FakePlayer| {
@@ -1546,6 +1633,41 @@ fn the_last_source_used_comes_first_and_focused(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("source-last-0-0").is_none());
 }
 
+/// CA-159.4: el pie dice qué puede ser un español sin precisar, solo al estar en su fila y salvo
+/// que ya diga que es la última usada.
+#[gpui::test]
+fn the_footer_explains_a_plain_spanish(cx: &mut TestAppContext) {
+    let (page, cx, _) = movie_page(cx);
+    speaks(Some(Language::SpanishLatam), cx);
+    click(sources::TRIGGER, cx);
+    let list = vec![seeded("👤 9 Latino"), seeded("👤 8 Spanish")];
+    update_sources(&page, ready(list.clone()), cx);
+    focus_is("sources/row/0-0", cx);
+    assert!(cx.debug_bounds("source-vague-0-0").is_none());
+    cx.simulate_keystrokes("down");
+    focus_is("sources/row/0-1", cx);
+    let note = cx.debug_bounds("source-vague-0-1").unwrap();
+    let footer = cx.debug_bounds("sources-detail").unwrap();
+    assert!(note.bottom() <= footer.bottom() && note.right() <= footer.right());
+
+    let movie = page.read_with(cx, |page, _| page.movie.clone());
+    let mut plain = list[1].clone();
+    if let StreamSource::Torrent(file) = &mut plain.source {
+        file.info_hash = "b".repeat(40);
+    }
+    // Al abrir se vuelve a leer cuál fue la última: se fija después.
+    cx.simulate_keystrokes("escape enter");
+    movie.update(cx, |movie, _| {
+        movie.last_source = ReadSource::new((0, 0), &plain)
+            .fingerprint()
+            .map(sources::Remembered::Last);
+    });
+    update_sources(&page, ready(vec![list[0].clone(), plain]), cx);
+    focus_is("sources/row/0-1", cx);
+    assert!(cx.debug_bounds("source-last-0-1").is_some());
+    assert!(cx.debug_bounds("source-vague-0-1").is_none());
+}
+
 /// Con un idioma elegido, la última usada sube aunque no diga el suyo; sin semillas se marca, pero
 /// no sube; y si es de otro idioma no sale.
 #[gpui::test]
@@ -1556,9 +1678,11 @@ fn the_last_source_used_respects_the_languages_and_the_dead_torrents(cx: &mut Te
     let movie = page.read_with(cx, |page, _| page.movie.clone());
     for (last, marked, first) in [
         ("👤 5 Sin decir", true, "source-0-1"),
-        ("👤 0 Sin decir", true, "source-0-0"),
+        // Sin semillas no se propone: lo dice el pie al estar en ella (AD-200).
+        ("👤 0 Sin decir", false, "source-0-0"),
         ("👤 5 English", false, "source-0-0"),
     ] {
+        let another = last.ends_with("English");
         let mut last = seeded(last);
         if let StreamSource::Torrent(file) = &mut last.source {
             file.info_hash = "b".repeat(40);
@@ -1577,7 +1701,7 @@ fn the_last_source_used_respects_the_languages_and_the_dead_torrents(cx: &mut Te
         };
         if marked {
             above(first, other, cx);
-        } else {
+        } else if another {
             assert!(cx.debug_bounds(other).is_none());
         }
     }
@@ -1656,4 +1780,144 @@ fn the_next_episode_offers_the_same_pack(cx: &mut TestAppContext) {
     focus_is("sources/row/0-0", cx);
     assert!(cx.debug_bounds("source-last-0-0").is_some());
     assert!(cx.debug_bounds("source-last-0-1").is_none());
+}
+
+/// CA-156.2 y CA-155.1: se marcan varias calidades; lo menor de 720 comparte una y lo que no
+/// dice la suya tiene la propia.
+#[gpui::test]
+fn several_qualities_can_be_chosen(cx: &mut TestAppContext) {
+    let (page, cx, _) = movie_page(cx);
+    click(sources::TRIGGER, cx);
+    let found = ["👤 9 1080p", "👤 8 480p", "👤 7 360p", "👤 6"].map(seeded);
+    update_sources(&page, ready(found.into()), cx);
+    click(sources::FILTERS, cx);
+    let painted = |lines, cx: &mut VisualTestContext| {
+        cx.debug_bounds(sources::quality_key(lines).leak())
+            .is_some()
+    };
+    assert!(painted(1080, cx) && painted(480, cx) && painted(0, cx));
+    assert!(!painted(360, cx));
+    focus_is(&sources::quality_key(1080), cx);
+    let quality = |lines| -> &'static str { sources::quality_key(lines).leak() };
+    click(quality(480), cx);
+    // Hasta aplicar, la lista sigue entera.
+    cx.simulate_keystrokes("escape");
+    assert!(cx.debug_bounds("source-0-0").is_some());
+    pick(&[quality(480)], cx);
+    assert!(cx.debug_bounds("source-0-0").is_none());
+    assert!(cx.debug_bounds("source-0-1").is_some());
+    assert!(cx.debug_bounds("source-0-2").is_some());
+    assert!(cx.debug_bounds("source-0-3").is_none());
+    pick(&[quality(0)], cx);
+    assert!(cx.debug_bounds("source-0-3").is_some());
+    assert!(cx.debug_bounds("source-0-0").is_none());
+}
+
+/// CA-156.4: por semillas o por tamaño en los dos sentidos, con lo que no lo dice al final.
+#[gpui::test]
+fn sources_can_be_ordered_by_seeds_or_size(cx: &mut TestAppContext) {
+    let (page, cx, _) = movie_page(cx);
+    click(sources::TRIGGER, cx);
+    let found = [
+        "👤 5 💾 9 GB",
+        "👤 90 💾 1 GB",
+        "👤 40 💾 4 GB",
+        "Sin datos",
+    ];
+    update_sources(&page, ready(found.map(seeded).into()), cx);
+    // De arriba abajo; la primera es la propuesta.
+    let order = |cx: &mut VisualTestContext| {
+        let mut rows: Vec<_> = (0..4)
+            .map(|n| {
+                let row = cx.debug_bounds(format!("source-0-{n}").leak()).unwrap();
+                (row.top(), n)
+            })
+            .collect();
+        rows.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        rows.into_iter().map(|(_, n)| n).collect::<Vec<_>>()
+    };
+    let classic = order(cx);
+    assert!(cx.debug_bounds("source-column-seeds-0-0").is_none());
+    pick(&["sources/filters/order/seeds"], cx);
+    assert_eq!(order(cx), [1, 2, 0, 3]);
+    assert!(cx.debug_bounds("source-column-seeds-0-0").is_some());
+    click(sources::FILTERS, cx);
+    click(sources::order_key(sources::Order::FewestSeeds), cx);
+    click(APPLY, cx);
+    assert_eq!(order(cx), [0, 2, 1, 3]);
+    pick(&["sources/filters/order/size"], cx);
+    assert_eq!(order(cx), [0, 2, 1, 3]);
+    assert!(cx.debug_bounds("source-column-seeds-0-0").is_none());
+    click(sources::FILTERS, cx);
+    click(sources::order_key(sources::Order::Smallest), cx);
+    click(APPLY, cx);
+    assert_eq!(order(cx), [1, 2, 0, 3]);
+    pick(&[sources::order_key(sources::Order::Default)], cx);
+    assert_eq!(order(cx), classic);
+}
+
+/// CA-156.1 y AD-210: hay una etiqueta por cada cosa puesta y su ✕ la quita al momento.
+#[gpui::test]
+fn a_chip_removes_its_filter(cx: &mut TestAppContext) {
+    let (page, cx, _) = movie_page(cx);
+    speaks(Some(Language::SpanishLatam), cx);
+    click(sources::TRIGGER, cx);
+    let streams = vec![seeded("👤 9 1080p Latino"), seeded("👤 8 720p English")];
+    update_sources(&page, ready(streams), cx);
+    let shown =
+        |cx: &mut VisualTestContext, selector: &'static str| cx.debug_bounds(selector).is_some();
+    // Solo el idioma del perfil está puesto.
+    assert!(shown(cx, "sources-tabs"));
+    assert!(!shown(cx, "sources-chip-quality"));
+    assert!(!shown(cx, "sources-chip-order"));
+
+    let saved = |cx: &mut VisualTestContext| cx.update(|_, cx| ActiveLibrary::source_prefs(cx).tab);
+    let before = saved(cx);
+    click("sources/filters/chip/languages", cx);
+    focus_is(sources::FILTERS, cx);
+    chosen(&page, &[], cx);
+    assert!(!shown(cx, "sources-tabs"));
+    assert!(shown(cx, "source-0-1"));
+    assert_eq!(saved(cx), before);
+
+    pick(
+        &[
+            sources::quality_key(1080).leak(),
+            "sources/filters/order/size",
+        ],
+        cx,
+    );
+    assert!(!shown(cx, "source-0-1"));
+    click("sources/filters/chip/quality", cx);
+    assert!(shown(cx, "source-0-1"));
+    click("sources/filters/chip/order", cx);
+    assert!(!shown(cx, "sources-chip-order"));
+}
+
+/// CA-156.6, CA-156.7 y AD-208: quitar los filtros o ver todas no borra los idiomas guardados.
+#[gpui::test]
+fn removing_the_filters_keeps_the_saved_languages(cx: &mut TestAppContext) {
+    let (page, cx, _) = movie_page(cx);
+    speaks(Some(Language::SpanishLatam), cx);
+    click(sources::TRIGGER, cx);
+    update_sources(&page, ready(two_languages()), cx);
+    pick(&[ENGLISH_TAB], cx);
+    let both = [Language::SpanishLatam, Language::English];
+    let saved = |cx: &mut VisualTestContext| cx.update(|_, cx| ActiveLibrary::source_prefs(cx).tab);
+    let before = saved(cx);
+    chosen(&page, &both, cx);
+    pick(&["sources/filters/clear"], cx);
+    chosen(&page, &[], cx);
+    assert_eq!(saved(cx), before);
+
+    // Solo hay de inglés y se pide latino: se dice y se ofrece ver todas.
+    update_sources(&page, ready(vec![seeded("👤 9 English")]), cx);
+    pick(&[LATINO_TAB], cx);
+    assert!(cx.debug_bounds("sources-nothing-matches").is_some());
+    assert!(cx.debug_bounds("source-0-0").is_none());
+    let before = saved(cx);
+    click("sources/filters/show-all", cx);
+    assert!(cx.debug_bounds("source-0-0").is_some());
+    chosen(&page, &[], cx);
+    assert_eq!(saved(cx), before);
 }

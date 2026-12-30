@@ -122,6 +122,8 @@ fn used(dir: &Path) -> u64 {
         .flatten()
         .flatten()
         .filter_map(|e| std::fs::metadata(e.path()).ok())
+        // Una carpeta mide 0 en Windows y más que eso en Linux: solo cuentan los archivos.
+        .filter(std::fs::Metadata::is_file)
         .map(|m| m.len())
         .sum()
 }
@@ -621,7 +623,7 @@ fn a_prepared_file_holds_the_torrent_without_a_reading_and_reads_well_later() {
 
 // Comprobación de pistas (HU-65, AD-106).
 
-use crate::tracks::fixtures;
+use infra_media::fixtures;
 use std::sync::Barrier;
 
 fn noise(len: u64) -> Vec<u8> {
@@ -710,7 +712,14 @@ fn a_probe_asks_only_for_the_pieces_it_reads() {
         assert_eq!(session.with_torrents(|torrents| torrents.count()), 0);
         // Por el puerto, lo mismo.
         let again = local.engine.tracks(&local.wanted, &AtomicBool::new(false));
-        assert_eq!(again, Ok(tracks));
+        assert_eq!(again.as_ref(), Ok(&tracks));
+        // Probar la conexión da lo mismo, y solo lee las pistas si se piden (HU-122).
+        let idle = AtomicBool::new(false);
+        let answer = local.engine.answers(&local.wanted, true, &idle).unwrap();
+        let size = std::fs::metadata(&local.video).unwrap().len();
+        assert_eq!((answer.1, answer.2), (size, Some(tracks)));
+        let answer = local.engine.answers(&local.wanted, false, &idle).unwrap();
+        assert_eq!(answer.2, None);
         local.finish();
     }
 }
@@ -725,6 +734,28 @@ fn the_bytes_received_by_an_open_torrent_are_reported() {
     check(&mut *player, &mut original, 0, MIB);
     assert!(local.engine.received(&local.wanted).unwrap() >= MIB);
     drop(player);
+    local.finish();
+}
+
+#[test]
+fn menu_limits_are_independent_and_restored_when_the_source_closes() {
+    let _guard = watchdog(Duration::from_secs(120));
+    let local = Local::new("limites", 4 * MIB, 64 * 1024, DEFAULT_CACHE_LIMIT);
+    let player = local.engine.open(&local.wanted).unwrap();
+    let second = local.engine.open(&local.wanted).unwrap();
+    let monitor = second.transfer().unwrap();
+    let control = player.transfer().unwrap();
+    let initial = control.snapshot().limits;
+    control.limit(false, std::num::NonZeroU32::new(2_000_000));
+    control.limit(true, std::num::NonZeroU32::new(500_000));
+    assert_eq!(control.snapshot().limits, [Some(2_000_000), Some(500_000)]);
+    control.limit(true, None);
+    assert_eq!(control.snapshot().limits, [Some(2_000_000), None]);
+    drop(control);
+    drop(player);
+    assert_eq!(monitor.snapshot().limits, initial);
+    drop(monitor);
+    drop(second);
     local.finish();
 }
 
@@ -839,6 +870,11 @@ fn a_probe_of_a_silent_torrent_ends_on_cancel_shutdown_or_deadline() {
     assert_eq!(engine.tracks(&wanted, &idle), Err(TorrentError::NotFound));
     let took = start.elapsed();
     println!("plazo agotado en {took:?}");
+    // Sin nadie que dé el contenido, la prueba de conexión no agota su plazo largo.
+    let start = Instant::now();
+    let silent_answer = engine.answers(&wanted, true, &idle);
+    assert_eq!(silent_answer, Err(TorrentError::NotFound));
+    assert!(start.elapsed() >= ANSWER_LISTING && start.elapsed() < ANSWER_TIMEOUT);
     assert!(
         took >= PROBE_TIMEOUT && took < Duration::from_secs(15),
         "{took:?}"
@@ -897,4 +933,41 @@ fn free_torrents_list_their_tracks() {
     }
     engine.turn_off();
     remove_dir(&work);
+}
+
+/// CA-141.8, CA-141.12, CA-141.13 y CA-141.14: solo el vídeo llega a su archivo, continuar repara
+/// lo que falte y apagar el motor no lo borra.
+#[test]
+fn a_download_writes_only_the_video_and_resumes_by_checking_it() {
+    let _guard = watchdog(Duration::from_secs(120));
+    let local = Local::with("descarga", 64 * 1024, DEFAULT_CACHE_LIMIT, |video| {
+        write_random(video, 4 * MIB + 1234, 5);
+        write_random(&video.with_file_name("anuncio.txt"), 100_000, 7);
+    });
+    let original = std::fs::read(&local.video).unwrap();
+    let films = local.work.join("films");
+    std::fs::create_dir_all(&films).unwrap();
+    let to = films.join("film.part");
+    let download = || {
+        let progress = Progress::new(0, None, |_, _| {});
+        let result = local.engine.download(&local.wanted, &to, &progress);
+        (result, progress.received(), progress.size())
+    };
+    let size = original.len() as u64;
+    assert_eq!(download(), (Ok(()), size, Some(size)));
+    assert!(std::fs::read(&to).unwrap() == original);
+
+    // Un trozo perdido, como tras un cierre a medias.
+    let mut file = std::fs::OpenOptions::new().write(true).open(&to).unwrap();
+    file.seek(io::SeekFrom::Start(2 * MIB)).unwrap();
+    file.write_all(&[0; 200_000]).unwrap();
+    drop(file);
+    assert_eq!(download(), (Ok(()), size, Some(size)));
+    assert!(std::fs::read(&to).unwrap() == original);
+
+    assert_eq!(std::fs::read_dir(&films).unwrap().count(), 1);
+    local.engine.turn_off();
+    assert_eq!(download().0, Err(DownloadError::EngineOff));
+    assert!(std::fs::read(&to).unwrap() == original);
+    local.finish();
 }

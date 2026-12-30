@@ -22,14 +22,20 @@ Los controles se esconden mientras miras. Elige audio y subtítulos sin salir de
 
 <p><img src="docs/readme/reproductor.webp" width="100%" alt="Reproductor de vttvBox con un tráiler de Sintel en pausa y los controles debajo."></p>
 
+En las series puedes omitir la intro y pasar al siguiente episodio sin volver a la ficha.
+
 ¿La ves desde el sofá? El modo Televisión agranda todo, y puedes moverte con las flechas del teclado o con un mando.
+
+## Menos tiempo buscando fuente
+
+Filtra las fuentes por idioma. Si lo activas, vttvBox prueba las primeras, pone delante las más rápidas y aparta las que no cargan. Tú decides si esas van al final de toda la lista o detrás de las probadas.
 
 ## Cada quien con lo suyo
 
 <img src="assets/icons/mango/amor/redondo/192.png" width="52" align="left" alt="">
-Tu historial no se mezcla con el de tu hermano. Cada perfil guarda su idioma, sus favoritos y sus colecciones. No hay cuentas: escribes un nombre y entras.<br clear="left"><br>
+Tu historial no se mezcla con el de tu hermano. Caben hasta 10 perfiles, y cada uno guarda su idioma, sus favoritos y sus colecciones. No hay cuentas: escribes un nombre y entras.<br clear="left"><br>
 
-<p><img src="docs/readme/perfiles.webp" width="100%" alt="Selector de perfiles con Ana, Leo e Invitados, cada uno con un avatar de cuadros de colores."></p>
+<p><img src="docs/readme/perfiles.webp" width="100%" alt="Selector de perfiles con Ana, Leo e Invitados, cada uno con un avatar animado de color y forma propios."></p>
 
 ## Lo que no hace
 
@@ -38,7 +44,7 @@ vttvBox pone la pantalla. Lo que se ve en ella lo eliges tú.<br clear="left"><b
 
 - **No trae películas.** Muestra un catálogo, pero para reproducir hacen falta fuentes, y esas vienen de los addons que instales.
 - **No recomienda addons.** No incluye ninguno que entregue contenido, ni listas ni enlaces para encontrarlos.
-- **No enciende los torrents.** El motor viene apagado, te pide permiso y vuelve a apagarse al cerrar la aplicación.
+- **No enciende los torrents.** El motor viene apagado y te pide permiso para activarse. Se apaga al cerrar la aplicación, salvo que elijas mantenerlo siempre activo.
 - **No tiene anuncios ni registro.** Tampoco un servidor propio que guarde lo que ves. Sí consulta [otros servicios](#para-quien-programa), por ejemplo para traer pósteres y subtítulos.
 
 Los addons son de terceros, no están asociados a este proyecto y pueden ser peligrosos: instala solo los que conozcas, bajo tu responsabilidad. Úsalos únicamente con contenido para el que tengas autorización, como las películas libres de las capturas.
@@ -50,10 +56,10 @@ vttvBox es la versión 0.1.0 y aún no hay instalador. Lo publicaremos aquí cua
 | Plataforma     | Situación                                                                     |
 | -------------- | ----------------------------------------------------------------------------- |
 | Windows x86_64 | Objetivo principal.                                                           |
-| Linux x86_64   | La compilación descarga libmpv, pero el funcionamiento no se ha verificado.   |
-| macOS          | Sin verificar. libmpv se debe instalar a mano.                                |
+| Linux x86_64   | Funciona en una distribución basada en Arch con Wayland. Sin mando.            |
+| macOS          | Sin soporte. Si quieres encargarte, [mira cómo](CONTRIBUTING.md).             |
 
-El mando funciona en las pruebas automáticas, pero falta probarlo con más modelos reales. Si algo falla, [cuéntalo en un issue](https://github.com/Abrahamqb/vttvBox/issues).
+El mando solo funciona en Windows, y falta probarlo con más modelos reales. La interfaz está en español. Varias funciones siguen en verificación; el detalle está en [Calidad](docs/04-calidad.md). Si algo falla, [cuéntalo en un issue](https://github.com/vttvteam/vttvBox/issues).
 
 ## Para quien programa
 
@@ -73,6 +79,7 @@ Rust de principio a fin: interfaz nativa con GPUI, video con libmpv y el protoco
 | M | Silenciar |
 | T | Elegir audio y subtítulos |
 | P y N | Episodio anterior y siguiente |
+| I | Abrir o cerrar el monitor de recursos, si está activado |
 
 </details>
 
@@ -82,17 +89,26 @@ Rust de principio a fin: interfaz nativa con GPUI, video con libmpv y el protoco
 Necesitas:
 
 - Git.
-- [Rust](https://rustup.rs) estable, con soporte para la edición 2024.
+- [Rust](https://rustup.rs) con `rustup`, que instala solo la versión fijada en `rust-toolchain.toml` (1.100.0).
 - En Windows: Visual Studio Build Tools con la carga de trabajo "Desarrollo para el escritorio con C++" y el Windows SDK.
 - `curl` y `tar`, incluidos en Windows 10 o posterior.
+- Una clave de API de TMDB propia. El repositorio no incluye ninguna; se pide gratis, para uso no comercial, en [themoviedb.org](https://www.themoviedb.org/settings/api).
 
 En Linux se necesitan además las bibliotecas de desarrollo que exige GPUI. No se ha verificado una lista para este proyecto.
 
 ```sh
-git clone https://github.com/Abrahamqb/vttvBox.git
+git clone https://github.com/vttvteam/vttvBox.git
 cd vttvBox
+cp .env.example .env
+```
+
+Escribe tu clave en `.env`, que Git ignora, como valor de `TMDB_API_KEY`. Después compila:
+
+```sh
 cargo build --release
 ```
+
+La clave queda integrada en el ejecutable y quien lo reciba puede extraerla. Sin clave también compila, pero el catálogo no carga hasta poner una en **Configuración → Catálogo**.
 
 El ejecutable queda en `target/release/vttvbox.exe` (Windows) o `target/release/vttvbox` (Linux). Para compilar y abrir en un solo paso:
 
@@ -109,7 +125,7 @@ Para copiar la aplicación a otra carpeta, el ejecutable y la biblioteca (`libmp
 <details>
 <summary><b>Configuración y datos guardados</b></summary>
 
-El catálogo funciona sin configurar nada, con los textos en inglés. Para verlos en español, agrega una clave gratuita de TMDB en **Configuración → Catálogo**. Opcionalmente se puede copiar `.env.example` a `.env`, que no se versiona.
+La versión publicada trae una clave de TMDB y el catálogo funciona sin configurar nada. Se puede usar una propia en **Configuración → Catálogo**. Si compilas la aplicación, necesitas una clave propia: mira «Compilar y mover la aplicación».
 
 | Variable | Uso |
 | --- | --- |
@@ -125,6 +141,8 @@ Los datos de la aplicación se guardan en una base SQLite:
 | Linux | `$XDG_DATA_HOME/vttvBox/vttvbox.db` o `~/.local/share/vttvBox/vttvbox.db` |
 | macOS | `~/Library/Application Support/vttvBox/vttvbox.db` |
 
+Las imágenes y el vídeo temporal van a la misma carpeta en Windows, a `$XDG_CACHE_HOME/vttvBox` o `~/.cache/vttvBox` en Linux y a `~/Library/Caches/vttvBox` en macOS. En **Configuración → Almacenamiento** se puede elegir otra carpeta para ellos, o activar el modo portable, que guarda todo en `vttvBox-datos`, junto a la aplicación.
+
 </details>
 
 <details>
@@ -134,10 +152,9 @@ La aplicación necesita conexión a internet.
 
 | Servicio | Uso | Cuándo se usa |
 | --- | --- | --- |
-| Cinemeta (`v3-cinemeta.strem.io` y sus servidores de imágenes) | Catálogo, metadatos y carátulas | Por defecto. No requiere clave. |
-| TMDB (`api.themoviedb.org`, `image.tmdb.org`) | Catálogo y metadatos alternativos | Solo si el usuario lo activa con su propia clave. |
-| Wikidata y Wikimedia Commons | Fotografías del reparto, con su licencia y fuente | Al mostrar el reparto. |
+| TMDB (`api.themoviedb.org`, `image.tmdb.org`) | Catálogo, metadatos y carátulas | Siempre. Admite una clave propia. |
 | OpenSubtitles v3 (`opensubtitles-v3.strem.io`) | Subtítulos de respaldo | Encendido por defecto. |
+| [TheIntroDB](https://theintrodb.org) (`api.theintrodb.org`) | Tiempos para omitir intros y avisar del siguiente episodio al empezar los créditos | Al reproducir. Encendido por defecto; se apaga en Configuración. |
 | Addons instalados por el usuario | Fuentes de vídeo y subtítulos | Solo los que el usuario añada. |
 | Red BitTorrent | Reproducción de fuentes torrent | Solo si el usuario activa el motor. |
 | GitHub (`flow-vid/flowvid-libmpv-desktop`) | Descarga de libmpv | Solo al compilar, si la biblioteca falta. |
@@ -154,14 +171,15 @@ crates/
   domain/           Entidades puras, sin entrada ni salida
   application/      Casos de uso y puertos (traits)
   infra-addons/     Protocolo de addons, sobre stremio-core
-  infra-meta/       Metadatos: Cinemeta, TMDB y Wikimedia
+  infra-media/      Lector de las pistas de un MKV o un MP4
+  infra-meta/       Metadatos: TMDB y TheIntroDB
   infra-player/     Reproductor, con libmpv
   infra-store/      Persistencia en SQLite
   infra-streaming/  Motor de torrents, sobre librqbit
   ui-gpui/          Interfaz GPUI y raíz de composición (binario vttvbox)
 docs/               Contexto, alcance, requisitos, arquitectura, calidad y decisiones
 experiments/        Pruebas desechables, fuera del producto
-vendor/             Copia parcheada de librqbit (ver vendor/README.md)
+vendor/             Copias parcheadas de librqbit y gpui_renderer_d3d11 (ver vendor/README.md)
 ```
 
 </details>
@@ -173,8 +191,9 @@ Comprobaciones que ejecuta la integración continua:
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo doc --locked --workspace --no-deps --document-private-items
+cargo test --locked --workspace
 cargo deny check advisories bans sources
 cargo audit
 ```
@@ -192,16 +211,25 @@ Solo existen las ramas `develop` y `main`. El trabajo se hace en `develop` y lle
 - [Alcance](docs/01-alcance.md)
 - [Requisitos](docs/02-requisitos.md)
 - [Arquitectura](docs/03-arquitectura.md)
-- [Calidad](docs/04-calidad.md)
 - [Features y decisiones](docs/features/)
 - [Criterios verificados y pendientes](docs/04-calidad.md)
 
 </details>
 
+## Licencia
+
+vttvBox usa la licencia [PolyForm Noncommercial 1.0.0](LICENSE.md). Puedes usar, modificar y compartir el código, también en un fork, siempre que no sea con fines comerciales. Manda el texto de la licencia, no este resumen.
+
+Quien comparta el código debe conservar esta línea:
+
+    Required Notice: Copyright vttvteam (https://github.com/vttvteam/vttvBox)
+
+Las partes de terceros conservan su propia licencia: `vendor/librqbit` ([Apache 2.0](vendor/LICENSE-APACHE-2.0), © Igor Katson), `vendor/gpui_renderer_d3d11` ([Apache 2.0](vendor/gpui_renderer_d3d11/LICENSE-APACHE)), la letra, los iconos y los avatares ([crates/ui-gpui/assets](crates/ui-gpui/assets/)) y las dependencias.
+
 ## Créditos
 
 Las películas de las capturas son proyectos abiertos de [Blender Studio](https://studio.blender.org/films/): *Sintel*, *Charge*, *Spring*, *Cosmos Laundromat*, *Tears of Steel*, *Sprite Fright*, *Big Buck Bunny* y *Elephants Dream*. © Blender Foundation, con licencia [Creative Commons Atribución 4.0](https://creativecommons.org/licenses/by/4.0/deed.es).
 
-This product uses the TMDB API but is not endorsed or certified by TMDB. La letra es [Inter](https://rsms.me/inter/) (SIL OFL 1.1) y los iconos son de [Hugeicons](https://hugeicons.com) (MIT).
+This product uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB. La letra es [Inter](https://rsms.me/inter/) (SIL OFL 1.1) y los iconos son de [Hugeicons](https://hugeicons.com) (MIT).
 
 Los términos de uso, la política de retiro de contenido y el contacto correspondiente están pendientes y son obligatorios antes de cualquier distribución pública.
