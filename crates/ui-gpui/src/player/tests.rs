@@ -17,7 +17,7 @@ pub(crate) enum Call {
     Subtitle(Option<u32>),
     /// Idioma y título.
     AddSubtitle(Option<String>, Option<String>),
-    StartAt(f64),
+    LoadAt(String, f64),
     Stop,
 }
 
@@ -68,18 +68,16 @@ impl Player for FakePlayer {
         self.preferred.lock().unwrap().push((language, calls));
     }
 
-    fn load(&self, _: &str) -> Result<(), PlayerError> {
-        self.record(Call::Load);
-        self.info.lock().unwrap().state = PlaybackState::Loading;
-        Ok(())
+    fn load_at(&self, url: &str, at: Option<f64>) -> Result<u64, PlayerError> {
+        self.record(at.map_or(Call::Load, |at| Call::LoadAt(url.to_owned(), at)));
+        let mut info = self.info.lock().unwrap();
+        info.load_id += 1;
+        info.state = PlaybackState::Loading;
+        Ok(info.load_id)
     }
 
-    fn load_source(&self, _: Box<dyn MediaSource>) -> Result<(), PlayerError> {
-        self.load("")
-    }
-
-    fn start_next_at(&self, secs: f64) {
-        self.record(Call::StartAt(secs));
+    fn load_source_at(&self, _: Box<dyn MediaSource>, at: Option<f64>) -> Result<u64, PlayerError> {
+        self.load_at("", at)
     }
 
     fn add_subtitle(&self, subtitle: ExternalSubtitle) {
@@ -1691,4 +1689,19 @@ fn the_resource_monitor_leaves_the_controls_and_notices_clear(cx: &mut TestAppCo
         let card = px(960. - (EDGE + card.width) * rem);
         assert!(panel.right() <= card, "{mode:?}: {panel:?} {card:?}");
     }
+}
+
+#[gpui::test]
+fn an_empty_subtitle_menu_keeps_off_and_style_available(cx: &mut TestAppContext) {
+    let (_, player, cx) = open_with_subtitles(cx, LATINO);
+    have(&player, Vec::new(), cx);
+    cx.simulate_keystrokes("t");
+    let at = cx.update(|_, cx| input::center_for_test("player/menu/Subtítulos", cx));
+    cx.simulate_click(at, Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        assert!(input::is_painted_for_test("player/sub/off", cx));
+        assert!(input::is_painted_for_test("player/menu/Estilo", cx));
+        assert!(!input::is_painted_for_test("player/menu/Más idiomas", cx));
+    });
 }

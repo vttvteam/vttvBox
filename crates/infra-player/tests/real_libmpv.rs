@@ -321,20 +321,22 @@ fn the_next_load_starts_where_asked_and_only_that_one() {
     let path = std::env::var("VTTVBOX_TEST_MEDIA_FILE").unwrap();
     let player = MpvPlayer::open_default().unwrap();
     let open = || Box::new(FileSource(std::fs::File::open(&path).unwrap()));
-    player.start_next_at(10.0);
-    player.load_source(open()).unwrap();
+    let first_id = player.load_source_at(open(), Some(10.)).unwrap();
     let playing = |i: &PlaybackInfo| {
         i.state == PlaybackState::Playing && i.position_secs.is_some_and(|at| at > 0.0)
     };
-    let first = wait_for(&player, "empieza en 10 s", playing);
+    let first = wait_for(&player, "empieza en 10 s", |i| {
+        i.load_id == first_id && playing(i)
+    });
     assert!(
         (first.position_secs.unwrap() - 10.0).abs() <= 2.0,
         "{first:?}"
     );
-    player.load_source(open()).unwrap();
-    // Hasta la primera lectura del medio nuevo, la posición aún es la del anterior.
+    assert!(player.load_at("archivo inválido", Some(80.)).is_err());
+    let second_id = player.load_source_at(open(), None).unwrap();
+    assert_ne!(first_id, second_id);
     wait_for(&player, "desde el principio", |i| {
-        playing(i) && i.position_secs.is_some_and(|at| at < 5.0)
+        i.load_id == second_id && playing(i) && i.position_secs.is_some_and(|at| at < 5.0)
     });
     player.stop();
 }

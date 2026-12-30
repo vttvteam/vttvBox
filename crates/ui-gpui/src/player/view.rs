@@ -60,9 +60,9 @@ pub(crate) enum PlayerAction {
     /// Pasar a la fuente de ese idioma del menú Audio (HU-190).
     Dub(usize),
     /// La fuente a la que se cambiaba no respondió.
-    ChangeFailed,
+    ChangeFailed(u64),
     /// El cambio de fuente terminó.
-    Changed,
+    Changed(u64),
     /// Ya se sabe cuántos segundos dura el medio (HU-101).
     Measured(f64),
     /// Ya se conocen las pistas de audio del medio (CA-65.6).
@@ -147,13 +147,17 @@ pub(crate) struct PlayerView {
     /// Último estado que dio el reproductor.
     pub(crate) info: PlaybackInfo,
     pub(super) progress: Option<PlaybackProgress>,
-    waiting_for_source: bool,
+    pub(super) waiting_for_source: bool,
     /// Los idiomas que ofrecen otras fuentes ya encontradas (HU-190).
     pub(super) dubs: Vec<Dub>,
     /// El idioma original del título.
     pub(super) original: Option<domain::Language>,
     /// Se está pasando a otra fuente.
-    pub(super) changing: Option<Changing>,
+    pub(crate) changing: Option<Changing>,
+    /// Pista elegida expresamente en el medio actual.
+    pub(crate) manual_audio: Option<u32>,
+    /// Idioma único que declara la fuente actual, si lo hay.
+    pub(crate) source_language: Option<domain::Language>,
     /// Los menús van en el panel lateral de Televisión (CA-190.5).
     pub(crate) television: bool,
     /// Ya llegó el primer fotograma del medio en curso.
@@ -291,6 +295,8 @@ impl PlayerView {
             dubs: Vec::new(),
             original: None,
             changing: None,
+            manual_audio: None,
+            source_language: None,
             television: false,
             started: false,
             timing: None,
@@ -491,7 +497,6 @@ impl PlayerView {
             self.settle_change(None, cx);
             return;
         }
-        self.note_opened();
         let mut info = self.player.info();
         if info.state == PlaybackState::Ended {
             // El backend libera el medio; la barra conserva la duración del que terminó.
@@ -504,6 +509,7 @@ impl PlayerView {
         if self.settle_change(Some(&info), cx) {
             return;
         }
+        self.note_opened();
         if info.duration_secs.is_some() && self.received.is_some() {
             self.info.duration_secs = info.duration_secs;
             let limit = self.seek_limit();
@@ -584,6 +590,14 @@ impl PlayerView {
     pub(crate) fn prefer_tracks(&mut self, preferences: TrackPreferences) {
         self.subtitles = preferences.select(&[]).1;
         self.track_preferences = preferences;
+    }
+
+    /// Muestra el error y las salidas cuando tampoco abre la fuente anterior.
+    pub(crate) fn change_failed(&mut self, message: String, cx: &mut Context<Self>) {
+        self.player.stop();
+        self.waiting_for_source = true;
+        self.info.state = PlaybackState::Failed(String::new());
+        self.set_message(Some(message), cx);
     }
 
     pub(super) fn subtitle_languages(&self) -> Vec<domain::Language> {
@@ -686,12 +700,15 @@ impl PlayerView {
         }
         self.waiting_for_source = false;
         self.info = self.player.info();
-        if let Some(progress) = &mut self.progress {
+        if self.changing.is_none()
+            && let Some(progress) = &mut self.progress
+        {
             progress.restart(cx.background_executor().now());
         }
         self.message = None;
         self.notices.clear();
         self.audio_settled = false;
+        self.manual_audio = None;
         self.subtitles = self.track_preferences.select(&[]).1;
         self.auto_subtitles = AutoSubtitles::default();
         self.lacks_language = false;
@@ -753,12 +770,7 @@ impl PlayerView {
                 self.set_message(None, cx);
             }
             Err(message) => {
-                let failed = PlaybackInfo {
-                    state: PlaybackState::Failed(String::new()),
-                    ..PlaybackInfo::default()
-                };
-                self.waiting_for_source = false;
-                if self.settle_change(Some(&failed), cx) {
+                if self.fail_change(cx) {
                     return;
                 }
                 self.waiting_for_source = true;
@@ -866,7 +878,8 @@ impl PlayerView {
     /// Guarda la última posición.
     pub(crate) fn finish_progress(&mut self) {
         if let Some(progress) = &mut self.progress {
-            let info = (!self.waiting_for_source).then(|| self.player.info());
+            let info =
+                (!self.waiting_for_source && self.changing.is_none()).then(|| self.player.info());
             progress.finish(info.as_ref());
         }
     }
@@ -1113,6 +1126,7 @@ impl PlayerView {
 
     pub(super) fn pick_audio(&mut self, id: u32, cx: &mut Context<Self>) {
         self.audio_settled = true;
+        self.manual_audio = Some(id);
         self.player.select_audio(id);
         tracks::mark_selected(&mut self.info.audio_tracks, Some(id));
         cx.notify();

@@ -147,14 +147,18 @@ pub fn default_library_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(LIBRARY_FILE))
 }
 
+/// Medio que se entrega a mpv.
+enum Input {
+    /// Dirección HTTP o HTTPS.
+    Url(String),
+    /// Medio leído en el proceso.
+    Source(Box<dyn MediaSource>),
+}
+
 /// Órdenes que la interfaz manda al hilo de mpv.
 enum Command {
     /// Reproduce una dirección.
-    Load(String),
-    /// Medio leído dentro del proceso (AD-34).
-    LoadSource(Box<dyn MediaSource>),
-    /// La siguiente carga empieza en ese segundo (HU-190).
-    StartAt(f64),
+    Load(u64, Input, Option<f64>),
     /// Añade un subtítulo sin mostrarlo.
     AddSubtitle(ExternalSubtitle),
     /// Cambia el idioma de audio de los medios siguientes.
@@ -360,24 +364,31 @@ fn check_url(url: &str) -> Result<(), PlayerError> {
 
 impl MpvPlayer {
     /// Borra lo que se mostraba del medio anterior y manda cargar el nuevo.
-    fn start_loading(&self, command: Command) {
+    fn start_loading(&self, input: Input, at: Option<f64>) -> Result<u64, PlayerError> {
+        if at.is_some_and(|secs| !secs.is_finite() || secs < 0.) {
+            return Err(PlayerError::Rejected("posición inicial inválida".into()));
+        }
         self.shared.apply_defaults.store(true, Ordering::Release);
         *lock(&self.shared.menu) = Default::default();
-        *lock(&self.shared.transfer) = match &command {
-            Command::LoadSource(s) => s.transfer(),
-            _ => None,
+        *lock(&self.shared.transfer) = match &input {
+            Input::Source(source) => source.transfer(),
+            Input::Url(_) => None,
         };
         *lock(&self.shared.frame) = None;
-        {
+        let mut id = 0;
+        self.shared.send(|signal| {
             let mut info = lock(&self.shared.info);
-            info.state = PlaybackState::Loading;
-            info.audio_tracks.clear();
-            info.subtitle_tracks.clear();
-            info.subtitle_shown = false;
-            info.buffering = None;
-            info.loaded_at = None;
-        }
-        self.shared.send(|s| s.commands.push_back(command));
+            id = info.load_id.wrapping_add(1);
+            *info = PlaybackInfo {
+                load_id: id,
+                state: PlaybackState::Loading,
+                volume_percent: info.volume_percent,
+                muted: info.muted,
+                ..PlaybackInfo::default()
+            };
+            signal.commands.push_back(Command::Load(id, input, at));
+        });
+        Ok(id)
     }
 }
 
@@ -385,15 +396,17 @@ impl Player for MpvPlayer {
     fn defaults(&self, prefs: application::PlaybackDefaults) {
         *lock(&self.shared.defaults) = prefs;
     }
-    fn load(&self, url: &str) -> Result<(), PlayerError> {
+    fn load_at(&self, url: &str, at: Option<f64>) -> Result<u64, PlayerError> {
         check_url(url)?;
-        self.start_loading(Command::Load(url.to_owned()));
-        Ok(())
+        self.start_loading(Input::Url(url.to_owned()), at)
     }
 
-    fn load_source(&self, source: Box<dyn MediaSource>) -> Result<(), PlayerError> {
-        self.start_loading(Command::LoadSource(source));
-        Ok(())
+    fn load_source_at(
+        &self,
+        source: Box<dyn MediaSource>,
+        at: Option<f64>,
+    ) -> Result<u64, PlayerError> {
+        self.start_loading(Input::Source(source), at)
     }
 
     fn prefer_audio(&self, language: Option<Language>) {
@@ -407,13 +420,6 @@ impl Player for MpvPlayer {
     fn prefer_tracks(&self, preferences: TrackPreferences) {
         self.shared
             .send(|s| s.commands.push_back(Command::PreferTracks(preferences)));
-    }
-
-    fn start_next_at(&self, secs: f64) {
-        if secs.is_finite() && secs >= 0.0 {
-            self.shared
-                .send(|s| s.commands.push_back(Command::StartAt(secs)));
-        }
     }
 
     fn add_subtitle(&self, subtitle: ExternalSubtitle) {
@@ -710,9 +716,7 @@ fn run(
     // Las prioridades de la siguiente carga no modifican la que ya empezó.
     let mut preferred = TrackPreferences::default();
     let mut opening = TrackPreferences::default();
-    // Dónde empieza la siguiente carga, y si mpv aún tiene puesto el de la última.
-    let mut start = None;
-    let mut started_at = false;
+    let mut active = None;
     loop {
         let (commands, render, events) = {
             let mut signal = lock(&shared.signal);
@@ -739,7 +743,6 @@ fn run(
                     return;
                 }
                 Command::PreferTracks(preferences) => preferred = preferences,
-                Command::StartAt(secs) => start = Some(secs),
                 Command::Resize => {
                     // mpv sigue por su cuenta el tamaño de una ventana.
                     if surface.as_ref().is_some_and(|s| s.window.is_none()) {
@@ -747,7 +750,7 @@ fn run(
                     }
                 }
                 command => {
-                    let opens = matches!(command, Command::Load(_) | Command::LoadSource(_));
+                    let opens = matches!(command, Command::Load(..));
                     if opens {
                         opening = preferred.clone();
                     }
@@ -766,26 +769,22 @@ fn run(
                     if let (Command::Stop, Some(surface)) = (&command, &mut surface) {
                         surface.release(&core);
                     }
-                    // Después de `prepare`: la vía compatible estrena núcleo.
-                    if opens {
-                        let at: Option<f64> = start.take();
-                        started_at = at.is_some();
-                        let at = at.map_or_else(|| "none".to_owned(), |secs| secs.to_string());
-                        warn_control_error(core.set_property("start", &at));
-                    } else if matches!(command, Command::Stop) {
-                        start = None;
+                    match command {
+                        Command::Load(id, input, at) => {
+                            active = open(&core, &shared, &mut subtitles, id, input, at);
+                        }
+                        Command::Stop => {
+                            active = None;
+                            apply(&core, &shared, command, &mut subtitles);
+                        }
+                        _ => apply(&core, &shared, command, &mut subtitles),
                     }
-                    apply(&core, &shared, command, &mut subtitles);
                 }
             }
         }
         if events {
-            let seen = drain_events(&core, &shared, &opening);
+            let seen = drain_events(&core, &shared, &opening, active.as_mut());
             if seen.loaded {
-                // Cambiar de calidad vuelve a abrir el medio: no debe saltar atrás.
-                if std::mem::take(&mut started_at) {
-                    warn_control_error(core.set_property("start", "none"));
-                }
                 subtitles.media_loaded(&core);
                 if shared.apply_defaults.swap(false, Ordering::AcqRel) {
                     use application::Adjustment::*;
@@ -866,7 +865,7 @@ fn run(
         }
         if refresh_now || last_poll.elapsed() >= POLL {
             last_poll = Instant::now();
-            refresh_info(&core, &shared);
+            refresh_info(&core, &shared, active.as_ref());
         }
     }
 }
@@ -874,14 +873,6 @@ fn run(
 /// Ejecuta una orden en el hilo de mpv.
 fn apply(core: &Core, shared: &Shared, command: Command, subtitles: &mut SubtitleQueue) {
     let result = match command {
-        Command::Load(url) => {
-            shared.pending.clear();
-            load(core, subtitles, &url)
-        }
-        Command::LoadSource(source) => {
-            let url = shared.pending.put(source);
-            load(core, subtitles, &url)
-        }
         Command::SelectAudio(id) => core.set_property("aid", &id.to_string()),
         Command::SelectSubtitle(id) => core.set_property(
             "sid",
@@ -953,7 +944,7 @@ fn apply(core: &Core, shared: &Shared, command: Command, subtitles: &mut Subtitl
             core.command(&["stop"])
         }
         // El hilo atiende estas antes de llegar aquí.
-        Command::PreferTracks(_) | Command::StartAt(_) | Command::Resize | Command::Quit => Ok(()),
+        Command::PreferTracks(_) | Command::Load(..) | Command::Resize | Command::Quit => Ok(()),
     };
     if let Err(why) = result {
         tracing::warn!(%why, "mpv rechazó una orden");
@@ -969,7 +960,12 @@ fn warn_control_error(result: Result<(), String>) {
 }
 
 /// Abre `url` con los ajustes de un medio nuevo.
-fn load(core: &Core, subtitles: &mut SubtitleQueue, url: &str) -> Result<(), String> {
+fn load(
+    core: &Core,
+    subtitles: &mut SubtitleQueue,
+    url: &str,
+    at: Option<f64>,
+) -> Result<(), String> {
     subtitles.reset();
     // Cada medio empieza reproduciendo, con la pista de audio que toque y sin subtítulos.
     for (name, value) in [
@@ -983,7 +979,11 @@ fn load(core: &Core, subtitles: &mut SubtitleQueue, url: &str) -> Result<(), Str
             tracing::warn!(%why, name, "no se pudo restablecer el ajuste para la carga");
         }
     }
-    core.command(&["loadfile", url, "replace"])
+    if let Some(at) = at {
+        core.command(&["loadfile", url, "replace", "-1", &format!("start={at}")])
+    } else {
+        core.command(&["loadfile", url, "replace"])
+    }
 }
 
 /// Con el medio abierto y antes de que mpv lea datos, aplica las prioridades del perfil.
@@ -1006,6 +1006,62 @@ fn start_in(core: &Core, preferred: &TrackPreferences) {
     }
 }
 
+/// Identidad local y entrada de la cola de mpv de la carga pedida.
+struct Load {
+    /// Generación publicada en el puerto.
+    id: u64,
+    /// Identificador de la entrada en mpv.
+    entry: i64,
+    /// Ya se recibió el inicio de esta entrada.
+    started: bool,
+    /// Ya se recibió la apertura de esta entrada.
+    loaded: bool,
+}
+
+/// Abre el medio y asocia la generación a la entrada insertada.
+fn open(
+    core: &Core,
+    shared: &Shared,
+    subtitles: &mut SubtitleQueue,
+    id: u64,
+    input: Input,
+    at: Option<f64>,
+) -> Option<Load> {
+    let url = match input {
+        Input::Url(url) => {
+            shared.pending.clear();
+            url
+        }
+        Input::Source(source) => shared.pending.put(source),
+    };
+    let result = load(core, subtitles, &url, at).and_then(|()| {
+        core.property("playlist/0/id")
+            .and_then(|id| id.parse().ok())
+            .ok_or_else(|| "mpv no identificó la entrada cargada".to_owned())
+    });
+    match result {
+        Ok(entry) => Some(Load {
+            id,
+            entry,
+            started: false,
+            loaded: false,
+        }),
+        Err(why) => {
+            tracing::warn!(%why, "mpv rechazó la carga");
+            if let Some(mut info) = current_info(shared, id) {
+                info.state = PlaybackState::Failed(why);
+            }
+            None
+        }
+    }
+}
+
+/// Solo deja actualizar la muestra si la carga sigue vigente.
+fn current_info(shared: &Shared, id: u64) -> Option<std::sync::MutexGuard<'_, PlaybackInfo>> {
+    let info = lock(&shared.info);
+    (info.load_id == id && info.state != PlaybackState::Idle).then_some(info)
+}
+
 /// Lo que pasó al vaciar la cola de eventos.
 #[derive(Default)]
 struct Seen {
@@ -1016,48 +1072,95 @@ struct Seen {
 }
 
 /// Vacía la cola de eventos.
-fn drain_events(core: &Core, shared: &Shared, preferred: &TrackPreferences) -> Seen {
+fn drain_events(
+    core: &Core,
+    shared: &Shared,
+    preferred: &TrackPreferences,
+    mut active: Option<&mut Load>,
+) -> Seen {
     let mut seen = Seen::default();
     loop {
-        match core.next_event() {
+        let event = core.next_event();
+        let load = active.as_deref_mut();
+        match event {
             Event::None | Event::Shutdown => return seen,
-            // mpv espera la respuesta para seguir cargando: se le da siempre.
-            Event::Opened(id) => {
-                if preferred.first_audio().is_some() || preferred.wants_subtitles() {
+            Event::Started(entry) => {
+                if let Some(load) = load {
+                    load.started = entry == load.entry;
+                }
+            }
+            Event::Opened(hook) => {
+                if load.is_some_and(|load| load.started)
+                    && (preferred.first_audio().is_some() || preferred.wants_subtitles())
+                {
                     start_in(core, preferred);
                 }
-                core.resume_load(id);
+                core.resume_load(hook);
             }
             Event::FileLoaded => {
-                seen.loaded = true;
-                publish_loaded(shared, |name| core.property(name));
+                if let Some(load) = load.filter(|load| load.started) {
+                    load.loaded = true;
+                    seen.loaded = publish_sample(shared, load.id, true, |name| core.property(name));
+                }
             }
-            Event::Shown => seen.shown = true,
-            Event::Ended => shared.set_state(PlaybackState::Ended),
-            Event::Failed(why) => {
-                tracing::warn!(%why, "mpv no pudo reproducir el medio");
-                shared.set_state(PlaybackState::Failed(why));
+            Event::Shown => seen.shown |= load.is_some_and(|load| load.loaded && load.started),
+            Event::Ended(entry) | Event::Failed(entry, _) => {
+                if let Some(load) = load {
+                    let state = match event {
+                        Event::Failed(_, why) => PlaybackState::Failed(why),
+                        _ => PlaybackState::Ended,
+                    };
+                    if finish_load(load, shared, entry, state) {
+                        seen = Seen::default();
+                    }
+                }
             }
             Event::Other => {}
         }
     }
 }
 
-/// El medio ya se abrió: publica el estado y las pistas a la vez. La lista leída durante la
-/// carga puede estar a medias, y la interfaz decide el aviso de idioma con la primera que ve
-/// con el medio listo.
-fn publish_loaded(shared: &Shared, get: impl Fn(&str) -> Option<String>) {
-    let paused = get("pause").as_deref() == Some("yes");
-    let (audio_tracks, subtitle_tracks) = read_tracks(get);
-    let mut info = lock(&shared.info);
-    info.audio_tracks = audio_tracks;
-    info.subtitle_tracks = subtitle_tracks;
-    info.loaded_at = Some(Instant::now());
-    info.state = if paused {
-        PlaybackState::Paused
-    } else {
-        PlaybackState::Playing
+/// Publica el fin solo para la entrada vigente, incluso si falló antes de abrirse.
+fn finish_load(load: &mut Load, shared: &Shared, entry: i64, state: PlaybackState) -> bool {
+    if load.entry != entry {
+        return false;
+    }
+    load.loaded = false;
+    load.started = false;
+    if let Some(mut info) = current_info(shared, load.id) {
+        if let PlaybackState::Failed(why) = &state {
+            tracing::warn!(%why, "mpv no pudo reproducir el medio");
+        }
+        info.state = state;
+    }
+    true
+}
+
+#[test]
+fn replacing_a_load_ignores_the_previous_end_failure_and_sample() {
+    let shared = Shared::default();
+    *lock(&shared.info) = PlaybackInfo {
+        load_id: 2,
+        state: PlaybackState::Loading,
+        ..Default::default()
     };
+    let mut active = Load {
+        id: 2,
+        entry: 9,
+        started: false,
+        loaded: false,
+    };
+    assert!(!finish_load(&mut active, &shared, 8, PlaybackState::Ended));
+    assert!(!finish_load(
+        &mut active,
+        &shared,
+        8,
+        PlaybackState::Failed("anterior".into())
+    ));
+    assert!(!publish_sample(&shared, 1, true, |_| Some("0".into())));
+    assert_eq!(lock(&shared.info).state, PlaybackState::Loading);
+    assert!(finish_load(&mut active, &shared, 9, PlaybackState::Ended));
+    assert_eq!(lock(&shared.info).state, PlaybackState::Ended);
 }
 
 /// Subtítulos externos del medio actual. mpv solo los acepta con el medio ya cargado, así
@@ -1144,22 +1247,53 @@ fn draw(core: &Core, shared: &Shared) {
 }
 
 /// Lee de mpv la posición, el volumen y las pistas para la interfaz.
-fn refresh_info(core: &Core, shared: &Shared) {
-    let number = |name| core.property(name).and_then(|v| v.parse::<f64>().ok());
+fn refresh_info(core: &Core, shared: &Shared, active: Option<&Load>) {
+    if let Some(load) = active.filter(|load| load.loaded && load.started) {
+        publish_sample(shared, load.id, false, |name| core.property(name));
+    } else if let Some(volume) = core.property("volume").and_then(|value| value.parse().ok()) {
+        let mut info = lock(&shared.info);
+        info.volume_percent = Some(volume);
+        info.muted = core.property("mute").as_deref() == Some("yes");
+    }
+}
+
+/// Publica posición, pistas y estado en una sola muestra de la carga.
+fn publish_sample(
+    shared: &Shared,
+    id: u64,
+    loaded: bool,
+    get: impl Fn(&str) -> Option<String>,
+) -> bool {
+    let number = |name| get(name).and_then(|v| v.parse::<f64>().ok());
     let position = number("time-pos");
     let duration = number("duration");
     let volume = number("volume");
-    let muted = core.property("mute").as_deref() == Some("yes");
-    let audio = core.property("current-ao").map(|output| AudioInfo {
+    let muted = get("mute").as_deref() == Some("yes");
+    let audio = get("current-ao").map(|output| AudioInfo {
         output,
         clock_secs: number("audio-pts"),
     });
-    let (audio_tracks, subtitle_tracks) = read_tracks(|name| core.property(name));
+    let (audio_tracks, subtitle_tracks) = read_tracks(&get);
     // Los subtítulos de imagen no dan texto.
-    let text = core.property("sub-text");
+    let text = get("sub-text");
     let shown = text.is_some_and(|text| !text.trim().is_empty());
-    let waiting = buffering(|name| core.property(name));
-    let mut info = lock(&shared.info);
+    let waiting = if get("seeking").as_deref() == Some("yes") {
+        Some(0)
+    } else {
+        buffering(&get)
+    };
+    let paused = get("pause").as_deref() == Some("yes");
+    let Some(mut info) = current_info(shared, id) else {
+        return false;
+    };
+    if loaded {
+        info.loaded_at = Some(Instant::now());
+        info.state = if paused {
+            PlaybackState::Paused
+        } else {
+            PlaybackState::Playing
+        };
+    }
     info.buffering = waiting;
     info.position_secs = position;
     info.duration_secs = duration;
@@ -1169,6 +1303,7 @@ fn refresh_info(core: &Core, shared: &Shared) {
     info.audio_tracks = audio_tracks;
     info.subtitle_tracks = subtitle_tracks;
     info.subtitle_shown |= shown;
+    true
 }
 
 #[test]
@@ -1480,7 +1615,8 @@ mod tests {
     fn a_loaded_medium_is_never_shown_with_the_partial_track_list_of_its_load() {
         let shared = Shared::default();
         lock(&shared.info).audio_tracks = vec![track(1, Some("eng"), None, true, false)];
-        publish_loaded(&shared, fake_property);
+        lock(&shared.info).state = PlaybackState::Loading;
+        assert!(publish_sample(&shared, 0, true, fake_property));
         let info = lock(&shared.info).clone();
         assert_eq!(info.state, PlaybackState::Playing);
         let (audio, subtitles) = read_tracks(fake_property);

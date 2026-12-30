@@ -2123,12 +2123,26 @@ fn audio_menu(
     &mut VisualTestContext,
     Arc<FakePlayer>,
 ) {
+    audio_menu_with_track(cx, streams, Language::English, audio_track(1, "eng", true))
+}
+
+fn audio_menu_with_track(
+    cx: &mut TestAppContext,
+    streams: Vec<Stream>,
+    language: Language,
+    track: application::Track,
+) -> (
+    Entity<MoviePage>,
+    Entity<PlayerView>,
+    &mut VisualTestContext,
+    Arc<FakePlayer>,
+) {
     let (page, cx, player) = movie_page(cx);
-    speaks(Some(Language::English), cx);
+    speaks(Some(language), cx);
     click(sources::TRIGGER, cx);
     update_sources(&page, ready(streams), cx);
     cx.simulate_keystrokes("enter");
-    playing(&player, vec![audio_track(1, "eng", true)], cx);
+    playing(&player, vec![track], cx);
     let movie = page.read_with(cx, |page, _| page.movie.clone());
     let view = movie.read_with(cx, |movie, _| movie.playback().unwrap().clone());
     frame(&view, &player, cx);
@@ -2181,7 +2195,7 @@ fn choosing_a_dub_loads_that_source_at_the_same_minute(cx: &mut TestAppContext) 
     cx.run_until_parked();
     assert_eq!(
         *player.calls.lock().unwrap(),
-        [Call::StartAt(20.), Call::Load]
+        [Call::LoadAt("http://127.0.0.1/18.mp4".into(), 20.)]
     );
     assert_eq!(
         player.preferred.lock().unwrap().last().unwrap().0,
@@ -2190,7 +2204,39 @@ fn choosing_a_dub_loads_that_source_at_the_same_minute(cx: &mut TestAppContext) 
     assert!(cx.debug_bounds("player-changing").is_some());
     assert!(cx.debug_bounds("player-tracks-panel").is_none());
     assert!(!view.read_with(cx, |view, _| view.loading()));
+    let id = player.info.lock().unwrap().load_id;
+    let tick = |cx: &mut VisualTestContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(200));
+        cx.run_until_parked();
+    };
+    {
+        let mut info = player.info.lock().unwrap();
+        info.load_id = id - 1;
+        info.state = PlaybackState::Ended;
+    }
+    tick(cx);
+    assert!(cx.debug_bounds("player-changing").is_some());
+    {
+        let mut info = player.info.lock().unwrap();
+        info.load_id = id;
+        info.position_secs = Some(0.);
+    }
     playing(&player, vec![audio_track(1, "es-419", true)], cx);
+    assert!(cx.debug_bounds("player-changing").is_some());
+    {
+        let mut info = player.info.lock().unwrap();
+        info.position_secs = Some(20.);
+        info.buffering = Some(30);
+    }
+    tick(cx);
+    assert!(cx.debug_bounds("player-changing").is_some());
+    player.info.lock().unwrap().buffering = None;
+    tick(cx);
+    assert_eq!(
+        view.read_with(cx, |view, _| view.info.position_secs),
+        Some(20.)
+    );
     assert!(cx.debug_bounds("player-changing").is_none());
     assert!(!view.read_with(cx, |view, _| view.loading()));
 }
@@ -2200,19 +2246,39 @@ fn choosing_a_dub_loads_that_source_at_the_same_minute(cx: &mut TestAppContext) 
 fn a_dub_that_fails_goes_back_to_the_previous_source(cx: &mut TestAppContext) {
     let (page, view, cx, player) = audio_menu(cx, versions());
     let movie = page.read_with(cx, |page, _| page.movie.clone());
+    view.update(cx, |view, _| view.manual_audio = Some(2));
     let before = movie.read_with(cx, |movie, _| movie.current.clone());
     click("player/dub/0", cx);
     cx.run_until_parked();
     player.calls.lock().unwrap().clear();
-    player.info.lock().unwrap().state = PlaybackState::Failed("caída".into());
     cx.executor()
-        .advance_clock(std::time::Duration::from_millis(200));
+        .advance_clock(std::time::Duration::from_secs(30));
     cx.run_until_parked();
     assert_eq!(
         *player.calls.lock().unwrap(),
-        [Call::StartAt(20.), Call::Load]
+        [Call::LoadAt("http://127.0.0.1/13.mp4".into(), 20.)]
     );
     assert!(movie.read_with(cx, |movie, _| movie.current == before));
+    assert!(cx.debug_bounds("player-notice").is_none());
+    assert!(cx.debug_bounds("player-changing").is_some());
+    player.info.lock().unwrap().position_secs = Some(20.);
+    playing(
+        &player,
+        vec![audio_track(1, "eng", true), audio_track(2, "fre", false)],
+        cx,
+    );
+    assert!(player.calls.lock().unwrap().contains(&Call::Audio(2)));
+    assert!(cx.debug_bounds("player-changing").is_some());
+    assert!(cx.debug_bounds("player-notice").is_none());
+    playing(
+        &player,
+        vec![audio_track(1, "eng", false), audio_track(2, "fre", true)],
+        cx,
+    );
+    assert_eq!(
+        view.read_with(cx, |view, _| view.info.position_secs),
+        Some(20.)
+    );
     assert!(cx.debug_bounds("player-notice").is_some());
     assert!(cx.debug_bounds("player-changing").is_none());
     assert!(!view.read_with(cx, |view, _| view.failed()));
@@ -2242,4 +2308,113 @@ fn without_other_sources_the_audio_menu_shows_only_the_tracks(cx: &mut TestAppCo
     let (_, _, cx, _) = audio_menu(cx, vec![dubbed("1080p English")]);
     assert!(painted("player/audio/1", cx));
     assert!(!painted("player/dub/0", cx));
+}
+
+#[gpui::test]
+fn unlabelled_audio_takes_the_single_declared_language_and_hides_the_duplicate(
+    cx: &mut TestAppContext,
+) {
+    let mut track = audio_track(1, "es-419", true);
+    track.lang = None;
+    let (_, view, cx, _) = audio_menu_with_track(
+        cx,
+        vec![dubbed("1080p Audio Latino"), dubbed("720p Audio Latino")],
+        Language::SpanishLatam,
+        track,
+    );
+    assert!(view.read_with(cx, |view, _| view.source_language
+        == Some(Language::SpanishLatam)));
+    assert!(painted("player/audio/1", cx));
+    assert!(!painted("player/dub/0", cx));
+}
+
+#[gpui::test]
+fn a_second_selection_cannot_replace_a_change_awaiting_consent(cx: &mut TestAppContext) {
+    let (page, view, cx, player) = audio_menu(
+        cx,
+        vec![
+            dubbed("1080p English"),
+            seeded("1080p Audio Latino 👤 5"),
+            dubbed("720p Audio Castellano."),
+        ],
+    );
+    let (latino, castellano) = view.read_with(cx, |view, _| {
+        let index = |language| {
+            (0..)
+                .map_while(|i| view.dub(i))
+                .position(|dub| dub.language == language)
+                .unwrap()
+        };
+        (index(Language::SpanishLatam), index(Language::SpanishSpain))
+    });
+    click(&format!("player/dub/{latino}"), cx);
+    cx.update(|_, cx| assert_eq!(input::top_dialog(cx), Some(torrent_panel::DIALOG)));
+    let movie = page.read_with(cx, |page, _| page.movie.clone());
+    cx.update(|window, cx| movie.update(cx, |movie, cx| movie.change_dub(castellano, window, cx)));
+    assert!(player.calls.lock().unwrap().is_empty());
+    movie.read_with(cx, |movie, _| {
+        assert_eq!(
+            movie.change.as_ref().unwrap().language,
+            Some(Language::SpanishLatam)
+        );
+    });
+    cx.update(|window, cx| movie.update(cx, |movie, cx| movie.stop(window, cx)));
+    assert!(movie.read_with(cx, |movie, _| movie.waiting.is_none()));
+}
+
+#[gpui::test]
+fn the_return_can_time_out_without_claiming_success(cx: &mut TestAppContext) {
+    let (_, view, cx, _) = audio_menu(cx, versions());
+    click("player/dub/0", cx);
+    view.update(cx, |view, cx| {
+        view.source_ready(Err("no se pudo abrir".into()), cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("player-changing").is_some());
+    assert!(cx.debug_bounds("player-notice").is_none());
+    cx.executor().advance_clock(Duration::from_secs(30));
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, _| view.failed()));
+    assert!(cx.debug_bounds("player-notice").is_none());
+    assert!(painted("player/failed/other", cx));
+}
+
+#[gpui::test]
+fn leaving_during_a_change_saves_the_previous_source_and_position(cx: &mut TestAppContext) {
+    use crate::player::progress::PlaybackProgress;
+    let (page, view, cx, player) = audio_menu(cx, versions());
+    let store = infra_store::SqliteStore::open(std::path::Path::new(":memory:")).unwrap();
+    let profile = application::ProfileStore::insert(&store, "Ana").unwrap().id;
+    let progress = ManageProgress::new(Arc::new(store));
+    let movie = page.read_with(cx, |page, _| page.movie.clone());
+    let (title, source) = movie.read_with(cx, |movie, _| {
+        (
+            movie.watch.title().into(),
+            movie
+                .current
+                .as_ref()
+                .and_then(|stream| ReadSource::new((0, 0), stream).fingerprint()),
+        )
+    });
+    assert!(source.is_some());
+    view.update(cx, |view, cx| {
+        view.track_progress(
+            PlaybackProgress::new(
+                (progress.clone(), profile),
+                title,
+                None,
+                (None, source.clone()),
+                cx.background_executor().now(),
+            ),
+            cx,
+        )
+    });
+    click("player/dub/0", cx);
+    player.info.lock().unwrap().position_secs = Some(0.);
+    playing(&player, vec![audio_track(1, "es-419", true)], cx);
+    cx.update(|window, cx| movie.update(cx, |movie, cx| movie.stop(window, cx)));
+    let entries = progress.continue_watching(profile).unwrap();
+    assert_eq!(entries[0].source, source);
+    assert_eq!(entries[0].position_secs, 20.);
+    assert!(!entries[0].watched);
 }

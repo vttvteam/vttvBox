@@ -9,7 +9,7 @@ mod upcoming;
 
 use crate::input::{self, Spot};
 use crate::player::controls::Step;
-use crate::player::dubs::Dub;
+use crate::player::dubs::{Changing, Dub};
 use crate::player::loading::Cover;
 use crate::player::next::{Departure, NextUp};
 use crate::player::progress::PlaybackProgress;
@@ -370,6 +370,7 @@ struct DubChange {
     at: Option<f64>,
     /// La que se veía.
     back: Option<Stream>,
+    audio: Option<u32>,
 }
 
 /// Ficha de una película o de un episodio, con sus fuentes y su reproductor.
@@ -1354,8 +1355,15 @@ impl MovieView {
             Engine::Asking | Engine::Starting | Engine::Stopping => {}
             Engine::Off => {
                 self.release(cx);
-                // Sin permiso no hay cambio: sigue lo que se veía.
-                self.change = None;
+                // Rechazar el consentimiento deja la fuente que ya se veía.
+                if self
+                    .waiting
+                    .as_ref()
+                    .zip(self.change.as_ref())
+                    .is_some_and(|(waiting, change)| waiting == &change.to)
+                {
+                    self.change = None;
+                }
                 // Sin permiso, el episodio pedido desde la serie vuelve a su ficha.
                 if self.waiting.take().is_some()
                     && self.playing.is_none()
@@ -1409,19 +1417,20 @@ impl MovieView {
         match &stream.source {
             StreamSource::Url(url) => {
                 self.begin_change(stream, cx);
-                self.continue_at(stream, &player);
-                match player.load(url) {
-                    Ok(()) => {
-                        self.started(Some(stream), &player, window, cx);
+                match player.load_at(url, self.change_position(stream)) {
+                    Ok(id) => {
+                        let view = self.started(Some(stream), &player, window, cx);
+                        view.update(cx, |view, _| view.expect_change_load(id));
                         self.fetch_subtitles(stream, cx);
                     }
                     Err(error) => {
                         let message = crate::messages::player(&error).to_owned();
-                        if self.drop_change(stream, cx) {
-                        } else if self.playing.is_some() {
-                            self.playback_message(Some(message), cx);
-                        } else {
-                            self.message = Some(message);
+                        if !self.drop_change(stream, cx) {
+                            if self.playing.is_some() {
+                                self.playback_message(Some(message), cx);
+                            } else {
+                                self.message = Some(message);
+                            }
                         }
                     }
                 }
@@ -1483,9 +1492,15 @@ impl MovieView {
         self.failed = None;
         // Cualquier otra reproducción deja atrás el cambio.
         self.change.take_if(|change| Some(&change.to) != stream);
-        let change = (self.change.as_ref()).map(|change| (change.language, change.at));
         let original = self.title_language.or(self.held_original().flatten());
         let dubs = stream.map_or_else(Vec::new, |stream| self.dubs(stream, cx));
+        let change = self.change.as_ref();
+        let source_language = stream.and_then(|stream| {
+            match ReadSource::new((0, 0), stream).languages(None).as_slice() {
+                [language] => Some(*language),
+                _ => None,
+            }
+        });
         let switch = self.switch.take();
         let open = self.playing.clone();
         if let Some(view) = &open {
@@ -1498,10 +1513,16 @@ impl MovieView {
             let preferences = stream.map(|stream| self.preferences_for(stream));
             let source = stream.and_then(|stream| ReadSource::new((0, 0), stream).fingerprint());
             view.update(cx, |view, cx| {
-                if let Some((language, at)) = change {
-                    view.begin_change(language, at, cx);
-                    view.change_source(source);
-                }
+                view.changing = change.map(|change| Changing {
+                    language: change.language,
+                    at: change.at.unwrap_or(0.),
+                    since: cx.background_executor().now(),
+                    attempt: self.play_id,
+                    source,
+                    audio: change.language.is_none().then_some(change.audio).flatten(),
+                    load_id: None,
+                });
+                view.source_language = source_language;
                 if let Some(preferences) = preferences {
                     view.prefer_tracks(preferences);
                 }
@@ -1539,6 +1560,7 @@ impl MovieView {
         });
         view.update(cx, |view, cx| {
             view.offer_dubs(dubs, original);
+            view.source_language = source_language;
             if let Some(switch) = switch {
                 view.return_to_fullscreen(switch.was_fullscreen);
             }
@@ -1585,8 +1607,26 @@ impl MovieView {
                 (PlayerAction::Back, _) => movie.leave_player(window, cx),
                 (PlayerAction::ChooseSource, _) => movie.choose_another(window, cx),
                 (&PlayerAction::Dub(index), _) => movie.change_dub(index, window, cx),
-                (PlayerAction::ChangeFailed, _) => movie.undo_change(window, cx),
-                (PlayerAction::Changed, _) => movie.change = None,
+                (&PlayerAction::ChangeFailed(attempt), _) if attempt == movie.play_id => {
+                    movie.undo_change(window, cx);
+                }
+                (&PlayerAction::Changed(attempt), _) if attempt == movie.play_id => {
+                    if movie
+                        .change
+                        .take()
+                        .is_some_and(|change| change.language.is_none())
+                    {
+                        movie.notify_unchanged(cx);
+                    }
+                }
+                (PlayerAction::ChangeFailed(_) | PlayerAction::Changed(_), _) => {}
+                (
+                    PlayerAction::Replay
+                    | PlayerAction::Episode(_)
+                    | PlayerAction::Finished { .. }
+                    | PlayerAction::Watching { .. },
+                    _,
+                ) if movie.change.is_some() => {}
                 (&PlayerAction::Measured(duration), _) => movie.find_timings(duration, cx),
                 (PlayerAction::Heard, Some(stream)) => movie.remember_tracks(&stream, view, cx),
                 (&PlayerAction::Watching { ending, starved }, _) => {
@@ -1655,16 +1695,10 @@ impl MovieView {
 
     /// Las del perfil, salvo que se haya pedido un idioma al cambiar de fuente.
     fn preferences_for(&self, stream: &Stream) -> TrackPreferences {
+        let preferences = self.track_preferences();
         match self.chosen_dub(stream) {
-            Some(language) => TrackPreferences::new(
-                &Preferences {
-                    audio: Some(AudioPreference::Language(language)),
-                    additional: Vec::new(),
-                    ..self.preferences.clone()
-                },
-                None,
-            ),
-            None => self.track_preferences(),
+            Some(language) => preferences.prioritize(language),
+            None => preferences,
         }
     }
 
@@ -1676,27 +1710,36 @@ impl MovieView {
         if change.to != *stream || change.at.is_some() {
             return;
         }
-        change.at = view.update(cx, |view, _| {
-            let saved = view.resume_point();
-            view.info.position_secs.or(saved)
-        });
+        change.at = Some(view.update(cx, |view, _| view.change_point()));
     }
 
     /// La carga de `stream` que viene continúa donde iba la anterior.
-    fn continue_at(&self, stream: &Stream, player: &Arc<dyn Player>) {
-        let change = (self.change.as_ref()).filter(|change| change.to == *stream);
-        if let Some(at) = change.and_then(|change| change.at) {
-            player.start_next_at(at);
-        }
+    fn change_position(&self, stream: &Stream) -> Option<f64> {
+        self.change
+            .as_ref()
+            .filter(|change| change.to == *stream)
+            .and_then(|change| change.at)
     }
 
-    /// El cambio a `stream` no llegó a empezar: se sigue con lo que se veía y se dice.
+    /// Atiende un rechazo anterior a la carga.
     fn drop_change(&mut self, stream: &Stream, cx: &mut Context<Self>) -> bool {
-        let dropped = self.change.take_if(|change| change.to == *stream).is_some();
-        if dropped {
+        let Some(change) = self.change.take_if(|change| change.to == *stream) else {
+            return false;
+        };
+        if change.language.is_some() {
             self.notify_unchanged(cx);
+        } else {
+            self.return_failed(cx);
         }
-        dropped
+        true
+    }
+
+    fn return_failed(&self, cx: &mut Context<Self>) {
+        if let Some(view) = &self.playing {
+            view.update(cx, |view, cx| {
+                view.change_failed("No se pudo volver a la versión anterior.".into(), cx);
+            });
+        }
     }
 
     fn notify_unchanged(&self, cx: &mut Context<Self>) {
@@ -1706,6 +1749,9 @@ impl MovieView {
     }
 
     fn change_dub(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.change.is_some() {
+            return;
+        }
         let Some(view) = self.playing.clone() else {
             return;
         };
@@ -1720,28 +1766,36 @@ impl MovieView {
             language: Some(language),
             at: None,
             back: self.current.clone(),
+            audio: view.read(cx).manual_audio,
         });
         self.play(&to, window, cx);
     }
 
     /// La fuente nueva no respondió: vuelve la anterior en el mismo minuto (CA-190.3).
     fn undo_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(DubChange {
-            back: Some(back),
-            at,
-            ..
-        }) = self.change.take()
-        else {
+        let Some(change) = self.change.take() else {
             return;
         };
+        self.play_id += 1;
+        let Some(back) = change.back else {
+            self.return_failed(cx);
+            return;
+        };
+        if matches!(back.source, StreamSource::Torrent(_))
+            && (self.torrents.read(cx).engine() != &Engine::On
+                || self.torrents.read(cx).torrents().is_none())
+        {
+            self.return_failed(cx);
+            return;
+        }
         self.change = Some(DubChange {
             to: back.clone(),
             language: None,
-            at,
+            at: change.at,
             back: None,
+            audio: change.audio,
         });
         self.play(&back, window, cx);
-        self.notify_unchanged(cx);
     }
 
     /// Enciende los botones de episodio con lo que se sabe y pide lo que falte (HU-78).
@@ -2148,9 +2202,8 @@ impl MovieView {
                     let result = match result {
                         Ok(source) => {
                             view.watch_damage(source.damage_probe(), cx);
-                            view.continue_at(&stream, &player);
                             player
-                                .load_source(source)
+                                .load_source_at(source, view.change_position(&stream))
                                 .map_err(|error| crate::messages::player(&error).to_owned())
                         }
                         Err(error) => {
@@ -2166,7 +2219,10 @@ impl MovieView {
                     if result.is_ok() {
                         view.fetch_subtitles(&stream, cx);
                     }
-                    playback.update(cx, |player, cx| player.source_ready(result, cx));
+                    playback.update(cx, |player, cx| {
+                        let result = result.map(|id| player.expect_change_load(id));
+                        player.source_ready(result, cx);
+                    });
                     None
                 })
                 .ok()
@@ -2295,7 +2351,7 @@ impl MovieView {
             title,
             episode,
             release: format!("{} {}", stream.name, stream.description),
-            preferences: self.track_preferences(),
+            preferences: self.preferences_for(stream),
             no_stream_subtitles,
             connection,
             play_id: self.play_id,
@@ -2383,7 +2439,10 @@ impl MovieView {
     fn stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(view) = self.playing.take() {
             self.switch = None;
-            self.change = None;
+            if self.change.take().is_some() {
+                self.waiting = None;
+            }
+            self.play_id += 1;
             view.update(cx, |view, cx| view.stop(window, cx));
             self.reload_resume();
             input::close_screen(cx);

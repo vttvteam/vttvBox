@@ -45,6 +45,7 @@ struct RawEvent {
 struct RawEndFile {
     reason: c_int,
     error: c_int,
+    playlist_entry_id: i64,
 }
 
 /// `mpv_event_hook`.
@@ -55,6 +56,7 @@ struct RawHook {
 }
 
 const EVENT_SHUTDOWN: c_int = 1;
+const EVENT_START_FILE: c_int = 6;
 const EVENT_END_FILE: c_int = 7;
 const EVENT_FILE_LOADED: c_int = 8;
 const EVENT_PLAYBACK_RESTART: c_int = 21;
@@ -150,14 +152,16 @@ pub enum Event {
     Shutdown,
     /// El medio está abierto y mpv espera a `resume_load` para elegir pistas.
     Opened(u64),
+    /// mpv empezó a abrir la entrada identificada.
+    Started(i64),
     /// El medio se abrió y ya se conocen sus pistas.
     FileLoaded,
     /// Empieza a verse, al abrirlo o tras un salto.
     Shown,
     /// El medio llegó al final.
-    Ended,
+    Ended(i64),
     /// El medio no se pudo reproducir. Lleva el motivo.
-    Failed(String),
+    Failed(i64, String),
     /// Cualquier otro: se ignora, pero se sigue vaciando la cola.
     Other,
 }
@@ -339,6 +343,10 @@ impl Core {
         match event.id {
             0 => Event::None,
             EVENT_SHUTDOWN => Event::Shutdown,
+            EVENT_START_FILE if !event.data.is_null() => {
+                // SAFETY: mpv_event_start_file contiene un único entero de 64 bits.
+                Event::Started(unsafe { *event.data.cast::<i64>() })
+            }
             EVENT_FILE_LOADED => Event::FileLoaded,
             EVENT_PLAYBACK_RESTART => Event::Shown,
             EVENT_HOOK if !event.data.is_null() => {
@@ -349,8 +357,10 @@ impl Core {
                 // SAFETY: en `END_FILE`, `data` apunta a un `mpv_event_end_file`.
                 let end = unsafe { &*event.data.cast::<RawEndFile>() };
                 match end.reason {
-                    END_FILE_EOF => Event::Ended,
-                    END_FILE_ERROR => Event::Failed(self.api.error(end.error)),
+                    END_FILE_EOF => Event::Ended(end.playlist_entry_id),
+                    END_FILE_ERROR => {
+                        Event::Failed(end.playlist_entry_id, self.api.error(end.error))
+                    }
                     // Parada pedida o reemplazo por otro archivo: lo decide quien la pidió.
                     _ => Event::Other,
                 }

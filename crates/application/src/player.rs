@@ -200,6 +200,7 @@ fn match_limit(language: Language, distinguish: bool) -> u8 {
 pub struct TrackPreferences {
     rows: Vec<(Language, SubtitlePreference)>,
     without_audio: SubtitlePreference,
+    requested_subtitles: Option<SubtitlePreference>,
     ordered: bool,
 }
 
@@ -227,6 +228,7 @@ impl TrackPreferences {
         Self {
             rows,
             ordered,
+            requested_subtitles: None,
             without_audio: if preferences.audio.is_none()
                 || (!ordered && preferences.alternative.is_none())
             {
@@ -248,6 +250,17 @@ impl TrackPreferences {
             }
         }
         languages
+    }
+
+    /// Prioriza el audio pedido con los subtítulos asociados en el perfil.
+    pub fn prioritize(mut self, language: Language) -> Self {
+        if let Some(index) = self.rows.iter().position(|row| row.0 == language) {
+            self.requested_subtitles = Some(self.rows[index].1);
+            self.rows[..=index].rotate_right(1);
+        } else {
+            self.rows.insert(0, (language, self.without_audio));
+        }
+        self
     }
 
     /// Primera preferencia de audio resuelta.
@@ -300,7 +313,10 @@ impl TrackPreferences {
         } else {
             PreferredAudio::Unknown
         };
-        (audio, self.without_audio)
+        (
+            audio,
+            self.requested_subtitles.unwrap_or(self.without_audio),
+        )
     }
 }
 
@@ -318,6 +334,8 @@ pub struct ExternalSubtitle {
 /// Estado del reproductor en un momento dado.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PlaybackInfo {
+    /// Identificador de la carga que produjo esta muestra.
+    pub load_id: u64,
     /// En qué punto está.
     pub state: PlaybackState,
     /// Posición actual en segundos, si se conoce.
@@ -413,13 +431,35 @@ pub trait Player: Send + Sync {
     ///
     /// [`PlayerError`] si el reproductor no está disponible, la dirección no se admite o rechaza la
     /// orden.
-    fn load(&self, url: &str) -> Result<(), PlayerError>;
+    fn load(&self, url: &str) -> Result<(), PlayerError> {
+        self.load_at(url, None).map(|_| ())
+    }
+
+    /// Abre la dirección en la posición indicada y devuelve el identificador de carga.
+    ///
+    /// # Errors
+    ///
+    /// Devuelve un error si la dirección o la posición no se admiten.
+    fn load_at(&self, url: &str, at: Option<f64>) -> Result<u64, PlayerError>;
     /// Como `load`, pero leyendo de `source` dentro del proceso, sin red ni puertos (AD-34).
     ///
     /// # Errors
     ///
     /// [`PlayerError`] si el reproductor no está disponible o rechaza la orden.
-    fn load_source(&self, source: Box<dyn MediaSource>) -> Result<(), PlayerError>;
+    fn load_source(&self, source: Box<dyn MediaSource>) -> Result<(), PlayerError> {
+        self.load_source_at(source, None).map(|_| ())
+    }
+
+    /// Abre un medio interno en la posición indicada y devuelve el identificador de carga.
+    ///
+    /// # Errors
+    ///
+    /// Devuelve un error si la posición no se admite.
+    fn load_source_at(
+        &self,
+        source: Box<dyn MediaSource>,
+        at: Option<f64>,
+    ) -> Result<u64, PlayerError>;
     /// Idioma de audio con el que empieza cada medio que se cargue después, si lo trae (CA-66.9);
     /// `None` deja la pista que marque el medio. No cambia el que ya suena.
     fn prefer_audio(&self, _language: Option<Language>) {}
@@ -427,8 +467,6 @@ pub trait Player: Send + Sync {
     fn prefer_tracks(&self, preferences: TrackPreferences) {
         self.prefer_audio(preferences.first_audio());
     }
-    /// El siguiente medio que se cargue empieza en `secs` (HU-190). `stop` lo descarta.
-    fn start_next_at(&self, _secs: f64) {}
     /// Añade un subtítulo al medio en reproducción, sin seleccionarlo. Si el medio aún no
     /// terminó de cargar, se añade al terminar. El reproductor no accede a la red por él.
     fn add_subtitle(&self, subtitle: ExternalSubtitle);
@@ -575,6 +613,34 @@ mod tests {
         let audios = |original| TrackPreferences::new(&preferences, original).audios();
         assert_eq!(audios(None), [SpanishLatam, English]);
         assert_eq!(audios(Some(English)), [English, SpanishLatam]);
+    }
+
+    #[test]
+    fn choosing_another_audio_keeps_its_subtitles_and_the_full_profile() {
+        use super::TrackPreferences;
+        use domain::{AudioPreference, AudioPriority, Preferences};
+        let preferences = Preferences {
+            audio: Some(AudioPreference::Language(English)),
+            subtitles: Some(English),
+            alternative: None,
+            additional: vec![AudioPriority {
+                audio: AudioPreference::Language(SpanishLatam),
+                subtitles: Some(Spanish),
+                alternative: Some(SpanishLatam),
+            }],
+        };
+        let chosen = TrackPreferences::new(&preferences, None).prioritize(SpanishLatam);
+        let (audio, subtitles) = chosen.select(&tracks(&[("eng", ""), ("es-419", "")]));
+        assert_eq!(audio, Switch(2));
+        assert_eq!(subtitles.primary(), Some(Spanish));
+        assert_eq!(
+            chosen.select(&tracks(&[("und", "")])).1.primary(),
+            Some(Spanish)
+        );
+        assert_eq!(
+            chosen.subtitle_languages(),
+            [Spanish, SpanishLatam, English]
+        );
     }
 
     /// Pistas `(lang, nombre)` numeradas desde 1; suena la primera.

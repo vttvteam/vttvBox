@@ -655,8 +655,19 @@ fn audio(rows: &mut Rows, view: &PlayerView) {
     if tracks.is_empty() {
         rows.note("Sin pistas de audio.")
     }
-    let spoken = |t: &Track| Language::of_track(t.lang.as_deref(), t.title.as_deref());
-    for (t, mut label) in tracks.iter().zip(track_labels(tracks)) {
+    let inferred = match tracks.as_slice() {
+        [track]
+            if track.title.is_none()
+                && Language::of_track(track.lang.as_deref(), None).is_none() =>
+        {
+            view.source_language
+        }
+        _ => None,
+    };
+    let spoken =
+        |t: &Track| inferred.or_else(|| Language::of_track(t.lang.as_deref(), t.title.as_deref()));
+    for (t, label) in tracks.iter().zip(track_labels(tracks)) {
+        let mut label = inferred.map_or(label, |language| labels::short(language).to_owned());
         if view.original.is_some() && spoken(t) == view.original {
             label.push_str(" · original");
         }
@@ -712,9 +723,6 @@ fn main_subtitles(view: &PlayerView) -> Vec<&Track> {
 
 fn subtitles(rows: &mut Rows, view: &PlayerView, m: &MediaMenu) {
     let tracks = &view.info.subtitle_tracks;
-    if tracks.is_empty() {
-        return rows.note("Sin subtítulos.");
-    }
     let off = !tracks.iter().any(|t| t.selected);
     rows.choice("Desactivados".into(), None, off, Action::Sub(None));
     let main = main_subtitles(view);
