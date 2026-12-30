@@ -16,9 +16,9 @@ use crate::widgets::{
 use application::{Download, DownloadState, DownloadStatus};
 use domain::Title;
 use gpui::{
-    Anchor, AnyElement, AnyWindowHandle, App, Context, Div, FontWeight, Image, ObjectFit,
-    ScrollHandle, SharedString, Window, accesskit::Role, anchored, div, img, prelude::*, px,
-    relative, rems,
+    Anchor, AnyElement, AnyWindowHandle, App, ClickEvent, Context, Div, FontWeight, Image,
+    ObjectFit, ScrollHandle, SharedString, Window, accesskit::Role, anchored, div, img, prelude::*,
+    px, relative, rems,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -429,9 +429,16 @@ impl Library {
         });
         let spot = Spot::new(key.clone())
             .aside()
+            .in_list_by_bounds(&self.scroll)
             .toward(Dir::Left, poster.clone())
-            .toward(Dir::Up, poster);
-        let dots = input::clickable(dots, spot, cx, move |view, _, _, cx| {
+            .toward(Dir::Up, poster.clone());
+        let dots = input::clickable(dots, spot, cx, move |view, event, _, cx| {
+            // Invisible no se activa con el puntero: el clic es de la tarjeta.
+            if !matches!(event, ClickEvent::Keyboard(_))
+                && input::pressed_blind(&[&poster, &key], cx)
+            {
+                return;
+            }
             // Está sobre la tarjeta: no la reproduce.
             cx.stop_propagation();
             view.library.downloads.menu = Some(id);
@@ -507,7 +514,6 @@ impl Library {
             let tab = &mut view.library.downloads;
             (tab.discard, tab.error) = (Some(discard.clone()), None);
             input::restore_dialog(DISCARD, more_key(id), cx);
-            input::focus_initial(cx);
         });
         let menu = div()
             .debug_selector(|| "download-menu".into())
@@ -541,6 +547,24 @@ impl Library {
         if self.downloads.menu.take().is_some() {
             input::close_dialog(FILM_MENU, cx);
             cx.notify();
+        }
+    }
+
+    /// Sin el archivo o sin la película, el menú ya no se pinta: su diálogo no puede quedar.
+    fn drop_film_menu(&mut self, cx: &mut Context<CatalogView>) {
+        let Some(id) = self.downloads.menu else {
+            return;
+        };
+        let listed = Downloads::get(cx)
+            .is_some_and(|store| store.list().iter().any(|of| of.download.id == id));
+        if listed && !self.downloads.missing.contains(&id) {
+            return;
+        }
+        self.close_film_menu(cx);
+        if listed {
+            input::refocus(format!("library/downloads/{id}/poster"), cx);
+        } else {
+            input::refocus("library/downloads", cx);
         }
     }
 
@@ -1027,6 +1051,7 @@ impl Library {
                 this.update(cx, |view, cx| {
                     let tab = &mut view.library.downloads;
                     (tab.missing, tab.resumes, tab.played_runtimes) = found;
+                    view.library.drop_film_menu(cx);
                     cx.notify();
                 })
                 .ok();

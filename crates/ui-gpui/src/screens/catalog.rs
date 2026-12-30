@@ -1581,6 +1581,19 @@ mod tests {
         cx.simulate_mouse_move(point(px(2.), px(2.)), None, Modifiers::default());
         assert!(!shown(cx));
 
+        // Invisible tras el teclado, un clic sin mover el puntero es de la tarjeta.
+        cx.simulate_mouse_move(point(px(2.), px(2.)), None, Modifiers::default());
+        cx.update(|window, cx| input::focus_for_test("library/downloads", window, cx));
+        cx.simulate_keystrokes("down up");
+        assert!(!shown(cx));
+        click("library/downloads/1/more", cx);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("download-menu").is_none());
+        assert!(player.calls.lock().unwrap().contains(&Call::Load));
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        player.calls.lock().unwrap().clear();
+
         // Bajar desde la pestaña llega al póster, no al «…».
         cx.update(|window, cx| input::focus_for_test("library/downloads", window, cx));
         cx.simulate_keystrokes("down");
@@ -1601,8 +1614,9 @@ mod tests {
         // El menú empieza en «Abrir carpeta», con el único marfil, y Esc vuelve al «…».
         cx.simulate_keystrokes("enter");
         focused("library/downloads/menu/menu-folder", cx);
-        // Cuántos marfiles hay sobre la película y su menú.
-        let ivory = |cx: &mut gpui::VisualTestContext| {
+        // El único marfil sobre la película, su menú y la pestaña es el fondo de la opción.
+        let only_ivory = |row: &'static str, cx: &mut gpui::VisualTestContext| {
+            let row = cx.debug_bounds(row).unwrap();
             let area = cx
                 .debug_bounds("download-poster-1")
                 .unwrap()
@@ -1612,25 +1626,30 @@ mod tests {
             cx.update(|window, _| {
                 let area = area.scale(window.scale_factor());
                 let ivory = theme::ivory();
-                let mut found = Vec::new();
+                let mut filled = false;
                 for quad in window.painted_quads() {
                     if (quad.background == ivory.into() || quad.border_color == ivory.into())
                         && (area.intersects(&quad.bounds)
                             || quad.bounds.contains(&tab.scale(window.scale_factor())))
-                        && !found.contains(&quad.bounds)
                     {
-                        found.push(quad.bounds);
+                        assert_eq!(quad.bounds, row.scale(window.scale_factor()));
+                        filled |= quad.background == ivory.into();
                     }
                 }
-                found.len()
+                assert!(filled);
             })
         };
-        assert_eq!(ivory(cx), 1);
+        only_ivory("menu-folder", cx);
         cx.simulate_keystrokes("down");
         focused("library/downloads/menu/menu-remove", cx);
-        assert_eq!(ivory(cx), 1);
+        only_ivory("menu-remove", cx);
         cx.simulate_keystrokes("escape");
         assert!(cx.debug_bounds("download-menu").is_none());
+        focused("library/downloads/1/more", cx);
+
+        // «Abrir carpeta» entrega al sistema la del vídeo.
+        cx.simulate_keystrokes("enter enter");
+        assert_eq!(cx.opened_path(), Some(directory.clone()));
         focused("library/downloads/1/more", cx);
 
         // La confirmación empieza en «Cancelar», que no borra.
@@ -1646,6 +1665,45 @@ mod tests {
         assert!(cx.debug_bounds("download-poster-1").is_none());
         focused("library/downloads", cx);
         assert!(!player.calls.lock().unwrap().contains(&Call::Load));
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    /// HU-193: si el vídeo desaparece con el menú abierto, se cierra y los clics vuelven.
+    #[gpui::test]
+    fn the_film_menu_closes_when_its_video_disappears(cx: &mut TestAppContext) {
+        let directory =
+            std::env::temp_dir().join(format!("vttvbox-film-gone-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("a.mkv"), b"\x1a\x45\xdf\xa3-").unwrap();
+        cx.update(|cx| {
+            cx.bind_keys(input::actions::bindings());
+            install_downloads(
+                Arc::new(TestDownloads {
+                    entries: vec![TestDownloads::film()],
+                    directory: Some(directory.clone()),
+                    ..Default::default()
+                }),
+                cx,
+            );
+        });
+        let (_, cx) = cx.add_window_view(catalog(1));
+        click("shell/library", cx);
+        click("library/downloads", cx);
+        let poster = cx.debug_bounds("download-poster-1").unwrap();
+        cx.simulate_mouse_move(poster.center(), None, Modifiers::default());
+        click("library/downloads/1/more", cx);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("download-menu").is_some());
+
+        std::fs::remove_file(directory.join("a.mkv")).unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("download-menu").is_none());
+        focused("library/downloads/1/poster", cx);
+        click("library/history", cx);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("downloads-list").is_none());
         std::fs::remove_dir_all(&directory).unwrap();
     }
 
@@ -1710,6 +1768,28 @@ mod tests {
         let center = cx.update(|_, cx| input::center_for_test(&key, cx));
         assert!(list.contains(&center));
         assert_eq!(cx.debug_bounds("downloads-total"), Some(total));
+
+        // Con el «…» de la primera fila bajo el borde, derecha desde su póster lo trae a la vista.
+        cx.simulate_keystrokes("up up up up");
+        cx.update(|window, cx| input::focus_for_test("library/downloads/1/poster", window, cx));
+        cx.simulate_keystrokes("up down");
+        focused("library/downloads/1/poster", cx);
+        let list = cx.debug_bounds("downloads-list").unwrap();
+        let dots = cx.debug_bounds("download-more-1").unwrap();
+        cx.simulate_resize(gpui::size(
+            px(1024.),
+            px(768.) - (list.bottom() - dots.top()),
+        ));
+        let list = cx.debug_bounds("downloads-list").unwrap();
+        assert!(!list.contains(&cx.debug_bounds("download-more-1").unwrap().center()));
+        cx.simulate_keystrokes("right");
+        focused("library/downloads/1/more", cx);
+        let dots = cx.debug_bounds("download-more-1").unwrap();
+        assert!(list.contains(&dots.center()));
+        // Ya en la lista, sigue sin elegirse por posición.
+        cx.simulate_keystrokes("left down");
+        let below = cx.update(|window, cx| input::focused(window, cx).unwrap());
+        assert!(below.ends_with("/poster"), "{below}");
     }
 
     #[gpui::test]

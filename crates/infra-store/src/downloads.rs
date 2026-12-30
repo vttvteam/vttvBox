@@ -761,6 +761,35 @@ mod tests {
         assert!(renamed.is_file() && shelf.list().unwrap().is_empty());
     }
 
+    /// HU-193: quitar una película completa no toca la otra, ni el vídeo de una carpeta propia.
+    #[test]
+    fn removing_a_film_keeps_the_other_one_and_videos_in_own_folders() {
+        let temp = Temp::new("remove-one");
+        let shelf = temp.shelf();
+        let own = temp.0.join("mias");
+        fs::create_dir_all(&own).unwrap();
+        let finished = |imdb: &str, folder: Option<PathBuf>| {
+            let mut new = film(folder);
+            new.imdb = imdb.into();
+            let mut added = shelf.add(&new).unwrap();
+            fs::write(shelf.partial(&added).unwrap(), b"\0\0\0 ftyp-").unwrap();
+            added.file = shelf.finish(&added).unwrap().0;
+            added.state = DownloadState::Done;
+            added
+        };
+        let first = finished("tt0063350", None);
+        let second = finished("tt0000001", None);
+        let kept = finished("tt0000002", Some(own.clone()));
+        let video = shelf.file(&kept).unwrap();
+
+        shelf.delete(&first).unwrap();
+        assert!(shelf.file(&first).is_none() && shelf.file(&second).is_some());
+        shelf.delete(&kept).unwrap();
+        assert!(video.is_file());
+        let left: Vec<_> = shelf.list().unwrap().into_iter().map(|of| of.id).collect();
+        assert_eq!(left, [second.id]);
+    }
+
     /// CA-138.1 y CA-138.6: los episodios comparten carpeta y póster, y borrar uno deja los demás.
     #[test]
     fn deleting_an_episode_leaves_the_others() {

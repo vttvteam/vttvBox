@@ -193,6 +193,9 @@ struct Nav {
     from_pad: Option<Family>,
     /// Última posición conocida del puntero, para no tomar un aviso repetido por movimiento.
     pointer: Option<Point<Pixels>>,
+    /// Si el último botón del ratón se pulsó viniendo del teclado o del mando, lo que tenía el
+    /// foco entonces (vacío, nada).
+    pressed_from_keys: Option<SharedString>,
 }
 
 impl Default for Nav {
@@ -215,6 +218,7 @@ impl Default for Nav {
             pad: None,
             from_pad: None,
             pointer: None,
+            pressed_from_keys: None,
         }
     }
 }
@@ -280,6 +284,7 @@ impl Nav {
             // shortcut: dos áreas son la misma si miden igual; `ScrollHandle` no se compara
             // por identidad. Cambiar si GPUI la expone.
             let members: Vec<usize> = (0..pool.len())
+                .filter(|&p| p == at || !item(p).spot.aside)
                 .filter(|&p| scope(item(p)).is_some_and(|other| other.bounds() == area))
                 .collect();
             let rects: Vec<Rect> = members.iter().map(|&p| item(p).rect).collect();
@@ -640,6 +645,15 @@ pub(crate) fn ring_visible(cx: &mut App) -> bool {
     cx.default_global::<Nav>().keyboard
 }
 
+/// La pulsación en curso llegó con el teclado o el mando y el foco fuera de `keys`: lo que solo
+/// se revela con ellos enfocados no se veía.
+pub(crate) fn pressed_blind(keys: &[&str], cx: &mut App) -> bool {
+    let pressed = &cx.default_global::<Nav>().pressed_from_keys;
+    pressed
+        .as_ref()
+        .is_some_and(|at| !keys.contains(&at.as_ref()))
+}
+
 /// El único punto que cambia la marca; repinta solo si cambia.
 fn set_keyboard(keyboard: bool, window: &mut Window, cx: &mut App) {
     let nav = cx.default_global::<Nav>();
@@ -709,6 +723,11 @@ fn watch_pointer() -> impl IntoElement {
             });
             window.on_mouse_event(|_: &MouseDownEvent, phase, window, cx| {
                 if phase == DispatchPhase::Capture {
+                    // Antes de que la pulsación mueva el foco y cambie la marca.
+                    let nav = cx.default_global::<Nav>();
+                    nav.pressed_from_keys = nav
+                        .keyboard
+                        .then(|| focused_key(&nav.handles, window).unwrap_or_default());
                     set_keyboard(false, window, cx);
                 }
             });
