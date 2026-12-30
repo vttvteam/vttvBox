@@ -72,5 +72,5 @@ Date: 2026-12-30
 Context: el plan dejaba las mejoras 4 a 7 del informe de velocidad a lo que dijeran las mediciones de HU-180.
 Alternatives considered: hacer todas; ninguna; solo la que ataque el cuello de botella medido.
 Decision: en 6 arranques en frío con addons reales, la propuesta llega en una mediana de 178 ms (p95 1,8 s), pero de clic a primer fotograma pasan 5,9 s de mediana (p95 8,7 s), y casi todo ese tiempo es la apertura (de `clic` a `apertura`), con un torrent. Solo se justifica la mejora 6: reutilizar los metadatos del torrent ya probado y pedir antes las primeras piezas. La 4 (competir dentro de los cinco puestos), la 5 (reutilizar consultas) y la 7 (recordar fallos) atacan una búsqueda que ya es rápida, así que se descartan por ahora.
-Consequences: la mejora 6 necesita su propia historia (HU-192) y toca `infra-streaming`. Las demás se pueden reabrir si cambian las mediciones.
+Consequences: la mejora 6 necesita su propia historia (HU-192) y toca `infra-streaming`. Implementación (Marta, 2026-12-30): caché en memoria por cada encendido del motor, con clave hash más trackers; tope de 64 entradas, 64 MiB en total y 8 MiB por entrada (`shortcut:`); una prueba comprueba que la primera pieza pedida es la del inicio. Corrige los 4 hallazgos de la revisión de 7b818c3. Las demás se pueden reabrir si cambian las mediciones.
 Status: active

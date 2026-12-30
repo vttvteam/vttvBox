@@ -479,22 +479,83 @@ impl Local {
     }
 }
 
+/// Conexiones que han pasado por los intermediarios.
+static SPIED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Intermediario delante de un sembrador que anota las piezas que le piden, como
+/// `(conexión, pieza)` y en orden de llegada.
+fn spy(seeder: SocketAddr, log: Arc<Mutex<Vec<(usize, u32)>>>) -> SocketAddr {
+    let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for client in listener.incoming() {
+            let (mut client, log) = (client.unwrap(), log.clone());
+            let connection = SPIED.fetch_add(1, Ordering::SeqCst);
+            std::thread::spawn(move || -> io::Result<()> {
+                let mut server = std::net::TcpStream::connect(seeder)?;
+                let (mut from, mut to) = (server.try_clone()?, client.try_clone()?);
+                std::thread::spawn(move || io::copy(&mut from, &mut to));
+                let mut handshake = [0; 68];
+                client.read_exact(&mut handshake)?;
+                server.write_all(&handshake)?;
+                loop {
+                    let mut len = [0; 4];
+                    client.read_exact(&mut len)?;
+                    let mut body = vec![0; u32::from_be_bytes(len) as usize];
+                    client.read_exact(&mut body)?;
+                    // 6 es «request»: índice de pieza, posición y longitud.
+                    if let [6, a, b, c, d, ..] = body[..] {
+                        lock(&log).push((connection, u32::from_be_bytes([a, b, c, d])));
+                    }
+                    server.write_all(&len)?;
+                    server.write_all(&body)?;
+                }
+            });
+        }
+    });
+    addr
+}
+
 /// CA-192.1 y CA-192.2: lo que resolvió la prueba de fuentes no se vuelve a buscar.
 #[test]
 fn playing_a_probed_torrent_does_not_resolve_it_again() {
     let _guard = watchdog(Duration::from_secs(120));
-    let mut local = Local::new("ya-probado", MIB, 64 * 1024, DEFAULT_CACHE_LIMIT);
+    // Con algo delante, el video no empieza en la primera pieza del torrent.
+    let (front, piece) = (200_000, 64 * 1024);
+    let mut local = Local::with("ya-probado", piece, DEFAULT_CACHE_LIMIT, |video| {
+        write_random(&video.with_file_name("a-notas.bin"), front, 7);
+        write_random(video, MIB, 5);
+    });
+    let log = Arc::default();
+    // Un solo sembrador: con dos conexiones, el orden de llegada no dice cuál se pidió antes.
+    local.engine.test_peers = vec![spy(local.seeders[0].addr, Arc::clone(&log))];
     let idle = AtomicBool::new(false);
     local.engine.answers(&local.wanted, false, &idle).unwrap();
     // Sin DHT, trackers ni pares conocidos, el contenido solo puede salir de lo guardado.
-    local.engine.test_peers = Vec::new();
+    let peers = std::mem::take(&mut local.engine.test_peers);
+    let probed = SPIED.load(Ordering::SeqCst);
     let mut player = local.engine.open(&local.wanted).unwrap();
     // Sin mover la posición, lo primero que llega es el principio del archivo.
     let mut head = [0u8; 1024];
     let read = player.read(&mut head).unwrap();
     assert!(read > 0);
     assert_eq!(head[..read], std::fs::read(&local.video).unwrap()[..read]);
+    // Lo primero que se pide al reproducir es la pieza donde empieza el video.
+    let first = lock(&log)
+        .iter()
+        .find(|&&(c, _)| c >= probed)
+        .map(|&(_, p)| p);
+    assert_eq!(first, Some(u32::try_from(front).unwrap() / piece));
     drop(player);
+    // Otra fuente del mismo torrent, con sus trackers, no hereda metadatos ni pares.
+    local.engine.test_peers = peers;
+    let elsewhere = TorrentFile {
+        trackers: vec!["http://127.0.0.1:9/announce".into()],
+        ..local.wanted.clone()
+    };
+    drop(local.engine.open(&elsewhere).unwrap());
+    assert_eq!(lock(&listings(&local.engine)).len(), 2);
+    local.engine.test_peers = Vec::new();
     // Y para abrirlo tampoco hace falta que quede nadie.
     local.seeders.drain(..).for_each(Seeder::stop);
     drop(local.engine.open(&local.wanted).unwrap());
@@ -508,9 +569,43 @@ fn playing_a_probed_torrent_does_not_resolve_it_again() {
         Err(TorrentError::Open(_))
     ));
 
-    local.engine.turn_off();
-    assert!(lock(&local.engine.listings).is_empty());
     local.finish();
+}
+
+fn listings(engine: &RqbitEngine) -> Arc<Listings> {
+    lock(&engine.running).as_ref().unwrap().listings.clone()
+}
+
+#[test]
+fn a_resolution_that_ends_after_turning_off_is_not_kept() {
+    let engine = RqbitEngine::new(work_dir(&format!("vttvbox-apagado-{}", std::process::id())));
+    engine.turn_on().unwrap();
+    // Lo que retiene una apertura en curso.
+    let in_flight = listings(&engine);
+    engine.turn_off();
+    engine.turn_on().unwrap();
+    remember(&in_flight, ("a".into(), Vec::new()), b"x", &[]);
+    assert!(lock(&listings(&engine)).is_empty());
+    engine.turn_off();
+}
+
+#[test]
+fn remembered_listings_stay_within_the_memory_limit() {
+    let listings = Listings::default();
+    let entry = vec![0; MAX_LISTING_BYTES / 8];
+    remember(
+        &listings,
+        ("enorme".into(), Vec::new()),
+        &[&entry[..], b"x"].concat(),
+        &[],
+    );
+    assert!(lock(&listings).is_empty());
+    for i in 0..9 {
+        remember(&listings, (i.to_string(), Vec::new()), &entry, &[]);
+        let used: usize = lock(&listings).values().map(|(bytes, _)| bytes.len()).sum();
+        assert!(used <= MAX_LISTING_BYTES);
+    }
+    assert_eq!(lock(&listings).len(), 1);
 }
 
 #[test]

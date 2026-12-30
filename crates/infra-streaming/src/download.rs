@@ -36,13 +36,14 @@ impl RqbitEngine {
         to: &Path,
         progress: &Progress,
     ) -> Result<(), DownloadError> {
-        let (runtime, mut stopped, session) = {
+        let (runtime, mut stopped, session, listings) = {
             let running = lock(&self.running);
             let running = running.as_ref().ok_or(DownloadError::EngineOff)?;
             (
                 running.runtime.handle().clone(),
                 running.stop.subscribe(),
                 running.downloads.clone(),
+                running.listings.clone(),
             )
         };
         // Se suelta al volver: despierta a quien siga leyendo.
@@ -52,7 +53,7 @@ impl RqbitEngine {
             let limit = Instant::now() + OPEN_TIMEOUT;
             let stop = progress.stop_flag();
             let session = bounded(&mut stopped, stop, limit, session).await??;
-            let listed = list(session, &self.listings, file, self.peers());
+            let listed = list(session, &listings, file, self.peers());
             let listed = bounded(&mut stopped, stop, limit, listed).await??;
             let files: Vec<_> = listed
                 .info

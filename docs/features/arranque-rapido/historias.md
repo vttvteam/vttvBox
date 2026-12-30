@@ -93,4 +93,4 @@ Cubre: RF-04.22. Mejora 6 del informe de velocidad, justificada por la medición
 3. CA-192.3: Medido con HU-180 en las mismas condiciones, la mediana de clic a primer fotograma con un torrent ya probado baja respecto a la de AD-249.
 4. CA-192.4: Se mantienen el consentimiento, el límite de disco (RNF-15) y la regla de no abrir puertos de escucha (RNF-05).
 
-**Estado.** pendiente (escrita en el encargo nocturno; aprobada por delegación).
+**Estado.** en progreso: implementada (Marta, 2026-12-30, commit 7b818c3); criterios en `docs/04-calidad.md`.
