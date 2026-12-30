@@ -479,6 +479,40 @@ impl Local {
     }
 }
 
+/// CA-192.1 y CA-192.2: lo que resolvió la prueba de fuentes no se vuelve a buscar.
+#[test]
+fn playing_a_probed_torrent_does_not_resolve_it_again() {
+    let _guard = watchdog(Duration::from_secs(120));
+    let mut local = Local::new("ya-probado", MIB, 64 * 1024, DEFAULT_CACHE_LIMIT);
+    let idle = AtomicBool::new(false);
+    local.engine.answers(&local.wanted, false, &idle).unwrap();
+    // Sin DHT, trackers ni pares conocidos, el contenido solo puede salir de lo guardado.
+    local.engine.test_peers = Vec::new();
+    let mut player = local.engine.open(&local.wanted).unwrap();
+    // Sin mover la posición, lo primero que llega es el principio del archivo.
+    let mut head = [0u8; 1024];
+    let read = player.read(&mut head).unwrap();
+    assert!(read > 0);
+    assert_eq!(head[..read], std::fs::read(&local.video).unwrap()[..read]);
+    drop(player);
+    // Y para abrirlo tampoco hace falta que quede nadie.
+    local.seeders.drain(..).for_each(Seeder::stop);
+    drop(local.engine.open(&local.wanted).unwrap());
+
+    let other = TorrentFile {
+        info_hash: "1".repeat(40),
+        ..local.wanted.clone()
+    };
+    assert!(matches!(
+        local.engine.open(&other),
+        Err(TorrentError::Open(_))
+    ));
+
+    local.engine.turn_off();
+    assert!(lock(&local.engine.listings).is_empty());
+    local.finish();
+}
+
 #[test]
 fn an_evicted_piece_is_downloaded_again_and_is_not_taken_for_damaged() {
     let _guard = watchdog(Duration::from_secs(120));

@@ -67,6 +67,12 @@ const WORKERS: usize = 2;
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(5);
 /// Disco que ocupa como máximo un torrent si no se elige otra cosa (AD-78).
 pub const DEFAULT_CACHE_LIMIT: u64 = 4 << 30;
+/// Torrents cuyos metadatos se recuerdan como mucho.
+const MAX_LISTINGS: usize = 64;
+
+/// Metadatos y pares de cada torrent ya resuelto, por hash en minúsculas (AD-249). Solo en
+/// memoria.
+type Listings = Mutex<HashMap<String, (Vec<u8>, Vec<std::net::SocketAddr>)>>;
 
 /// Lo que existe mientras el motor está encendido.
 struct Running {
@@ -102,6 +108,8 @@ pub struct RqbitEngine {
     running: Mutex<Option<Running>>,
     /// Disco que puede ocupar cada torrent que se abra, en bytes.
     cache_limit: AtomicU64,
+    /// Para no resolver dos veces el mismo magnet. Se vacía al apagar.
+    listings: Listings,
     /// Pares de una prueba local; con ellos no se usa el DHT.
     #[cfg(test)]
     test_peers: Vec<std::net::SocketAddr>,
@@ -115,6 +123,7 @@ impl RqbitEngine {
             data_dir,
             running: Mutex::new(None),
             cache_limit: AtomicU64::new(DEFAULT_CACHE_LIMIT),
+            listings: Listings::default(),
             #[cfg(test)]
             test_peers: Vec::new(),
         }
@@ -213,7 +222,7 @@ impl RqbitEngine {
         let peers = self.peers();
         let mut watched = stopped.clone();
         let source = TorrentSource::open(runtime, stopped, lease, total, async {
-            let listed = list(&session, file, peers);
+            let listed = list(&session, &self.listings, file, peers);
             let listed = bounded(&mut watched, cancelled, listed_by, listed).await??;
             let opening = open_probe(&session, file, listed, request);
             bounded(&mut watched, cancelled, deadline, opening).await?
@@ -336,6 +345,7 @@ impl TorrentEngine for RqbitEngine {
         drop(running.probes);
         drop(running.downloads);
         running.runtime.shutdown_timeout(SHUTDOWN_WAIT);
+        lock(&self.listings).clear();
         remove_dir(&self.data_dir);
         tracing::info!("motor de torrents apagado");
     }
@@ -361,7 +371,7 @@ impl TorrentEngine for RqbitEngine {
             stopped,
             lease,
             OPEN_TIMEOUT,
-            open_file(&session, file, request, peers),
+            open_file(&session, &self.listings, file, request, peers),
         )?;
         Ok(Box::new(source))
     }
@@ -381,7 +391,7 @@ impl TorrentEngine for RqbitEngine {
         let peers = self.peers();
         let mut kept = None;
         let mut source = TorrentSource::open(runtime, stopped, lease, OPEN_TIMEOUT, async {
-            let listed = list(&session, file, peers).await?;
+            let listed = list(&session, &self.listings, file, peers).await?;
             let added = add_listed(&session, file, listed, request).await?;
             let opened = read_from(&added, SKIP_AFTER, KEEP_EDGES).await?;
             kept = Some(added);
@@ -648,16 +658,24 @@ struct Request {
 }
 
 /// Solo los metadatos: se decide por los nombres antes de descargar o crear nada. `peers`
-/// son pares ya conocidos; la aplicación no tiene ninguno.
+/// son pares ya conocidos; la aplicación no tiene ninguno. Un torrent que está en `listings` no
+/// se vuelve a buscar en la red.
 async fn list(
     session: &Arc<Session>,
+    listings: &Listings,
     file: &TorrentFile,
     peers: Vec<std::net::SocketAddr>,
 ) -> Result<ListOnlyResponse, TorrentError> {
     let open = |e: &dyn std::fmt::Display| TorrentError::Open(e.to_string());
+    let hash = file.info_hash.to_ascii_lowercase();
+    let known = lock(listings).get(&hash).cloned();
+    let source = match &known {
+        Some((bytes, _)) => AddTorrent::from_bytes(bytes.clone()),
+        None => AddTorrent::from_url(magnet(file)),
+    };
     let listed = session
         .add_torrent(
-            AddTorrent::from_url(magnet(file)),
+            source,
             Some(AddTorrentOptions {
                 list_only: true,
                 initial_peers: Some(peers.clone()),
@@ -669,18 +687,30 @@ async fn list(
     let AddTorrentResponse::ListOnly(mut listed) = listed else {
         return Err(open(&"respuesta inesperada al listar el torrent"));
     };
-    listed.seen_peers.extend(peers);
+    if let Some((_, seen)) = known {
+        listed.seen_peers = seen;
+    } else {
+        listed.seen_peers.extend(peers);
+        let mut listings = lock(listings);
+        // shortcut: al llenarse se vacía entera; un LRU si se prueban más de 64 torrents seguidos.
+        if listings.len() >= MAX_LISTINGS {
+            listings.clear();
+        }
+        let entry = (listed.torrent_bytes.to_vec(), listed.seen_peers.clone());
+        listings.insert(hash, entry);
+    }
     Ok(listed)
 }
 
 /// Abre un archivo de un torrent con su ventana de caché.
 async fn open_file(
     session: &Arc<Session>,
+    listings: &Listings,
     file: &TorrentFile,
     request: Request,
     peers: Vec<std::net::SocketAddr>,
 ) -> Result<Opened, TorrentError> {
-    let listed = list(session, file, peers).await?;
+    let listed = list(session, listings, file, peers).await?;
     open_listed(session, file, listed, request, SKIP_AFTER, KEEP_EDGES).await
 }
 

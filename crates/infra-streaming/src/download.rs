@@ -52,7 +52,7 @@ impl RqbitEngine {
             let limit = Instant::now() + OPEN_TIMEOUT;
             let stop = progress.stop_flag();
             let session = bounded(&mut stopped, stop, limit, session).await??;
-            let listed = list(session, file, self.peers());
+            let listed = list(session, &self.listings, file, self.peers());
             let listed = bounded(&mut stopped, stop, limit, listed).await??;
             let files: Vec<_> = listed
                 .info
