@@ -65,3 +65,12 @@ Alternatives considered: conservar las insignias (AD-240); dejar las salidas baj
 Decision: durante la carga solo quedan la foto, la flecha, el título y el anillo con la fase. A los 10 s aparece abajo a la izquierda la tecla dibujada «Esc» con «Volver» (la flecha en TV, porque no hay icono del botón Volver del mando), y a los 20 s, en la misma fila, «Elegir otra fuente» como botón de cristal. Lo implementó Pablo el 2026-12-30.
 Consequences: cambian CA-184.1 y CA-184.3. Lo que se desvanece deja de recibir el foco desde el primer instante (`input::seal`). Además se corrigieron los hallazgos de la revisión: un enlace no se queda sin idioma, se mide la conexión de una en una, se borró `check_languages` y `reveal()` ya no calcula de más.
 Status: active
+
+## AD-249: Las mediciones apuntan a la apertura, no a la búsqueda
+
+Date: 2026-12-30
+Context: el plan dejaba las mejoras 4 a 7 del informe de velocidad a lo que dijeran las mediciones de HU-180.
+Alternatives considered: hacer todas; ninguna; solo la que ataque el cuello de botella medido.
+Decision: en 6 arranques en frío con addons reales, la propuesta llega en una mediana de 178 ms (p95 1,8 s), pero de clic a primer fotograma pasan 5,9 s de mediana (p95 8,7 s), y casi todo ese tiempo es la apertura (de `clic` a `apertura`), con un torrent. Solo se justifica la mejora 6: reutilizar los metadatos del torrent ya probado y pedir antes las primeras piezas. La 4 (competir dentro de los cinco puestos), la 5 (reutilizar consultas) y la 7 (recordar fallos) atacan una búsqueda que ya es rápida, así que se descartan por ahora.
+Consequences: la mejora 6 necesita su propia historia (HU-192) y toca `infra-streaming`. Las demás se pueden reabrir si cambian las mediciones.
+Status: active

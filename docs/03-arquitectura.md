@@ -309,4 +309,5 @@ Según ISO/IEC/IEEE 42010. La lista la propuso el asistente a partir de `00-cont
 - [AD-246](features/descargas-en-posteres/decisiones.md#ad-246-descargas-como-rejilla-de-pósteres-en-los-dos-modos) Descargas como rejilla de pósteres en los dos modos
 - [AD-247](features/idioma-en-el-reproductor/decisiones.md#ad-247-cambiar-de-fuente-sin-perder-el-minuto) Cambiar de fuente sin perder el minuto
 - [AD-248](features/ficha-que-elige/decisiones.md#ad-248-arreglos-de-las-críticas-de-usuarios-2026-12-30) Arreglos de las críticas de usuarios
+- [AD-249](features/arranque-rapido/decisiones.md#ad-249-las-mediciones-apuntan-a-la-apertura-no-a-la-búsqueda) Las mediciones apuntan a la apertura, no a la búsqueda
 - [AD-213](features/descarga-de-peliculas/decisiones.md#ad-213-la-descarga-usa-el-panel-de-elegir-fuente-con-filtros-propios) La descarga usa el panel de «Elegir fuente» con filtros propios

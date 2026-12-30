@@ -79,3 +79,18 @@ Cubre: RF-04.22. Sustituye a CA-175.8 y a la pantalla «Conectando» del reprodu
 7. CA-184.7: En TV, con las medidas de `tv-c01` a `tv-c06`: título de 80 px o más y ningún texto por debajo de 22 px.
 
 **Estado.** en progreso: implementada; criterios en `docs/04-calidad.md` (2026-12-30).
+
+## HU-192: Abrir antes un torrent ya probado
+
+Cubre: RF-04.22. Mejora 6 del informe de velocidad, justificada por la medición (AD-249).
+
+**Historia.** Como espectador, quiero que, al pulsar, un torrent que ya se comprobó empiece antes.
+
+**Criterios de aceptación.**
+
+1. CA-192.1: Si la fuente que se reproduce es un torrent que la prueba de fuentes ya resolvió (metadatos obtenidos), la reproducción reutiliza esos metadatos en lugar de resolverlos otra vez.
+2. CA-192.2: Al abrir, se piden primero las piezas del principio del archivo elegido.
+3. CA-192.3: Medido con HU-180 en las mismas condiciones, la mediana de clic a primer fotograma con un torrent ya probado baja respecto a la de AD-249.
+4. CA-192.4: Se mantienen el consentimiento, el límite de disco (RNF-15) y la regla de no abrir puertos de escucha (RNF-05).
+
+**Estado.** pendiente (escrita en el encargo nocturno; aprobada por delegación).
