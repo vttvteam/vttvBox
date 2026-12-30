@@ -649,14 +649,14 @@ fn disks(sizes: impl Iterator<Item = (PathBuf, u64)>) -> Vec<Disk> {
 
 /// Lo que distingue un disco de otro.
 #[cfg(windows)]
-type DiskId = String;
+pub(crate) type DiskId = String;
 /// Lo que distingue un disco de otro.
 #[cfg(not(windows))]
-type DiskId = u64;
+pub(crate) type DiskId = u64;
 
 /// El disco de `path` y su nombre: la letra, o el recurso compartido.
 #[cfg(windows)]
-fn disk_of(path: &Path) -> io::Result<(DiskId, String)> {
+pub(crate) fn disk_of(path: &Path) -> io::Result<(DiskId, String)> {
     use std::path::{Component, Prefix};
     // Resuelve las carpetas que apuntan a otro disco.
     let real = fs::canonicalize(path)?;
@@ -679,7 +679,7 @@ fn disk_of(path: &Path) -> io::Result<(DiskId, String)> {
 
 /// El disco de `path` y su nombre: la carpeta donde está montado.
 #[cfg(not(windows))]
-fn disk_of(path: &Path) -> io::Result<(DiskId, String)> {
+pub(crate) fn disk_of(path: &Path) -> io::Result<(DiskId, String)> {
     use std::os::unix::fs::MetadataExt;
     let real = fs::canonicalize(path)?;
     let id = fs::metadata(&real)?.dev();

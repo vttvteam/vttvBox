@@ -33,6 +33,8 @@ struct Fakes {
     alive: Mutex<bool>,
     /// Y son listas HLS.
     hls: Mutex<bool>,
+    future_episode: Mutex<Option<u16>>,
+    versions: Mutex<bool>,
     /// Idioma de la pista de audio de las fuentes directas; sin él no se pueden leer.
     track: Mutex<Option<&'static str>>,
     /// Las pistas no llegan mientras sea cierto.
@@ -82,7 +84,13 @@ impl MetadataProvider for Fakes {
         })
     }
     fn episodes(&self, _: u64, season: u16) -> Result<Vec<Episode>, MetadataError> {
-        Ok((1..=3).map(|number| episode(season, number)).collect())
+        let future = *self.future_episode.lock().unwrap();
+        Ok((1..=3)
+            .map(|number| Episode {
+                aired: Some(number) != future,
+                ..episode(season, number)
+            })
+            .collect())
     }
 }
 
@@ -138,6 +146,15 @@ impl StreamProvider for Fakes {
         };
         if let Some(named) = *self.named.lock().unwrap() {
             stream.description = named.into();
+        }
+        if *self.versions.lock().unwrap() {
+            stream.description = if index == 0 {
+                "1080p Latino"
+            } else {
+                "720p Castellano"
+            }
+            .into();
+            stream.source = StreamSource::Url(format!("http://127.0.0.1/{index}.mp4"));
         }
         // Cada addon da su torrent, para que no se unan.
         if let StreamSource::Torrent(file) = &mut stream.source
@@ -332,6 +349,8 @@ fn fake_service(
         // Los enlaces responden, salvo en las pruebas de la conexión, que dicen cuándo.
         alive: Mutex::new(!testing),
         hls: Mutex::default(),
+        future_episode: Mutex::default(),
+        versions: Mutex::default(),
         track: Mutex::default(),
         held: Mutex::default(),
         named: Mutex::default(),
@@ -1993,6 +2012,62 @@ fn the_download_panel_reuses_what_the_list_already_knows(cx: &mut TestAppContext
     assert_eq!(asked(&it), (2, 3));
 }
 
+#[gpui::test]
+fn activity_records_the_manual_source_instead_of_the_proposal(cx: &mut TestAppContext) {
+    let (store, queue) = download::fake::queue(Vec::new());
+    cx.update(|cx| cx.set_global(download::Downloads(queue.clone())));
+    let engine = Torrents::new(Arc::new(TestEngine::default()));
+    let mut it = fake_page(
+        cx,
+        &[(0, Some(1)), (0, Some(1))],
+        Default::default(),
+        None,
+        engine,
+    );
+    *it.fakes.versions.lock().unwrap() = true;
+    let movie = it.page.read_with(it.cx, |page, _| page.movie.clone());
+    movie.update(it.cx, MovieView::open_download);
+    it.checked();
+    movie.update(it.cx, |view, cx| {
+        let StreamsState::Ready(found) = &view.streams else {
+            panic!("faltan las fuentes");
+        };
+        let first = found
+            .report
+            .streams()
+            .find(|of| of.description.contains("1080p"))
+            .unwrap()
+            .clone();
+        view.chose(&first, cx);
+        assert_eq!(view.revealed_stream(), Some(&first));
+    });
+    click("sources/row/1-0", it.cx);
+    it.cx.run_until_parked();
+    click("download/app", it.cx);
+    for _ in 0..3000 {
+        it.cx.run_until_parked();
+        if !store.added.lock().unwrap().is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let added = store.added.lock().unwrap()[0].clone();
+    assert_eq!(
+        added.source,
+        StreamSource::Url("http://127.0.0.1/1.mp4".into())
+    );
+    let detail = added.detail.unwrap();
+    assert!(detail.contains("720p"), "{detail}");
+    assert!(detail.contains("Castellano"), "{detail}");
+    queue.pause_all(
+        &queue
+            .list()
+            .iter()
+            .map(|of| of.download.id)
+            .collect::<Vec<_>>(),
+    );
+}
+
 /// CA-140.6: un enlace sin probar se comprueba al elegirlo, y una lista HLS no se guarda.
 #[gpui::test]
 fn an_untested_link_is_checked_before_downloading_it(cx: &mut TestAppContext) {
@@ -2022,12 +2097,15 @@ fn a_series_without_its_first_source_cannot_be_downloaded(cx: &mut TestAppContex
     for _ in 0..1000 {
         it.cx.run_until_parked();
         note = movie.read_with(it.cx, |movie, _| movie.batch_notice());
-        if matches!(&note, Some((_, Some(text))) if !text.starts_with("Buscando")) {
+        if matches!(&note, Some((_, Some(text), _)) if !text.starts_with("Buscando")) {
             break;
         }
         std::thread::sleep(Duration::from_millis(1));
     }
-    assert_eq!(note, Some((None, Some("La fuente no responde.".into()))));
+    assert_eq!(
+        note,
+        Some((None, Some("La fuente no responde.".into()), false))
+    );
 }
 
 /// CA-141.1: de un torrent sin probar, el tamaño anunciado basta para saber si cabe.

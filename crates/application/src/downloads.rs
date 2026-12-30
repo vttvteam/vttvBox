@@ -85,6 +85,8 @@ pub struct NewDownload {
     pub title: SavedTitle,
     /// El episodio, si es de una serie.
     pub episode: Option<DownloadedEpisode>,
+    /// Calidad y audio de la fuente elegida, si se conocen.
+    pub detail: Option<String>,
     /// Su año, si se sabe.
     pub year: Option<u16>,
     /// Tamaño que declaró la fuente al probarla.
@@ -123,6 +125,8 @@ pub struct Download {
     pub title: SavedTitle,
     /// El episodio, si es de una serie.
     pub episode: Option<DownloadedEpisode>,
+    /// Calidad y audio de la fuente elegida, si se conocen.
+    pub detail: Option<String>,
     /// Su año, si se sabe.
     pub year: Option<u16>,
     /// Tamaño del vídeo, si se sabe.
@@ -229,6 +233,11 @@ pub trait DownloadStore: Send + Sync {
     fn extras(&self, download: &Download) -> Extras;
     /// Bytes libres en el disco de `folder`, o en el de la aplicación, si se sabe.
     fn free_space(&self, folder: Option<&Path>) -> Option<u64>;
+
+    /// Si ambos destinos comparten el espacio disponible.
+    fn same_volume(&self, first: Option<&Path>, second: Option<&Path>) -> bool {
+        first == second
+    }
 }
 
 /// Puerto que baja un enlace directo.
@@ -675,7 +684,8 @@ impl ManageDownloads {
         if lock(&self.0.queue).holds(new) {
             return Err(DownloadError::Duplicate);
         }
-        self.0.room(new.folder.as_deref(), new.size, 0)?;
+        self.0
+            .admission_room(new.folder.as_deref(), new.size.unwrap_or(0))?;
         let mut download = self.0.store.add(new)?;
         download.state = DownloadState::Waiting;
         let id = download.id;
@@ -699,14 +709,16 @@ impl ManageDownloads {
         let (needed, held) = {
             let queue = lock(&self.0.queue);
             let held: Vec<bool> = all.iter().map(|new| queue.holds(new)).collect();
-            let pending = (queue.items.iter())
-                .filter(|of| of.folder.as_deref() == folder && of.state != DownloadState::Done)
-                .map(|of| of.size.unwrap_or(0).saturating_sub(of.received));
-            let new = (all.iter().zip(&held).filter(|(_, held)| !**held))
-                .map(|(new, _)| new.size.unwrap_or(0));
-            (pending.chain(new).sum(), held)
+            let new = all.iter().zip(&held).filter(|(_, held)| !**held);
+            let needed = new.fold(0u64, |total, (new, _)| {
+                total.saturating_add(new.size.unwrap_or(0))
+            });
+            (needed, held)
         };
-        self.0.room(folder, Some(needed), 0)?;
+        if held.iter().all(|held| *held) {
+            return Ok(vec![None; all.len()]);
+        }
+        self.0.admission_room(folder, needed)?;
         // Aparte hasta tenerlos todos: nada empieza si alguno falla.
         let mut fresh = Queue::default();
         let mut added = Vec::new();
@@ -762,6 +774,25 @@ impl ManageDownloads {
             result = result.and(self.delete(id)).and(self.cancel(id));
         }
         result
+    }
+
+    /// Reanuda desde Actividad, avisando primero si el motor necesita consentimiento.
+    ///
+    /// # Errors
+    /// Devuelve el motivo si el motor está apagado o no se puede leer o reanudar la descarga.
+    pub fn resume_with_consent(&self, id: i64) -> Result<(), DownloadError> {
+        let on = self.0.torrents.get().is_some_and(Torrents::is_on);
+        let stopped = lock(&self.0.queue).items.iter().any(|of| {
+            of.id == id
+                && matches!(
+                    of.state,
+                    DownloadState::Paused(_) | DownloadState::Failed(_)
+                )
+        });
+        if !on && stopped && matches!(self.0.store.source(id)?, StreamSource::Torrent(_)) {
+            return Err(DownloadError::EngineOff);
+        }
+        self.resume(id)
     }
 
     /// Reanuda o reintenta: vuelve a la cola.
@@ -966,6 +997,34 @@ impl Queue {
 }
 
 impl Inner {
+    /// Comprueba una admisión con los bytes aún comprometidos en el mismo volumen.
+    fn admission_room(&self, folder: Option<&Path>, incoming: u64) -> Result<(), DownloadError> {
+        let pending = {
+            let queue = lock(&self.queue);
+            queue
+                .items
+                .iter()
+                .filter(|of| !matches!(of.state, DownloadState::Done | DownloadState::Removing))
+                .map(|of| {
+                    let running = queue.running.as_ref().filter(|(id, _)| *id == of.id);
+                    let (size, received) = running
+                        .map_or((of.size, of.received), |(_, progress)| {
+                            (progress.size().or(of.size), progress.received())
+                        });
+                    (
+                        of.folder.clone(),
+                        size.unwrap_or(0).saturating_sub(received),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let needed = pending
+            .into_iter()
+            .filter(|(other, _)| self.store.same_volume(folder, other.as_deref()))
+            .fold(incoming, |total, (_, left)| total.saturating_add(left));
+        self.room(folder, Some(needed), 0)
+    }
+
     /// Si cabe lo que falta dejando la reserva libre. Sin saber el tamaño, basta la reserva.
     fn room(
         &self,
@@ -1094,6 +1153,7 @@ mod tests {
         next: AtomicU64,
         discarded: Mutex<Vec<i64>>,
         deleted: Mutex<Vec<i64>>,
+        source_override: Mutex<Option<StreamSource>>,
         /// Lo que tarda en crear el archivo de «lenta»: avisa y espera a que la prueba siga.
         slow: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
     }
@@ -1115,6 +1175,7 @@ mod tests {
                 imdb: new.imdb.clone(),
                 title: new.title.clone(),
                 episode: new.episode.clone(),
+                detail: new.detail.clone(),
                 year: new.year,
                 size: new.size,
                 received: 0,
@@ -1124,7 +1185,12 @@ mod tests {
             })
         }
         fn source(&self, id: i64) -> Result<StreamSource, DownloadError> {
-            Ok(StreamSource::Url(id.to_string()))
+            Ok(self
+                .source_override
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or_else(|| StreamSource::Url(id.to_string())))
         }
         fn partial(&self, download: &Download) -> Result<PathBuf, DownloadError> {
             Ok(PathBuf::from(&download.file))
@@ -1157,6 +1223,10 @@ mod tests {
         }
         fn free_space(&self, _: Option<&Path>) -> Option<u64> {
             Some(self.free.load(Ordering::SeqCst))
+        }
+
+        fn same_volume(&self, _: Option<&Path>, _: Option<&Path>) -> bool {
+            true
         }
     }
 
@@ -1194,6 +1264,7 @@ mod tests {
             next: AtomicU64::new(0),
             discarded: Mutex::default(),
             deleted: Mutex::default(),
+            source_override: Mutex::default(),
             slow: Mutex::default(),
         });
         let (started_tx, started) = mpsc::channel();
@@ -1220,6 +1291,7 @@ mod tests {
                 poster: None,
             },
             episode: None,
+            detail: None,
             year: None,
             size: Some(GB),
             source: StreamSource::Url(String::new()),
@@ -1501,6 +1573,43 @@ mod tests {
         assert!(!early(&mp4(b"mdat"), 48));
         assert!(!early(&mp4(b"moov"), 20));
         assert!(early(b"\x1a\x45\xdf\xa3 matroska y mas", 16));
+    }
+
+    #[test]
+    fn a_paused_torrent_remains_paused_when_resume_requires_consent() {
+        let t = bench();
+        *t.disk.source_override.lock().unwrap() =
+            Some(StreamSource::Torrent(domain::TorrentFile {
+                info_hash: "0".repeat(40),
+                file_index: Some(0),
+                trackers: Vec::new(),
+            }));
+        let id = t.queue.add(&film(0)).unwrap();
+        let expected = [DownloadState::Paused(Some(DownloadError::EngineOff))];
+        t.until(&expected);
+        assert_eq!(
+            t.queue.resume_with_consent(id),
+            Err(DownloadError::EngineOff)
+        );
+        assert_eq!(t.states(), expected);
+    }
+
+    #[test]
+    fn a_second_order_accounts_for_unwritten_bytes_on_the_same_volume() {
+        let t = bench();
+        let mut first = film(0);
+        first.size = Some(6 * GB);
+        first.folder = Some("primera".into());
+        let id = t.queue.add(&first).unwrap();
+        t.starts("0");
+
+        let mut second = episode(1);
+        second.size = Some(4 * GB);
+        second.folder = Some("segunda".into());
+        let missing = DownloadError::NoSpace { missing: GB };
+        assert_eq!(t.queue.add(&second), Err(missing.clone()));
+        assert_eq!(t.queue.add_episodes(&[second]), Err(missing));
+        t.queue.pause(id);
     }
 
     /// CA-141.4: sin sitio no empieza, y si el disco se llena se pausa.

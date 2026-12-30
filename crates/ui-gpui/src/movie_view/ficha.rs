@@ -708,9 +708,18 @@ impl MovieView {
         !self.preview
     }
 
-    /// Calidad y audio de la propuesta, para «Actividad».
-    pub(super) fn revealed_traits(&self) -> Option<String> {
-        let badges = &self.revealed.as_ref()?.badges;
+    /// Calidad y audio de la fuente guardada, para «Actividad».
+    pub(super) fn download_traits(&mut self, stream: &Stream, cx: &gpui::App) -> Option<String> {
+        let key = self.table_key(cx);
+        let StreamsState::Ready(found) = &mut self.streams else {
+            return None;
+        };
+        let table = found.table(key, &self.checks);
+        let badges = table
+            .rows
+            .iter()
+            .find(|row| row.stream == *stream)?
+            .badges();
         let audio = badges.audio.as_ref().map(|(_, name)| name.to_string());
         let traits: Vec<_> = badges.quality.iter().cloned().chain(audio).collect();
         (!traits.is_empty()).then(|| traits.join(" · "))

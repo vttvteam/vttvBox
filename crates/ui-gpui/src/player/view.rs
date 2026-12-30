@@ -132,6 +132,8 @@ struct AutoSubtitles {
 
 /// Reproductor a pantalla completa de la ventana, con sus controles.
 pub(crate) struct PlayerView {
+    /// En la ficha principal, la navegación también incluye «Actividad».
+    shared_navigation: bool,
     title: SharedString,
     pub(super) player: Arc<dyn Player>,
     pub(super) frame: Option<Arc<RenderImage>>,
@@ -209,6 +211,24 @@ pub(crate) struct PlayerView {
 }
 
 impl PlayerView {
+    /// Si la raíz de navegación la aporta la ventana.
+    pub(crate) const fn uses_shared_navigation(&self) -> bool {
+        self.shared_navigation
+    }
+
+    /// Usa la raíz de navegación de la ventana que contiene el reproductor.
+    pub(crate) fn share_navigation(&mut self, cx: &mut Context<Self>) {
+        if !self.shared_navigation {
+            self.shared_navigation = true;
+            cx.notify();
+        }
+    }
+
+    /// Devuelve el foco al vídeo al salir de un diálogo sin control de origen.
+    pub(crate) fn playback_focus(&self) -> FocusHandle {
+        self.focus.clone()
+    }
+
     /// Abre el reproductor sobre `player`, que ya puede estar cargando un medio.
     pub(crate) fn new(
         title: String,
@@ -242,6 +262,7 @@ impl PlayerView {
         player.watch_stats(Monitor::offered(cx));
         let title = SharedString::from(title);
         let mut view = Self {
+            shared_navigation: false,
             cover: Cover {
                 title: title.clone(),
                 detail: None,
@@ -1508,7 +1529,12 @@ impl Render for PlayerView {
                     })),
             ));
         }
-        input::root(div().size_full().child(player), cx)
+        let layer = div().size_full().child(player);
+        if self.shared_navigation {
+            layer
+        } else {
+            input::root(layer, cx)
+        }
     }
 }
 

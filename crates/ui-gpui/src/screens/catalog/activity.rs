@@ -3,13 +3,14 @@
 
 use super::CatalogView;
 use crate::input::{self, Spot, actions::GoBack};
-use crate::movie_view::download::{DownloadTraits, Downloads, portion, state_text};
+use crate::movie_view::download::{Downloads, portion, state_text};
 use crate::screens::sources::video_size;
 use crate::shell::Destination;
 use crate::theme;
+use crate::torrent_panel::{Engine, TorrentPanel};
 use crate::widgets::button::{RING_ROOM, button, icon_button, named};
 use crate::widgets::icon;
-use application::{DownloadState, DownloadStatus, NavPlace};
+use application::{DownloadError, DownloadState, DownloadStatus, NavPlace};
 use gpui::{
     AnyElement, Context, FontWeight, ObjectFit, ScrollHandle, Window, accesskit::Role, div, img,
     prelude::*, px, relative, rems,
@@ -29,6 +30,7 @@ pub(super) struct Activity {
     /// Lo último que se pintó.
     seen: Vec<DownloadStatus>,
     scroll: ScrollHandle,
+    resume_after_consent: Vec<i64>,
 }
 
 fn running(of: &DownloadStatus) -> bool {
@@ -43,6 +45,24 @@ fn stopped(of: &DownloadStatus) -> bool {
         of.download.state,
         DownloadState::Paused(_) | DownloadState::Failed(_)
     )
+}
+
+fn indicator_items(list: &[DownloadStatus]) -> (&'static str, Vec<&DownloadStatus>) {
+    let group = |of: &DownloadStatus| match of.download.state {
+        DownloadState::Active => Some((0, "Descargando")),
+        DownloadState::Waiting => Some((1, "En espera")),
+        DownloadState::Paused(_) => Some((2, "En pausa")),
+        DownloadState::Failed(_) => Some((3, "Detenidas")),
+        _ => None,
+    };
+    let Some(category) = list.iter().filter_map(group).min() else {
+        return ("Actividad", Vec::new());
+    };
+    let items = list
+        .iter()
+        .filter(|of| group(of) == Some(category))
+        .collect();
+    (category.1, items)
 }
 
 impl CatalogView {
@@ -70,41 +90,43 @@ impl CatalogView {
     pub(super) fn open_activity(&mut self, cx: &mut Context<Self>) {
         if !self.activity.open {
             self.activity.open = true;
-            input::open_dialog(ACTIVITY, cx);
+            input::restore_dialog(ACTIVITY, TRIGGER, cx);
             cx.notify();
         }
     }
 
-    pub(super) fn close_activity(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn close_activity(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.activity.open = false;
         input::close_dialog(ACTIVITY, cx);
+        if input::top_dialog(cx).is_none()
+            && !Downloads::get(cx)
+                .is_some_and(|queue| queue.list().iter().any(|of| running(of) || stopped(of)))
+        {
+            if let Some(player) = self.current_playback(cx).cloned() {
+                let player = player.read(cx);
+                let handle = player.playback_focus();
+                window.focus(&handle, cx);
+            } else {
+                input::refocus("shell/avatar", cx);
+            }
+        }
         cx.notify();
     }
 
     /// «Descargando N» junto al avatar, solo con algo sin terminar (CA-186.1).
     pub(super) fn activity_indicator(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let list = Downloads::get(cx)?.list();
-        let pending: Vec<_> = (list.iter())
-            .filter(|of| running(of) || stopped(of))
-            .collect();
+        let (state, pending) = indicator_items(&list);
         if pending.is_empty() && !self.activity.open {
             return None;
         }
-        let moving = pending.iter().any(|of| running(of));
-        let label = format!(
-            "{} {}",
-            if moving { "Descargando" } else { "En pausa" },
-            pending.len()
-        );
+        let label = if pending.is_empty() {
+            "Actividad".into()
+        } else {
+            format!("{state} {}", pending.len())
+        };
         let part = pending.iter().map(|of| portion(&of.download)).sum::<f32>()
             / pending.len().max(1) as f32;
-        let top = theme::nav(cx) == NavPlace::Top;
-        // Al lado de la ventana solo cabe el número.
-        let shown = if top {
-            label.clone()
-        } else {
-            pending.len().to_string()
-        };
         let pill = div()
             .h(rems(2.25))
             .px_3()
@@ -117,7 +139,7 @@ impl CatalogView {
             .text_sm()
             .font_weight(FontWeight::SEMIBOLD)
             .child(icon::progress_ring(part, 1., theme::text()))
-            .child(shown);
+            .child(label.clone());
         let indicator = named(
             div()
                 .id("activity-indicator")
@@ -138,6 +160,62 @@ impl CatalogView {
             )
             .into_any_element(),
         )
+    }
+
+    fn resume_activity(&mut self, ids: Vec<i64>, cx: &mut Context<Self>) {
+        let Some(downloads) = Downloads::get(cx).filter(|_| !ids.is_empty()) else {
+            return;
+        };
+        let engine_was_on = *self.torrents.read(cx).engine() == Engine::On;
+        cx.spawn(async move |this, cx| {
+            let waiting = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut waiting = Vec::new();
+                    for id in ids {
+                        match downloads.resume_with_consent(id) {
+                            Err(DownloadError::EngineOff) => waiting.push(id),
+                            Err(error) => tracing::warn!(%error, "no se pudo reanudar la descarga"),
+                            Ok(()) => {}
+                        }
+                    }
+                    waiting
+                })
+                .await;
+            this.update(cx, |view, cx| {
+                if !waiting.is_empty() {
+                    if *view.torrents.read(cx).engine() == Engine::On {
+                        if !engine_was_on {
+                            view.resume_activity(waiting, cx);
+                        }
+                    } else {
+                        view.activity.resume_after_consent.extend(waiting);
+                        view.activity.resume_after_consent.sort_unstable();
+                        view.activity.resume_after_consent.dedup();
+                        view.torrents.update(cx, TorrentPanel::ask);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn activity_engine_changed(
+        &mut self,
+        panel: gpui::Entity<TorrentPanel>,
+        cx: &mut Context<Self>,
+    ) {
+        match panel.read(cx).engine() {
+            Engine::On => {
+                let ids = std::mem::take(&mut self.activity.resume_after_consent);
+                self.resume_activity(ids, cx);
+            }
+            Engine::Off | Engine::Failed(_) => self.activity.resume_after_consent.clear(),
+            _ => {}
+        }
+        cx.notify();
     }
 
     /// La lista, bajo el indicador (CA-186.2).
@@ -161,7 +239,7 @@ impl CatalogView {
             ),
             Spot::new("activity/close").in_dialog(ACTIVITY).initial(),
             cx,
-            |view, _, _, cx| view.close_activity(cx),
+            |view, _, window, cx| view.close_activity(window, cx),
         );
         let rows: Vec<_> = (list.iter().enumerate())
             .map(|(i, of)| self.activity_row(i, of, window, cx))
@@ -186,16 +264,14 @@ impl CatalogView {
                 face,
                 Spot::new("activity/all").in_dialog(ACTIVITY),
                 cx,
-                move |_, _, _, cx| {
+                move |view, _, _, cx| {
                     let Some(downloads) = Downloads::get(cx) else {
                         return;
                     };
                     if pause {
                         downloads.pause_all(&ids);
-                    } else if let Err(error) =
-                        halted.iter().try_for_each(|&id| downloads.resume(id))
-                    {
-                        tracing::warn!(%error, "no se pudieron reanudar las descargas");
+                    } else {
+                        view.resume_activity(halted.clone(), cx);
                     }
                     cx.notify();
                 },
@@ -267,8 +343,12 @@ impl CatalogView {
             .debug_selector(|| "activity-scrim".into())
             .absolute()
             .inset_0()
-            .on_click(cx.listener(|view, _, _, cx| view.close_activity(cx)));
-        let place = theme::nav(cx);
+            .on_click(cx.listener(|view, _, window, cx| view.close_activity(window, cx)));
+        let place = if self.current_playback(cx).is_some() {
+            NavPlace::Top
+        } else {
+            theme::nav(cx)
+        };
         // Bajo el indicador o, con la barra a un lado, junto a ella.
         let holder = div()
             .absolute()
@@ -286,7 +366,7 @@ impl CatalogView {
         let layer = div()
             .absolute()
             .inset_0()
-            .on_action(cx.listener(|view, _: &GoBack, _, cx| view.close_activity(cx)))
+            .on_action(cx.listener(|view, _: &GoBack, window, cx| view.close_activity(window, cx)))
             .child(outside)
             .child(holder);
         Some(input::dialog(ACTIVITY, layer, cx))
@@ -306,10 +386,7 @@ impl CatalogView {
         let detail = match &of.episode {
             Some(episode) => format!("Serie · T{} E{}", episode.season, episode.number),
             None => {
-                let traits = cx
-                    .try_global::<DownloadTraits>()
-                    .and_then(|traits| traits.0.get(&id).cloned())
-                    .or_else(|| of.size.map(video_size));
+                let traits = of.detail.clone().or_else(|| of.size.map(video_size));
                 match traits {
                     Some(traits) => format!("Película · {traits}"),
                     None => "Película".into(),
@@ -387,8 +464,8 @@ impl CatalogView {
                 .in_dialog(ACTIVITY)
                 .in_list(&self.activity.scroll, i),
             cx,
-            |view, _, _, cx| {
-                view.close_activity(cx);
+            |view, _, window, cx| {
+                view.close_activity(window, cx);
                 view.show_downloads(cx);
             },
         )
@@ -399,5 +476,37 @@ impl CatalogView {
         self.library.show_downloads();
         self.go(Destination::Library, cx);
         input::focus_initial(cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::screens::outage::TestDownloads;
+
+    #[test]
+    fn the_indicator_only_counts_transfers_that_match_its_label() {
+        let status = |state| {
+            let mut download = TestDownloads::film();
+            download.state = state;
+            DownloadStatus {
+                download,
+                speed: 0,
+                restarted: false,
+                checking: false,
+            }
+        };
+        let list = [
+            status(DownloadState::Active),
+            status(DownloadState::Paused(Some(DownloadError::NoSpace {
+                missing: 2_000_000_000,
+            }))),
+            status(DownloadState::Failed(DownloadError::NoAnswer)),
+        ];
+        assert_eq!(indicator_items(&list), ("Descargando", vec![&list[0]]));
+        assert_eq!(indicator_items(&list[1..]), ("En pausa", vec![&list[1]]));
+        let warning = state_text(&list[1].download);
+        assert!(warning.starts_with("Faltan 2"));
+        assert!(warning.contains("reanuda"));
     }
 }

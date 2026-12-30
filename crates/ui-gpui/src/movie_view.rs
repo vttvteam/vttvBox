@@ -408,8 +408,11 @@ pub struct MovieView {
     download: Option<download::Download>,
     /// Se eligió qué descargar y falta decir dónde (HU-141).
     saving: Option<download::Saving>,
+    download_error: Option<String>,
+    order_episodes: Vec<(u16, u16)>,
     /// Se pidió descargar sin propuesta aún (CA-187.2).
     ordered: Option<download::Order>,
+    order_consent: bool,
     /// Torrent que se descarga si se enciende el motor (CA-185.1).
     awaiting: Option<Stream>,
     /// Los episodios de una serie que se van a descargar juntos (HU-144).
@@ -533,7 +536,10 @@ impl MovieView {
             from_sheet: false,
             download: None,
             saving: None,
+            download_error: None,
+            order_episodes: Vec::new(),
             ordered: None,
+            order_consent: false,
             awaiting: None,
             batch: None,
             planning: None,
@@ -1306,10 +1312,11 @@ impl MovieView {
                 switch.ahead = None;
             }
         }
+        self.download_engine_changed(panel.read(cx).engine().clone(), cx);
         if let Some(stream) = self.awaiting.take() {
             match panel.read(cx).engine().clone() {
                 Engine::On => self.fetch_stream(stream, cx),
-                Engine::Off => download::let_go(cx),
+                Engine::Off => self.fail_download("El motor de torrents sigue apagado.".into(), cx),
                 Engine::Failed(why) => self.fail_download(why, cx),
                 _ => self.awaiting = Some(stream),
             }

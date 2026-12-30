@@ -158,12 +158,6 @@ impl SeriesView {
         }
     }
 
-    /// Cuántos episodios emitidos tiene la temporada a la vista.
-    #[cfg(test)]
-    pub(crate) fn aired_count(&self) -> usize {
-        self.season.map_or(0, |season| self.aired(season).count())
-    }
-
     #[cfg(test)]
     pub(crate) fn next_for_test(&self) -> Option<Entity<MovieView>> {
         self.next.as_ref().map(|(_, view)| view.clone())

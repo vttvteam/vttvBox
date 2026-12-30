@@ -225,7 +225,8 @@ impl CatalogView {
         let addons = cx.new(|cx| AddonsPanel::new(addons, cx));
         let torrents = cx.new(|_| TorrentPanel::new(torrents));
         // El aviso y el control se pintan desde aquí: un cambio del motor repinta la ventana.
-        cx.observe(&torrents, |_, _, cx| cx.notify()).detach();
+        cx.observe(&torrents, Self::activity_engine_changed)
+            .detach();
         torrents.update(cx, TorrentPanel::resume);
         let (service, state) = match service {
             Ok(service) => (Some(service), State::Loading),
@@ -663,6 +664,17 @@ impl CatalogView {
         cx.notify();
     }
 
+    fn current_playback<'a>(
+        &'a self,
+        cx: &'a gpui::App,
+    ) -> Option<&'a Entity<crate::player::view::PlayerView>> {
+        match &self.opened {
+            Some(Opened::Movie(movie)) => movie.read(cx).playback(),
+            Some(Opened::Series(series)) => series.read(cx).playback(cx),
+            None => None,
+        }
+    }
+
     /// Escape cierra el diálogo superior o vuelve en la ficha activa por el mismo camino
     /// que su botón de volver, que detiene la reproducción.
     fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -675,6 +687,7 @@ impl CatalogView {
             return;
         }
         match input::top_dialog(cx) {
+            Some(activity::ACTIVITY) => self.close_activity(window, cx),
             Some(library::COLLECTION_DIALOG) => self.library.dismiss_collection_dialog(cx),
             Some(library::REMOVE) => self.library.dismiss(cx),
             Some(library::DISCARD) => self.library.keep_download(cx),
@@ -852,19 +865,31 @@ impl Render for CatalogView {
         }
         self.storage_shown = shown;
         let tv = self.mode == DisplayMode::Television;
-        let playback = match &self.opened {
-            Some(Opened::Movie(movie)) => movie.read(cx).playback(),
-            Some(Opened::Series(series)) => series.read(cx).playback(cx),
-            None => None,
-        };
         let curtain = match &self.opened {
             Some(Opened::Movie(movie)) => movie.read(cx).curtain(cx),
             Some(Opened::Series(series)) => series.read(cx).curtain(cx),
             None => Default::default(),
         };
         // El reproductor espera a que la ficha termine de despejarse (CA-184.1).
-        if let Some(player) = playback.filter(|_| !curtain.cleared || curtain.done) {
-            return div().size_full().child(player.clone());
+        if let Some(player) = self
+            .current_playback(cx)
+            .filter(|_| !curtain.cleared || curtain.done)
+            .cloned()
+        {
+            if !player.read(cx).uses_shared_navigation() {
+                player.update(cx, crate::player::view::PlayerView::share_navigation);
+            }
+            let indicator = self.activity_indicator(cx);
+            let panel = self.activity_panel(window, cx);
+            let layer = div()
+                .size_full()
+                .relative()
+                .on_action(cx.listener(|view, _: &GoBack, window, cx| view.back(window, cx)))
+                .child(player)
+                .child(div().absolute().top_3().right_4().children(indicator))
+                .children(panel)
+                .child(self.torrents.clone());
+            return input::root(layer, cx);
         }
 
         let fill = || div().flex_1().min_w_0().min_h_0();
@@ -1229,10 +1254,10 @@ mod tests {
             cx.bind_keys(input::actions::bindings());
             cx.set_global(crate::movie_view::download::Downloads(downloads.clone()));
         });
-        let (_view, cx) = cx.add_window_view(catalog(1));
+        let (view, cx) = cx.add_window_view(catalog(1));
         assert!(cx.debug_bounds("activity-indicator").is_some());
-        cx.update(|window, cx| input::focus_for_test("shell/activity", window, cx));
-        cx.simulate_keystrokes("enter");
+        click("shell/library", cx);
+        view.update(cx, CatalogView::open_activity);
         cx.run_until_parked();
         assert!(cx.debug_bounds("activity-panel").is_some());
         assert!(cx.debug_bounds("activity-row-1").is_some());
@@ -1256,6 +1281,19 @@ mod tests {
         cx.run_until_parked();
         assert!(cx.debug_bounds("activity-panel").is_none());
         focused("shell/activity", cx);
+        click("shell/activity", cx);
+        cx.run_until_parked();
+        click("activity/close", cx);
+        cx.run_until_parked();
+        focused("shell/activity", cx);
+
+        click("shell/activity", cx);
+        cx.run_until_parked();
+        downloads.cancel(1).unwrap();
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("activity-indicator").is_none());
+        focused("shell/avatar", cx);
     }
 
     #[gpui::test]

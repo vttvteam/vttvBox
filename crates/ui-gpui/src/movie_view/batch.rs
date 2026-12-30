@@ -2,7 +2,7 @@
 //! episodio se buscan las de los demás y se añaden juntos, sin preguntar.
 
 use super::checks::LinkKey;
-use super::download::{Downloads, file_size, keep_alive, let_go, why_not};
+use super::download::{Downloads, checked_size, keep_alive, let_go, why_not};
 use super::{MovieView, StreamsState};
 use application::{
     DownloadError, DownloadedEpisode, Extras, ManageDownloads, NewDownload, PlannedEpisode,
@@ -24,6 +24,8 @@ pub(crate) struct Planning {
     done: usize,
     step: Step,
     stop: Arc<AtomicBool>,
+    picker: Option<Arc<()>>,
+    picker_error: Option<String>,
 }
 
 enum Step {
@@ -31,9 +33,35 @@ enum Step {
     /// Se están creando los archivos.
     Adding,
     /// No caben: faltan esos bytes (CA-187.3).
-    Short(SeriesPlan, u64),
+    Retry(SeriesPlan, DownloadError),
     /// Ya está; con lo que haya que decir.
     Done(Option<String>),
+}
+
+impl Planning {
+    pub(super) fn start_picker(&mut self, token: Arc<()>) -> bool {
+        if self.picker.is_some() || !matches!(self.step, Step::Retry(..)) {
+            return false;
+        }
+        self.picker = Some(token);
+        true
+    }
+
+    pub(super) fn finish_picker(&mut self, token: &Arc<()>) -> bool {
+        if self
+            .picker
+            .as_ref()
+            .is_some_and(|of| Arc::ptr_eq(of, token))
+        {
+            self.picker = None;
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn picker_error(&mut self, why: String) {
+        self.picker_error = Some(why);
+    }
 }
 
 impl Drop for Planning {
@@ -51,20 +79,25 @@ impl MovieView {
         ) else {
             return;
         };
-        let probe = self.checks.probes.get(&LinkKey::from(&stream.source));
-        let probed = probe.is_some();
+        let probe = self
+            .checks
+            .probes
+            .get(&LinkKey::from(&stream.source))
+            .copied();
         let mut chosen = PlannedEpisode {
             episode: first.clone(),
             stream: stream.clone(),
-            size: probe.and_then(|probe| probe.size),
+            size: None,
             other_language: false,
         };
         let stop = Arc::new(AtomicBool::new(false));
         self.planning = Some(Planning {
             total: rest.len() + 1,
-            done: usize::from(probed),
+            done: 0,
             step: Step::Searching,
             stop: stop.clone(),
+            picker: None,
+            picker_error: None,
         });
         let (rest, series) = (rest.to_vec(), self.watch.title().clone());
         let torrents = self.torrents_on(cx);
@@ -75,16 +108,14 @@ impl MovieView {
         let spawned = std::thread::Builder::new()
             .name("series-plan".into())
             .spawn(move || {
-                if !probed {
-                    match file_size(Ok(&service), &chosen.stream) {
-                        Ok(size) => {
-                            chosen.size = size;
-                            let _ = each.unbounded_send(size);
-                        }
-                        Err(why) => {
-                            send.send((SeriesPlan::default(), Some(why))).ok();
-                            return;
-                        }
+                match checked_size(Ok(&service), &chosen.stream, probe.as_ref()) {
+                    Ok(size) => {
+                        chosen.size = size;
+                        let _ = each.unbounded_send(size);
+                    }
+                    Err(why) => {
+                        send.send((SeriesPlan::default(), Some(why))).ok();
+                        return;
                     }
                 }
                 let torrents = torrents.as_ref();
@@ -127,9 +158,10 @@ impl MovieView {
                     let_go(cx);
                     return cx.notify();
                 }
-                planning.step = Step::Short(plan, 0);
-                view.save_batch(
+                view.add_batch(
+                    plan,
                     crate::screens::library::ActiveLibrary::download_folder(cx),
+                    false,
                     cx,
                 );
             })
@@ -146,17 +178,34 @@ impl MovieView {
     }
 
     /// Añade a la cola todos los episodios encontrados, en `folder` o en la aplicación.
-    pub(super) fn save_batch(&mut self, folder: Option<PathBuf>, cx: &mut Context<Self>) {
+    pub(super) fn save_batch(
+        &mut self,
+        folder: Option<PathBuf>,
+        remember: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(planning) = self.planning.as_ref().filter(|of| of.picker.is_none()) else {
+            return;
+        };
+        if let Step::Retry(plan, _) = &planning.step {
+            self.add_batch(plan.clone(), folder, remember, cx);
+        }
+    }
+
+    fn add_batch(
+        &mut self,
+        plan: SeriesPlan,
+        folder: Option<PathBuf>,
+        remember: bool,
+        cx: &mut Context<Self>,
+    ) {
         let title = self.watch.title().clone();
         let imdb = (self.query.as_ref()).and_then(|query| query.imdb_id().map(str::to_owned));
         let downloads = Downloads::get(cx);
         let Some(planning) = self.planning.as_mut() else {
             return;
         };
-        let plan = match &planning.step {
-            Step::Short(plan, _) => plan.clone(),
-            _ => return,
-        };
+        planning.picker_error = None;
         let (Some(imdb), Some(downloads)) = (imdb, downloads) else {
             let why = "Las descargas no están disponibles. Reinicia vttvBox.";
             planning.step = Step::Done(Some(why.into()));
@@ -174,6 +223,7 @@ impl MovieView {
                     number: of.episode.number,
                     name: of.episode.name.clone(),
                 }),
+                detail: None,
                 year: title.year,
                 size: of.size,
                 source: of.stream.source.clone(),
@@ -190,11 +240,19 @@ impl MovieView {
             this.update(cx, |view, cx| {
                 let step = match added {
                     Ok(ids) => {
+                        if remember && ids.iter().any(Option::is_some) {
+                            crate::screens::library::ActiveLibrary::set_download_folder(
+                                folder.as_deref(),
+                                cx,
+                            );
+                        }
                         let note = gaps(&plan);
                         view.keep_batch(downloads, plan.found, ids, cx);
                         Step::Done(note)
                     }
-                    Err(DownloadError::NoSpace { missing }) => Step::Short(plan, missing),
+                    Err(error @ (DownloadError::NoSpace { .. } | DownloadError::Storage(_))) => {
+                        Step::Retry(plan, error)
+                    }
                     Err(error) => {
                         tracing::warn!(%error, "no se pudo añadir una serie");
                         Step::Done(Some(why_not(&error)))
@@ -213,16 +271,24 @@ impl MovieView {
     }
 
     /// Lo que la temporada tiene que decir: cuánto falta de espacio o un texto.
-    pub(super) fn batch_notice(&self) -> Option<(Option<u64>, Option<String>)> {
+    pub(crate) fn batch_notice(&self) -> Option<(Option<u64>, Option<String>, bool)> {
         let planning = self.planning.as_ref()?;
         match &planning.step {
             Step::Searching => {
                 let text = format!("Buscando fuentes… {} de {}", planning.done, planning.total);
-                Some((None, Some(text)))
+                Some((None, Some(text), false))
             }
-            Step::Adding => Some((None, Some("Añadiendo…".into()))),
-            Step::Short(_, missing) => Some((Some(*missing), None)),
-            Step::Done(note) => note.clone().map(|note| (None, Some(note))),
+            Step::Adding => Some((None, Some("Añadiendo…".into()), false)),
+            Step::Retry(_, error) => {
+                if let Some(why) = &planning.picker_error {
+                    return Some((None, Some(format!("{} {why}", why_not(error))), true));
+                }
+                match error {
+                    DownloadError::NoSpace { missing } => Some((Some(*missing), None, false)),
+                    error => Some((None, Some(why_not(error)), true)),
+                }
+            }
+            Step::Done(note) => note.clone().map(|note| (None, Some(note), false)),
         }
     }
 

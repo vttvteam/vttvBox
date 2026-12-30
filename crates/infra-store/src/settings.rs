@@ -123,9 +123,16 @@ impl SettingsStore for SqliteStore {
     }
 
     fn set_download_folder(&self, folder: Option<&std::path::Path>) -> Result<(), SettingsError> {
-        // shortcut: una ruta que no es UTF-8 se guarda alterada y falla al usarla.
-        let folder = folder.map(|folder| folder.to_string_lossy());
-        self.save_setting(DOWNLOAD_FOLDER, folder.as_deref().unwrap_or_default())
+        let folder = match folder {
+            Some(path) => path
+                .to_str()
+                .filter(|_| path.is_absolute())
+                .ok_or_else(|| {
+                    SettingsError::Storage("la carpeta requiere una ruta absoluta UTF-8".into())
+                })?,
+            None => "",
+        };
+        self.save_setting(DOWNLOAD_FOLDER, folder)
     }
 
     fn nav_place(&self) -> Result<Option<NavPlace>, SettingsError> {
@@ -409,9 +416,23 @@ mod tests {
         with_temp_db("download-folder", |path| {
             let settings = ManageSettings::new(Arc::new(SqliteStore::open(path).unwrap()));
             assert_eq!(settings.download_folder(), Ok(None));
-            let folder = std::path::Path::new("C:/pelis");
-            settings.set_download_folder(Some(folder)).unwrap();
-            assert_eq!(settings.download_folder(), Ok(Some(folder.into())));
+            settings.set_skip_intros(true).unwrap();
+            drop(settings);
+
+            let settings = ManageSettings::new(Arc::new(SqliteStore::open(path).unwrap()));
+            assert_eq!(settings.skip_intros(), Ok(true));
+            assert_eq!(settings.download_folder(), Ok(None));
+            assert!(
+                settings
+                    .set_download_folder(Some(std::path::Path::new("pelis")))
+                    .is_err()
+            );
+            let folder = path.with_file_name("pelis");
+            settings.set_download_folder(Some(&folder)).unwrap();
+            drop(settings);
+
+            let settings = ManageSettings::new(Arc::new(SqliteStore::open(path).unwrap()));
+            assert_eq!(settings.download_folder(), Ok(Some(folder)));
             settings.set_download_folder(None).unwrap();
             assert_eq!(settings.download_folder(), Ok(None));
         });
@@ -681,7 +702,7 @@ mod tests {
             drop(store);
 
             let store = Arc::new(SqliteStore::open(path).unwrap());
-            assert_eq!(schema_version(&store.conn().unwrap()), 19);
+            assert_eq!(schema_version(&store.conn().unwrap()), 20);
             assert_eq!(
                 ManageProfiles::new(store.clone()).list().unwrap(),
                 expected_profiles

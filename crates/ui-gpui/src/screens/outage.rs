@@ -219,6 +219,7 @@ impl TestDownloads {
                 poster: None,
             },
             episode: None,
+            detail: None,
             year: Some(2025),
             size: Some(1_000_000_000),
             received: 1_000_000_000,

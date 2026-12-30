@@ -3,7 +3,7 @@
 
 use super::{Load, SeriesView};
 use crate::input::{self, Dir, Spot, actions::GoBack};
-use crate::movie_view::download::{Order, status_of};
+use crate::movie_view::download::{Order, pending_order, status_of};
 use crate::movie_view::{OpenActivity, OpenDownloads};
 use crate::theme;
 use crate::widgets::button::{icon_button, icon_text_button, tall};
@@ -195,6 +195,25 @@ impl SeriesView {
         }
     }
 
+    /// El aviso del pedido de temporada en la ficha de pruebas.
+    #[cfg(test)]
+    pub(crate) fn season_note_for_test(&self, cx: &gpui::App) -> Option<String> {
+        self.order.as_ref()?.read(cx).batch_notice()?.1
+    }
+
+    /// Comprueba dos activaciones en el mismo turno, antes de recibir la propuesta.
+    #[cfg(test)]
+    pub(crate) fn repeat_season_order_for_test(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.download_season(window, cx);
+        let first = self.order.clone();
+        self.download_season(window, cx);
+        first.is_some() && first == self.order
+    }
+
     /// Una vista del episodio, que no se ve, busca su propuesta y la descarga.
     fn place_order(
         &mut self,
@@ -203,6 +222,18 @@ impl SeriesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let episodes = match &order {
+            Order::One => vec![(episode.season, episode.number)],
+            Order::Season(episodes) => episodes.iter().map(|of| (of.season, of.number)).collect(),
+        };
+        if let Some(view) = pending_order(&self.series, &episodes, cx) {
+            if self.order.as_ref() != Some(&view) {
+                cx.observe(&view, |_, _, cx| cx.notify()).detach();
+                (self.order, self.nothing_new) = (Some(view), false);
+                cx.notify();
+            }
+            return;
+        }
         let view = self.episode_view(episode, window, cx);
         cx.observe(&view, |_, _, cx| cx.notify()).detach();
         view.update(cx, |view, cx| view.order(order, cx));

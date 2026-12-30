@@ -76,6 +76,15 @@ impl Sheet<'_> {
 
 /// Abre la serie de prueba, con un addon que da una fuente y el progreso de `saved`.
 fn series_sheet<'a>(cx: &'a mut TestAppContext, torrent: bool, saved: Option<u16>) -> Sheet<'a> {
+    series_sheet_with_future(cx, torrent, saved, None)
+}
+
+fn series_sheet_with_future(
+    cx: &mut TestAppContext,
+    torrent: bool,
+    saved: Option<u16>,
+    future: Option<u16>,
+) -> Sheet<'_> {
     cx.executor().allow_parking();
     cx.update(|cx| {
         cx.bind_keys(input::actions::bindings());
@@ -84,6 +93,7 @@ fn series_sheet<'a>(cx: &'a mut TestAppContext, torrent: bool, saved: Option<u16
     let player = Arc::new(FakePlayer::default());
     let (fakes, service) = fake_service(&[(0, Some(1))], None, false);
     *fakes.torrents.lock().unwrap() = torrent;
+    *fakes.future_episode.lock().unwrap() = future;
     let progress = saved.map(|number| {
         let store = infra_store::SqliteStore::open(std::path::Path::new(":memory:")).unwrap();
         let store = Arc::new(store);
@@ -371,10 +381,14 @@ fn without_room_it_says_so_and_another_folder_retries(cx: &mut TestAppContext) {
     it.stop();
 }
 
-/// CA-187.1 y CA-187.4: el menú «…», con el mando, y el foco al cerrarlo.
+/// CA-187.1 y CA-187.4: navegación por teclado en Televisión y foco al cerrar «…».
 #[gpui::test]
 fn the_episode_menu_marks_opens_and_returns_the_focus(cx: &mut TestAppContext) {
     let (mut it, _) = downloading(cx);
+    it.series.update(it.cx, |series, cx| {
+        series.set_mode(application::DisplayMode::Television, cx);
+    });
+    it.cx.run_until_parked();
     it.cx
         .update(|window, cx| input::focus_for_test("series/episode/0", window, cx));
     for key in ["down", "enter"] {
@@ -427,21 +441,169 @@ fn an_episode_is_downloaded_from_its_menu(cx: &mut TestAppContext) {
     it.stop();
 }
 
+#[gpui::test]
+fn a_torrent_only_episode_waits_for_consent_before_downloading(cx: &mut TestAppContext) {
+    let (store, downloads) = download::fake::queue(Vec::new());
+    cx.update(|cx| cx.set_global(download::Downloads(downloads)));
+    let mut it = series_sheet(cx, true, None);
+    it.next();
+    for accept in [false, true] {
+        click("series/episode/1/more", it.cx);
+        it.cx.run_until_parked();
+        click("series/menu/download", it.cx);
+        it.wait("el consentimiento", |it| {
+            it.cx
+                .update(|_, cx| input::top_dialog(cx) == Some(crate::torrent_panel::DIALOG))
+        });
+        assert!(store.added.lock().unwrap().is_empty());
+        click(
+            if accept {
+                "torrents/accept"
+            } else {
+                "torrents/reject"
+            },
+            it.cx,
+        );
+        it.cx.run_until_parked();
+    }
+    it.wait("el episodio después de aceptar", |_| {
+        !store.added.lock().unwrap().is_empty()
+    });
+    assert_eq!(
+        store.added.lock().unwrap()[0]
+            .episode
+            .as_ref()
+            .unwrap()
+            .number,
+        2
+    );
+    it.stop();
+}
+
+#[gpui::test]
+fn a_cached_hls_proposal_does_not_download_from_the_sheet(cx: &mut TestAppContext) {
+    let (mut it, store) = downloading(cx);
+    let movie = it.next();
+    movie.update(it.cx, |view, _| {
+        let key = super::checks::LinkKey::from(&view.revealed_stream().unwrap().source);
+        view.checks.probes.insert(
+            key,
+            application::SourceProbe {
+                hls: true,
+                size: Some(7),
+            },
+        );
+    });
+    click("series/download", it.cx);
+    it.wait("el rechazo de HLS", |it| it.painted("sheet-other-download"));
+    assert!(store.added.lock().unwrap().is_empty());
+}
+
+#[gpui::test]
+fn a_cached_hls_proposal_does_not_start_a_season(cx: &mut TestAppContext) {
+    let (mut it, store) = downloading(cx);
+    *it.fakes.hls.lock().unwrap() = true;
+    click("series/season-download", it.cx);
+    it.wait("el rechazo de HLS", |it| {
+        it.series.read_with(it.cx, |series, cx| {
+            series
+                .season_note_for_test(cx)
+                .is_some_and(|text| text.contains("HLS"))
+        })
+    });
+    assert!(store.added.lock().unwrap().is_empty());
+}
+
+#[gpui::test]
+fn a_season_that_does_not_fit_retries_after_choosing_a_folder(cx: &mut TestAppContext) {
+    let (mut it, store) = downloading(cx);
+    *it.fakes.numbered.lock().unwrap() = true;
+    store.free.store(0, std::sync::atomic::Ordering::SeqCst);
+    click("series/season-download", it.cx);
+    it.wait("el aviso de espacio", |it| it.painted("sheet-folder"));
+    assert!(store.added.lock().unwrap().is_empty());
+
+    let missing = std::path::PathBuf::from("E:/desconectada");
+    store.unavailable.lock().unwrap().push(missing.clone());
+    click("series/order", it.cx);
+    it.cx.simulate_path_prompt_response(|_| Some(vec![missing]));
+    it.wait("el aviso de carpeta", |it| it.painted("sheet-inside"));
+    assert!(store.added.lock().unwrap().is_empty());
+
+    click("series/order", it.cx);
+    it.cx.simulate_path_prompt_response(|_| None);
+    it.cx.run_until_parked();
+    assert!(it.painted("sheet-inside"));
+
+    click("series/order/inside", it.cx);
+    // Sigue sin caber dentro de la aplicación: se conserva el plan.
+    it.wait("otra vez el aviso de espacio", |it| {
+        !it.painted("sheet-inside") && it.painted("sheet-folder")
+    });
+    click("series/order", it.cx);
+    let destination = std::path::PathBuf::from("E:/otra");
+    it.cx
+        .simulate_path_prompt_response(|_| Some(vec![destination.clone()]));
+    it.wait("los episodios en la carpeta nueva", |_| {
+        !store.added.lock().unwrap().is_empty()
+    });
+    assert!(
+        store
+            .added
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|of| of.folder.as_ref() == Some(&destination))
+    );
+    it.stop();
+}
+
 /// CA-187.3: «Descargar temporada» añade los emitidos que faltan, sin preguntar.
 #[gpui::test]
 fn a_season_is_downloaded_with_one_button(cx: &mut TestAppContext) {
-    let (mut it, store) = downloading(cx);
-    let aired = it.series.read_with(it.cx, |series, _| series.aired_count());
-    assert!(aired > 1);
+    let completed = application::Download {
+        id: 1,
+        imdb: "tt1".into(),
+        title: SavedTitle {
+            kind: TitleKind::Series,
+            id: 1,
+            name: "Serie de prueba".into(),
+            poster: None,
+        },
+        episode: Some(application::DownloadedEpisode {
+            season: 1,
+            number: 1,
+            name: String::new(),
+        }),
+        detail: None,
+        year: None,
+        size: Some(100),
+        received: 100,
+        folder: None,
+        file: "episodio-1".into(),
+        state: application::DownloadState::Done,
+    };
+    let (store, downloads) = download::fake::queue(vec![completed]);
+    cx.update(|cx| cx.set_global(download::Downloads(downloads)));
+    let mut it = series_sheet_with_future(cx, false, None, Some(3));
+    it.next();
     *it.fakes.numbered.lock().unwrap() = true;
-    click("series/season-download", it.cx);
-    it.wait("la temporada", |_| {
-        store.added.lock().unwrap().len() == aired
+    let mut first_order = None;
+    it.cx.update(|window, cx| {
+        it.series.update(cx, |series, cx| {
+            first_order = Some(series.repeat_season_order_for_test(window, cx));
+        });
     });
+    assert_eq!(first_order, Some(true));
+    it.wait("la temporada", |_| !store.added.lock().unwrap().is_empty());
     it.cx
         .update(|_, cx| assert_eq!(input::top_dialog(cx), None));
     click("series/season-download", it.cx);
     it.wait("nada nuevo", |it| it.painted("season-nothing"));
-    assert_eq!(store.added.lock().unwrap().len(), aired);
+    let added = store.added.lock().unwrap();
+    assert_eq!(added.len(), 1);
+    let episode = added[0].episode.as_ref().unwrap();
+    assert_eq!((episode.season, episode.number), (1, 2));
+    drop(added);
     it.stop();
 }

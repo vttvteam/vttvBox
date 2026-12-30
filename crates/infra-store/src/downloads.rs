@@ -171,7 +171,7 @@ impl DownloadStore for DiskDownloads {
         let mut stmt = conn
             .prepare(
                 "SELECT id, imdb, title_id, name, year, poster, folder, file, size, received,
-                        source IS NULL, season, episode, episode_name
+                        source IS NULL, season, episode, episode_name, detail
                  FROM downloads ORDER BY id",
             )
             .map_err(storage)?;
@@ -181,7 +181,12 @@ impl DownloadStore for DiskDownloads {
 
     fn add(&self, new: &NewDownload) -> Result<Download, DownloadError> {
         let folder = match &new.folder {
-            Some(folder) => folder.clone(),
+            Some(folder) => {
+                if !folder.is_absolute() || !folder.metadata().is_ok_and(|of| of.is_dir()) {
+                    return Err(storage("la carpeta de destino no está disponible"));
+                }
+                folder.clone()
+            }
             None => {
                 let folder = self.dir.join(checked(&new.imdb)?);
                 fs::create_dir_all(&folder).map_err(storage)?;
@@ -210,8 +215,8 @@ impl DownloadStore for DiskDownloads {
             conn.execute(
                 "INSERT INTO downloads
                     (imdb, title_id, name, year, poster, folder, file, size, source,
-                     season, episode, episode_name)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                     season, episode, episode_name, detail)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                 (
                     &new.imdb,
                     new.title.id.to_string(),
@@ -225,6 +230,7 @@ impl DownloadStore for DiskDownloads {
                     new.episode.as_ref().map(|of| of.season),
                     new.episode.as_ref().map(|of| of.number),
                     new.episode.as_ref().map(|of| &of.name),
+                    &new.detail,
                 ),
             )
             .map_err(storage)?;
@@ -239,6 +245,7 @@ impl DownloadStore for DiskDownloads {
             imdb: new.imdb.clone(),
             title: new.title.clone(),
             episode: new.episode.clone(),
+            detail: new.detail.clone(),
             year: new.year,
             size: new.size,
             received: 0,
@@ -404,6 +411,18 @@ impl DownloadStore for DiskDownloads {
         }
     }
 
+    fn same_volume(&self, first: Option<&Path>, second: Option<&Path>) -> bool {
+        if first == second {
+            return true;
+        }
+        let volume = |folder: Option<&Path>| {
+            let dir = folder.or_else(|| self.dir.parent())?;
+            crate::locations::disk_of(dir).ok().map(|(id, _)| id)
+        };
+        let (first, second) = (volume(first), volume(second));
+        first.is_some() && first == second
+    }
+
     fn free_space(&self, folder: Option<&Path>) -> Option<u64> {
         // `download` puede no existir todavía: su carpeta sí.
         let dir = folder.or_else(|| self.dir.parent())?;
@@ -507,6 +526,7 @@ fn read(row: &Row<'_>) -> rusqlite::Result<Download> {
             poster: row.get(5)?,
         },
         episode,
+        detail: row.get(14)?,
         year: row.get(4)?,
         folder: row.get::<_, Option<String>>(6)?.map(PathBuf::from),
         file: row.get(7)?,
@@ -643,11 +663,29 @@ mod tests {
                 poster: Some("cartel".into()),
             },
             episode: None,
+            detail: None,
             year: Some(1968),
             size: Some(9),
             source: StreamSource::Url("https://ejemplo.test/v?clave=secreta".into()),
             folder,
         }
+    }
+
+    #[test]
+    fn a_download_retains_its_source_details_and_rejects_unavailable_folders() {
+        let temp = Temp::new("download-details");
+        let shelf = temp.shelf();
+        let mut movie = film(Some(temp.0.join("desconectada")));
+        assert!(matches!(shelf.add(&movie), Err(DownloadError::Storage(_))));
+        movie.folder = Some("relativa".into());
+        assert!(matches!(shelf.add(&movie), Err(DownloadError::Storage(_))));
+        movie.folder = None;
+        movie.detail = Some("1080p · Latino".into());
+        let saved = shelf.add(&movie).unwrap();
+        drop(shelf);
+        let reopened = temp.shelf().list().unwrap();
+        assert_eq!(reopened[0].id, saved.id);
+        assert_eq!(reopened[0].detail, movie.detail);
     }
 
     /// CA-141.2, CA-141.11 y CA-141.13: carpeta con el id, `.part` hasta el final y sigue ahí al
