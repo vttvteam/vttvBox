@@ -12,11 +12,11 @@ Cubre: RF-41.6.
 
 **Criterios de aceptación.**
 
-1. CA-144.1: La ficha de una serie tiene un botón con icono de descarga junto al `+`. Abre un panel con sus temporadas, todas marcadas menos los especiales. Cada una dice cuántos episodios tiene y cuántos están ya en «Descargas». Funciona con ratón, teclado y mando.
-2. CA-144.2: «Elegir fuente» abre el panel «Descargar» de las películas con las fuentes del primer episodio que falte. Solo cuentan los episodios emitidos que no estén ya en «Descargas». Sin temporadas marcadas, o sin nada que descargar, el panel lo dice y no sigue.
-3. CA-144.3: Al elegir una fuente se busca otra para cada episodio: primero la que continúa la elegida (el mismo torrent o el mismo grupo del addon) y después la más parecida en idioma y resolución. Solo se usa una que responda y no sea HLS. Se ve cuántos episodios van y cuánto suman.
-4. CA-144.4: Al terminar la búsqueda se ven el número de episodios, el tamaño total y el espacio libre. Si faltan episodios, o alguno solo está en otro idioma, se dice cuáles.
-5. CA-144.5: No se descarga nada hasta pulsar «Descargar». Cerrar el diálogo cancela la búsqueda y no deja nada en la lista ni en el disco.
+1. CA-144.1: La ficha de una serie tiene un botón con icono de descarga junto al `+`. Abre un panel con sus temporadas, todas marcadas menos los especiales. Cada una dice cuántos episodios tiene y cuántos están ya en «Descargas». Funciona con ratón, teclado y mando. **Sustituido (aprobado por la usuaria el 2026-12-30)** por la descarga directa de AD-232 y AD-245 (HU-185 y HU-187): solo se avisa si no cabe.
+2. CA-144.2: «Elegir fuente» abre el panel «Descargar» de las películas con las fuentes del primer episodio que falte. Solo cuentan los episodios emitidos que no estén ya en «Descargas». Sin temporadas marcadas, o sin nada que descargar, el panel lo dice y no sigue. **Sustituido (aprobado por la usuaria el 2026-12-30)** por la descarga directa de AD-232 y AD-245 (HU-185 y HU-187): solo se avisa si no cabe.
+3. CA-144.3: Al elegir una fuente se busca otra para cada episodio: primero la que continúa la elegida (el mismo torrent o el mismo grupo del addon) y después la más parecida en idioma y resolución. Solo se usa una que responda y no sea HLS. Se ve cuántos episodios van y cuánto suman. **Sustituido (aprobado por la usuaria el 2026-12-30)** por la descarga directa de AD-232 y AD-245 (HU-185 y HU-187): solo se avisa si no cabe.
+4. CA-144.4: Al terminar la búsqueda se ven el número de episodios, el tamaño total y el espacio libre. Si faltan episodios, o alguno solo está en otro idioma, se dice cuáles. **Sustituido (aprobado por la usuaria el 2026-12-30)** por la descarga directa de AD-232 y AD-245 (HU-185 y HU-187): solo se avisa si no cabe.
+5. CA-144.5: No se descarga nada hasta pulsar «Descargar». Cerrar el diálogo cancela la búsqueda y no deja nada en la lista ni en el disco. **Sustituido (aprobado por la usuaria el 2026-12-30)** por la descarga directa de AD-232 y AD-245 (HU-185 y HU-187): solo se avisa si no cabe.
 6. CA-144.6: Dos episodios nunca usan el mismo archivo. Si la única fuente de un episodio es el archivo de otro, ese episodio cuenta como que falta.
 
 **Estado.** implementada, sin verificar (2026-12-28): falta observar los criterios `blocked` de `docs/04-calidad.md`.

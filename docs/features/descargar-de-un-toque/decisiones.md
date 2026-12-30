@@ -13,7 +13,7 @@ Decision: el último destino elegido y, si no hay, «En la aplicación». Para e
 Consequences: el panel «Descargar» de HU-160 deja de abrirse desde la ficha.
 Implementación (Marta, 2026-12-30):
 - La carpeta elegida se guarda en un ajuste nuevo, y volver a «En la aplicación» solo se puede desde el panel de fuentes. Ese panel se abre si no hay propuesta o si la descarga falla.
-- «Descargar temporada» sustituye al diálogo de varias temporadas y a la confirmación del lote. **Contradicción registrada con CA-144.1 a CA-144.5** (se mantiene la descarga directa por AD-232; si no cabe, se avisa), que la usuaria revisará.
+- «Descargar temporada» sustituye al diálogo de varias temporadas y a la confirmación del lote. **Contradicción con CA-144.1 a CA-144.5, resuelta: la usuaria aceptó la descarga directa el 2026-12-30**, que la usuaria revisará.
 - El detalle «1080p · Latino» de «Actividad» no sobrevive a un reinicio.
 - Con el motor apagado y solo torrents, el menú de un episodio termina en «Ninguna fuente está lista».
 - Revisión de dd6af5c (12 hallazgos), aplicada por Nico el 2026-12-30, cada uno con su prueba de regresión:

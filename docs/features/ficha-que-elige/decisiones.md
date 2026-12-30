@@ -127,5 +127,5 @@ Decision: lo segundo. Elena lo implementó el 2026-12-30:
 - en TV, el destino activo de la barra va sin marfil mientras el foco no está en ella;
 - los huecos de las insignias llevan un borde tenue.
 Revisión del commit d7a951a, aplicada por Nico y Pablo: el foco nunca queda fuera del área visible; un solo marfil en la barra de TV (el destino activo solo va en marfil con el foco encima); el pie dice «Respondieron: N de M», que cuenta respuestas útiles (AD-211). Cambia CA-158.9.
-Consequences: en TV, con orden por semillas o tamaño, las opciones de filtros no caben y se desplazan con el borde difuminado. Riesgo: en TV, con la ventana mínima de 960×600, las opciones quedan muy justas; hay que observarlo. Cambia en TV el aspecto del destino activo de AD-63.
+Consequences: en TV, con orden por semillas o tamaño, las opciones de filtros no caben y se desplazan con el borde difuminado. Riesgo: en TV, con la ventana mínima de 960×600, las opciones quedan muy justas; hay que observarlo. Cambia en TV el aspecto del destino activo de AD-63 y el lugar del contador (CA-158.9); la usuaria aceptó los dos cambios el 2026-12-30.
 Status: active

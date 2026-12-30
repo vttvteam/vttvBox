@@ -66,7 +66,7 @@ Cubre: RF-41.9. En televisión cambia la presentación de HU-140, HU-144 y HU-16
 
 **Criterios de aceptación.**
 
-1. CA-172.1: En una película, elegir una fuente para descargar abre «Revisar descarga» en la franja con el resumen de la fuente, «Tamaño 6,4 GB», «Espacio libre 38 GB», «Guardar en» con «En la aplicación» y «Elegir carpeta…» (el elegido con ✓), «Descargar» y «Volver». Solo «Descargar» empieza la descarga.
+1. CA-172.1: En una película, elegir una fuente para descargar abre «Revisar descarga» en la franja con el resumen de la fuente, «Tamaño 6,4 GB», «Espacio libre 38 GB», «Guardar en» con «En la aplicación» y «Elegir carpeta…» (el elegido con ✓), «Descargar» y «Volver». Solo «Descargar» empieza la descarga. **Sustituido (aprobado por la usuaria el 2026-12-30)** por la descarga directa de AD-232 y AD-245 (HU-185 y HU-187): solo se avisa si no cabe.
 2. CA-172.2: Si no cabe, se ve «Faltan N GB de espacio» y «Descargar» no está disponible. Si se desconoce el tamaño, se ve «Tamaño desconocido».
 3. CA-172.3: En una serie, «Elegir episodios» muestra una tarjeta por temporada, con «Temporada 1» y debajo «8 episodios · 2 en Descargas», marcada con ✓. «Especiales» aparece sin marcar. Aceptar marca o desmarca la tarjeta, que dice «Desmarcar» o «Marcar» cuando tiene el foco. El botón inferior dice «Elegir fuente · N episodios», y con nada marcado, «Elige una temporada».
 4. CA-172.4: La revisión de una serie muestra el número de episodios, el tamaño total, el espacio libre y los episodios con problemas por su nombre («T1 E5 sin fuente»).
