@@ -312,6 +312,10 @@ impl Library {
             self.movie_runtime(download)
         };
         let progress = poster_progress(entries);
+        // Aceptar una película completa la reproduce; lo demás abre su página (CA-188.3).
+        let play = !series
+            && download.state == DownloadState::Done
+            && !self.downloads.missing.contains(&id);
         let art = self
             .downloads
             .posters
@@ -334,14 +338,11 @@ impl Library {
                     .debug_selector(move || format!("download-progress-{id}"))
             }),
             cx,
-            move |view, _, _, cx| {
-                let tab = &mut view.library.downloads;
-                tab.detail_scroll = ScrollHandle::new();
-                tab.cover_requests.new_visit();
-                tab.episode_requests.new_visit();
-                tab.page = Some(page.clone());
-                tab.notice = None;
-                input::open_screen_from(key.clone(), cx);
+            move |view, _, window, cx| {
+                if play {
+                    return view.play_download(id, key.clone(), window, cx);
+                }
+                view.library.open_page(page.clone(), key.clone(), cx);
                 cx.notify();
             },
         )
@@ -403,6 +404,22 @@ impl Library {
             .flatten()
             .or_else(|| self.downloads.played_runtimes.get(&download.id).copied())
             .map(runtime)
+    }
+
+    /// La página de la película descargada `id`, al volver a su póster.
+    pub(in crate::screens) fn open_film_page(&mut self, id: i64, cx: &mut Context<CatalogView>) {
+        let key = format!("library/downloads/{id}/poster");
+        self.open_page(DownloadPage::Movie(id), key, cx);
+    }
+
+    fn open_page(&mut self, page: DownloadPage, from: String, cx: &mut Context<CatalogView>) {
+        let tab = &mut self.downloads;
+        tab.detail_scroll = ScrollHandle::new();
+        tab.cover_requests.new_visit();
+        tab.episode_requests.new_visit();
+        tab.page = Some(page);
+        tab.notice = None;
+        input::open_screen_from(from, cx);
     }
 
     pub(super) fn has_download_page(&self) -> bool {
@@ -959,7 +976,7 @@ impl Library {
                 cx,
                 move |view, _, window, cx| {
                     if !early {
-                        return view.play_download(id, window, cx);
+                        return view.play_download(id, play_key(id), window, cx);
                     }
                     view.library.downloads.watch = Some((id, film.clone(), window.window_handle()));
                     input::open_dialog(WATCH, cx);
@@ -1219,7 +1236,9 @@ impl Library {
                 let view = cx.entity();
                 cx.defer(move |cx| {
                     let play = |_, window: &mut Window, cx: &mut App| {
-                        view.update(cx, |view, cx| view.play_download(id, window, cx));
+                        view.update(cx, |view, cx| {
+                            view.play_download(id, play_key(id), window, cx);
+                        });
                     };
                     window.update(cx, play).ok();
                 });

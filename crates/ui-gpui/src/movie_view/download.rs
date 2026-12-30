@@ -367,6 +367,16 @@ impl MovieView {
         cx.notify();
     }
 
+    /// La descarga completa de la película de esta ficha.
+    pub(crate) fn downloaded_film(&self, cx: &gpui::App) -> Option<i64> {
+        matches!(self.watch, Watch::Movie(_))
+            .then(|| status_of(self.watch.title(), None, cx))
+            .flatten()
+            .map(|of| of.download)
+            .filter(|of| of.state == DownloadState::Done)
+            .map(|of| of.id)
+    }
+
     /// El «Descargar» de una ficha, que después dice cómo va (CA-185.1, CA-185.3, CA-185.4).
     pub(crate) fn sheet_download(
         &mut self,

@@ -149,6 +149,56 @@ fn a_chosen_source_goes_to_connecting_and_the_sheet_stays_until_the_first_frame(
     (it.cx.executor()).advance_clock(std::time::Duration::from_millis(121));
     it.cx.run_until_parked();
     assert!(!it.painted("player-sheet") && !it.painted("player-loading"));
+    // CA-190.5: sin la ficha, el teclado es del reproductor.
+    (it.cx.executor()).advance_clock(std::time::Duration::from_secs(1));
+    it.cx.run_until_parked();
+    it.cx.simulate_keystrokes("space");
+    let calls = it.player.calls.lock().unwrap();
+    let paused = crate::player::view::tests::Call::Pause(true);
+    assert!(calls.contains(&paused), "{calls:?}");
+    drop(calls);
+    it.cx.simulate_keystrokes("escape");
+    it.cx.run_until_parked();
+    focus_is(START, it.cx);
+}
+
+/// CA-184.1: mientras ningún addon responde se está buscando, no comprobando.
+#[gpui::test]
+fn with_no_answer_yet_the_wait_says_searching(cx: &mut TestAppContext) {
+    let it = sheet(cx, &[(30, Some(1))]);
+    click(START, it.cx);
+    it.cx.run_until_parked();
+    it.cx.simulate_accessibility_activation();
+    it.cx.update(|window, _| window.refresh());
+    it.cx.run_until_parked();
+    let (nodes, _) = it.cx.update(|window, _| input::accessible_for_test(window));
+    assert!(
+        nodes.iter().any(|node| node.ends_with("Buscando fuentes…")),
+        "{nodes:?}"
+    );
+}
+
+/// A 1522 × 844 en Televisión las salidas no tapan la fase, con un título de dos líneas.
+#[gpui::test]
+fn on_a_short_television_the_exits_do_not_cover_the_wait(cx: &mut TestAppContext) {
+    let (movie, cx, _) = searched(cx, StreamsState::Loading);
+    cx.simulate_resize(gpui::size(px(1522.), px(844.)));
+    cx.update(|window, _| window.set_rem_size(px(20.)));
+    movie.update(cx, |movie, cx| {
+        movie.set_mode(DisplayMode::Television, cx);
+        let mut details = sample_details(0, 0);
+        details.title.name = "La venganza".into();
+        details.title.synopsis = "Una sinopsis larga que llena sus líneas. ".repeat(8);
+        movie.detail.set_for_test(details);
+    });
+    cx.run_until_parked();
+    click(START, cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(20));
+    cx.run_until_parked();
+    let status = cx.debug_bounds("sheet-wait").expect("fase");
+    let exit = cx.debug_bounds("sheet-exit").expect("salidas");
+    assert!(status.bottom() <= exit.top(), "{status:?} {exit:?}");
 }
 
 /// CA-184.5: Esc cancela y el foco vuelve a «Reproducir»; la búsqueda no reproduce después.
@@ -598,7 +648,7 @@ fn the_desktop_sheet_keeps_the_measures_of_the_mockup(cx: &mut TestAppContext) {
     cx.simulate_resize(gpui::size(px(1600.), px(900.)));
     movie.update(cx, |movie, cx| {
         let mut details = sample_details(0, 2);
-        details.title.name = "Vengadores: Doomsday".into();
+        details.title.name = "La venganza".into();
         details.title.synopsis = "palabra ".repeat(200);
         movie.detail.set_for_test(details);
         cx.notify();

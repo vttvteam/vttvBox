@@ -248,6 +248,16 @@ impl MovieView {
         }
     }
 
+    /// Cuántos addons respondieron ya.
+    fn answered_addons(&self) -> usize {
+        match &self.streams {
+            StreamsState::Ready(found) => {
+                (found.report.addons.len()).saturating_sub(self.unanswered.len())
+            }
+            _ => 0,
+        }
+    }
+
     /// Bajo la fase: cuántas fuentes respondieron (CA-184.3).
     pub(crate) fn wait_text(&self, cx: &gpui::App) -> Option<String> {
         let pressed = self.pressed.as_ref()?;
@@ -255,12 +265,7 @@ impl MovieView {
             .background_executor()
             .now()
             .saturating_duration_since(pressed.at);
-        let answered = match &self.streams {
-            StreamsState::Ready(found) => {
-                (found.report.addons.len()).saturating_sub(self.unanswered.len())
-            }
-            _ => 0,
-        };
+        let answered = self.answered_addons();
         let testing = waited >= ANSWERS_AFTER && self.revealed.is_none() && answered > 0;
         testing.then(|| match answered {
             1 => "Ya respondió 1 fuente".into(),
@@ -388,7 +393,8 @@ impl MovieView {
     fn wait_status(&self, cx: &Context<Self>) -> AnyElement {
         let phase = if self.revealed.is_some() {
             "Conectando"
-        } else if matches!(self.streams, StreamsState::Loading) {
+        } else if self.answered_addons() == 0 {
+            // Sin ninguna respuesta no hay nada que comprobar (CA-184.1).
             "Buscando fuentes…"
         } else {
             "Comprobando fuentes…"

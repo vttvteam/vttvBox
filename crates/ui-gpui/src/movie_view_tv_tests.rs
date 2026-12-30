@@ -154,6 +154,11 @@ fn the_panel_keeps_the_television_sizes(cx: &mut TestAppContext) {
     // Una fila mide 3,25 rem: con él, el menor texto del panel (0,75 rem) no baja de 22 px.
     let row = bounds("source-0-0", &mut it).size.height;
     assert!(row / 3.25 * 0.75 >= px(22.), "{row:?}");
+    // La enfocada, con sus datos, no pega el texto a sus bordes.
+    let lit = bounds("source-0-0", &mut it);
+    let data = bounds("sources-detail", &mut it);
+    let air = lit.bottom() - data.bottom();
+    assert!(air >= px(8.), "{lit:?} {data:?}");
     let panel = bounds("sources-panel", &mut it);
     assert_eq!(panel.right(), px(1920.));
     assert!(panel.size.width < px(960.), "{panel:?}");

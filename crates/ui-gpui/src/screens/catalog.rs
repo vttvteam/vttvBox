@@ -578,8 +578,13 @@ impl CatalogView {
             .detach();
         cx.subscribe(&movie, |this, _, _: &OpenKey, cx| this.open_key(cx))
             .detach();
-        cx.subscribe(&movie, |this, _, _: &OpenDownloads, cx| {
-            this.show_downloads(cx)
+        cx.subscribe(&movie, |this, movie, _: &OpenDownloads, cx| {
+            let film = movie.read(cx).downloaded_film(cx);
+            this.show_downloads(cx);
+            // Su póster la reproduce: desde la ficha se llega a su página, donde se quita.
+            if let Some(id) = film {
+                this.library.open_film_page(id, cx);
+            }
         })
         .detach();
         cx.subscribe(&movie, |this, _, _: &OpenActivity, cx| {
@@ -629,7 +634,13 @@ impl CatalogView {
 
     /// Reproduce una película o un episodio, descargado o en curso; al salir se vuelve a
     /// «Descargas» (CA-142.2).
-    pub(super) fn play_download(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn play_download(
+        &mut self,
+        id: i64,
+        from: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Err(why) = &self.player {
             self.library.download_failed(why.clone());
             return cx.notify();
@@ -640,7 +651,7 @@ impl CatalogView {
         let (Watch::Movie(title) | Watch::Episode(title, _)) = &watch;
         let art = home::backdrop(&self.art, &self.posters, title.kind, title.id).or(poster);
         // Pudo abrirse desde el aviso, que ya no está.
-        input::open_screen_from(library::play_key(id), cx);
+        input::open_screen_from(from, cx);
         let movie = self.movie(watch, window, cx);
         movie.update(cx, |movie, cx| movie.play_film(id, art, window, cx));
         self.opened = Some(Opened::Movie(movie));
@@ -879,14 +890,12 @@ impl Render for CatalogView {
             if !player.read(cx).uses_shared_navigation() {
                 player.update(cx, crate::player::view::PlayerView::share_navigation);
             }
-            let indicator = self.activity_indicator(cx);
             let panel = self.activity_panel(window, cx);
             let layer = div()
                 .size_full()
                 .relative()
                 .on_action(cx.listener(|view, _: &GoBack, window, cx| view.back(window, cx)))
                 .child(player)
-                .child(div().absolute().top_3().right_4().children(indicator))
                 .children(panel)
                 .child(self.torrents.clone());
             return input::root(layer, cx);
@@ -1452,6 +1461,66 @@ mod tests {
         click("collection-dialog/submit", cx);
         cx.simulate_keystrokes("escape");
         focused("library/downloads", cx);
+    }
+
+    /// CA-188.3: aceptar una película completa la reproduce; desde su ficha se llega a su página,
+    /// y en el reproductor no está el indicador de descargas.
+    #[gpui::test]
+    fn a_complete_download_plays_from_its_poster_without_the_indicator(cx: &mut TestAppContext) {
+        use crate::player::view::tests::{Call, FakePlayer};
+
+        let directory =
+            std::env::temp_dir().join(format!("vttvbox-film-ui-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("a.mkv"), b"\x1a\x45\xdf\xa3-").unwrap();
+        let mut paused = TestDownloads::film();
+        paused.id = 2;
+        paused.imdb = "tt9".into();
+        paused.file = "b.mkv".into();
+        paused.state = application::DownloadState::Paused(None);
+        paused.received /= 2;
+        cx.update(|cx| {
+            cx.bind_keys(input::actions::bindings());
+            install_downloads(
+                Arc::new(TestDownloads {
+                    entries: vec![TestDownloads::film(), paused],
+                    directory: Some(directory.clone()),
+                    ..Default::default()
+                }),
+                cx,
+            );
+        });
+        let (view, cx) = cx.add_window_view(catalog(1));
+        let player = Arc::new(FakePlayer::default());
+        view.update(cx, |view, _| view.player = Ok(player.clone()));
+        click("shell/library", cx);
+        click("library/downloads", cx);
+        click("library/downloads/1/poster", cx);
+        cx.run_until_parked();
+        assert!(player.calls.lock().unwrap().contains(&Call::Load));
+        assert!(cx.debug_bounds("activity-indicator").is_none());
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        focused("library/downloads/1/poster", cx);
+        assert!(cx.debug_bounds("activity-indicator").is_some());
+
+        view.update(cx, |view, cx| {
+            view.library.open_film_page(1, cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| assert!(input::is_painted_for_test("library/downloads/1/play", cx)));
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        click("library/downloads/2/poster", cx);
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert!(!input::is_painted_for_test(
+                "library/downloads/2/poster",
+                cx
+            ))
+        });
+        std::fs::remove_dir_all(&directory).unwrap();
     }
 
     #[gpui::test]

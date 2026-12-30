@@ -21,7 +21,7 @@ use application::{
 };
 pub(super) use collections::DIALOG as COLLECTION_DIALOG;
 use domain::{Preferences, ProfileId, Title};
-pub(super) use downloads::{DISCARD, WATCH, play_key};
+pub(super) use downloads::{DISCARD, WATCH};
 use gpui::{
     App, Context, Div, FontWeight, Global, Image, ObjectFit, Rems, ScrollHandle, Window,
     accesskit::Role, div, img, prelude::*, px, rems,

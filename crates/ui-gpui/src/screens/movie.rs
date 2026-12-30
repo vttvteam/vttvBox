@@ -48,6 +48,8 @@ const SHEET_PEEK: f32 = 9.375;
 const SHEET_FOOT: f32 = 1.6875;
 const TV_TITLE: f32 = 6.8;
 const TV_TITLE_MIN: f32 = 4.;
+/// Alto de ventana (rem) bajo el que un título grande empuja la espera contra sus salidas.
+const TV_SHORT: f32 = 46.;
 /// Ancho mínimo de una columna del reparto (rem).
 const CAST_WIDTH: f32 = 16.;
 /// Alto de la cabecera con la foto, como parte del alto de la ventana: deja los botones en el
@@ -454,7 +456,9 @@ impl Detail {
         let (size, column) = if television {
             let column = window.viewport_size().width * theme::text_edge(window, cx)
                 - rems(left).to_pixels(rem);
-            let size = theme::title_size(&title.name, TV_TITLE, column, window, cx);
+            let short = window.viewport_size().height < rems(TV_SHORT).to_pixels(rem);
+            let big = if short { TV_TITLE_MIN } else { TV_TITLE };
+            let size = theme::title_size(&title.name, big, column, window, cx);
             (size.max(TV_TITLE_MIN), None)
         } else {
             let column = (window.viewport_size().width - rems(left + 1.5).to_pixels(rem))

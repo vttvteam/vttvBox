@@ -2273,7 +2273,7 @@ impl Panel<'_> {
         .when(lit && !self.television, |row| row.bg(theme::hover()))
         // Con los datos en dos líneas la fila de Televisión crece.
         .when(described && self.television, |row| {
-            row.h_auto().min_h(rems(self.row_height()))
+            row.h_auto().min_h(rems(self.row_height())).py(rems(0.375))
         })
         .child(self.cells(source, lit, &spot, cx))
         .children(described.then(|| {

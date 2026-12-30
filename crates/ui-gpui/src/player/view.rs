@@ -373,6 +373,10 @@ impl PlayerView {
             }
             let covered = self.loading();
             self.started = true;
+            // Al irse la ficha, las teclas pasan del reproductor y no de su flecha (CA-190.5).
+            if self.sheet.is_some() {
+                window.focus(&self.focus, cx);
+            }
             if covered {
                 // Si la foto aún crece, se funde al acabar: no se corta a medias (CA-80.5).
                 if !self.arriving() {
