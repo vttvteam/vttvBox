@@ -8,7 +8,7 @@ use crate::widgets::skeleton;
 use domain::Title;
 use gpui::{
     ClickEvent, Context, Div, FontWeight, Image, ObjectFit, SharedString, Stateful, Window, div,
-    img, prelude::*, rems,
+    img, prelude::*, px, rems,
 };
 use std::sync::Arc;
 
@@ -63,6 +63,40 @@ pub fn poster_card<V: 'static>(
     cx: &mut Context<V>,
     on_open: impl Fn(&mut V, &ClickEvent, &mut Window, &mut Context<V>) + 'static,
 ) -> Stateful<Div> {
+    render(id, card, spot, None, cx, on_open)
+}
+
+/// Tarjeta de una descarga, con el anillo en la imagen y una barra opcional sobre el póster.
+pub(crate) fn download_card<V: 'static>(
+    id: impl Into<gpui::ElementId>,
+    card: Card,
+    spot: Spot,
+    progress: Option<Div>,
+    cx: &mut Context<V>,
+    on_open: impl Fn(&mut V, &ClickEvent, &mut Window, &mut Context<V>) + 'static,
+) -> Stateful<Div> {
+    render(
+        id,
+        card,
+        spot.own_ring(),
+        Some(DownloadDecoration { progress }),
+        cx,
+        on_open,
+    )
+}
+
+struct DownloadDecoration {
+    progress: Option<Div>,
+}
+
+fn render<V: 'static>(
+    id: impl Into<gpui::ElementId>,
+    card: Card,
+    spot: Spot,
+    download: Option<DownloadDecoration>,
+    cx: &mut Context<V>,
+    on_open: impl Fn(&mut V, &ClickEvent, &mut Window, &mut Context<V>) + 'static,
+) -> Stateful<Div> {
     let Card {
         title,
         genre,
@@ -99,10 +133,13 @@ pub fn poster_card<V: 'static>(
     };
     // Aunque no se vea, el lector de pantalla y el ratón saben qué título abre.
     let name = SharedString::from(title.name.clone());
+    const POSTER: &str = "download-poster";
+    let is_download = download.is_some();
     let card = theme::pointer(div().id(id))
+        .when(is_download, |card| card.group(POSTER))
         .role(gpui::accesskit::Role::Button)
         .aria_label(name.clone())
-        .when(focused, |card| card.bg(theme::hover()))
+        .when(focused && !is_download, |card| card.bg(theme::hover()))
         .w(rems(width))
         .h(rems(height(width)))
         .flex_none()
@@ -113,13 +150,31 @@ pub fn poster_card<V: 'static>(
         .rounded_lg()
         .child(
             div()
+                .relative()
                 .w_full()
                 .h(rems(poster_height(width)))
                 .flex_none()
                 .rounded_md()
                 .overflow_hidden()
                 .when(!pending, |frame| frame.bg(theme::surface_2()))
-                .child(picture),
+                .child(picture)
+                .children(
+                    download
+                        .and_then(|decoration| decoration.progress)
+                        .map(|bar| div().absolute().bottom_2().left_2().right_2().child(bar)),
+                )
+                .when(is_download, |frame| {
+                    frame.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded_md()
+                            .border(px(3.))
+                            .border_color(gpui::transparent_black())
+                            .when(focused, |ring| ring.border_color(theme::ivory()))
+                            .group_hover(POSTER, |style| style.border_color(theme::ivory())),
+                    )
+                }),
         )
         .child(
             div()

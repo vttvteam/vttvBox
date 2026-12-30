@@ -428,6 +428,7 @@ pub struct Spot {
     list: Option<(ScrollHandle, usize)>,
     dialog: Option<&'static str>,
     initial: bool,
+    own_ring: bool,
     meanwhile: bool,
     /// Entrada de un menú vertical junto a su contenido; `true` si es la sección en uso.
     menu: Option<bool>,
@@ -449,6 +450,7 @@ impl Spot {
             list: None,
             dialog: None,
             initial: false,
+            own_ring: false,
             meanwhile: false,
             menu: None,
             bar: false,
@@ -493,6 +495,12 @@ impl Spot {
     /// Foco de partida de su pantalla o diálogo.
     pub fn initial(mut self) -> Self {
         self.initial = true;
+        self
+    }
+
+    /// El elemento dibuja el indicador de foco sobre una parte de su contenido.
+    pub(crate) fn own_ring(mut self) -> Self {
+        self.own_ring = true;
         self
     }
 
@@ -758,7 +766,11 @@ pub fn clickable<V: 'static>(
     let listener: Listener = Rc::new(cx.listener(f));
     let on_click = listener.clone();
     let (dialog, awake) = (spot.dialog, spot.awake);
-    let ring_shown = ring_now(cx);
+    let ring_shown = if spot.own_ring {
+        Ring::Hidden
+    } else {
+        ring_now(cx)
+    };
     register(
         el.on_click(move |event, window, cx| {
             let nav = cx.default_global::<Nav>();

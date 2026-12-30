@@ -246,8 +246,13 @@ impl CatalogView {
         let photos = (&self.art, &self.posters, &self.no_photo);
         let picture = |entry: &ProgressEntry| resume_picture(photos, &resume, entry);
         let width = resume_width(window);
-        self.library
-            .render(window, cx, Self::open, (&picture, width))
+        self.library.render(
+            window,
+            cx,
+            Self::open,
+            (&picture, width),
+            self.mode == application::DisplayMode::Television,
+        )
     }
 
     pub(super) fn home(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

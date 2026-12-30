@@ -1,22 +1,23 @@
-//! Pestaña «Descargas»: el avance de cada una y sus botones (CA-141.5), y las terminadas, que se
-//! ven sin internet (HU-142) o mientras se descargan (HU-143). Los episodios de una serie van
-//! juntos en su fila (HU-138).
+//! Rejilla de descargas y páginas de película y serie (HU-188 y HU-189).
 
 use super::{ActiveLibrary, CatalogView, Library, Tab, openable};
 use crate::input::{self, Spot};
 use crate::movie_view::Watch;
 use crate::movie_view::download::{self, Downloads, why_not};
-use crate::screens::sources::video_size;
+use crate::screens::{movie::runtime, sources::video_size};
 use crate::theme;
 use crate::widgets::button::{button, icon_button};
 use crate::widgets::collection_name::modal;
 use crate::widgets::continue_row::progress_text;
-use crate::widgets::icon;
+use crate::widgets::{
+    icon,
+    poster_card::{self, Card, Picture},
+};
 use application::{Download, DownloadState, DownloadStatus};
 use domain::Title;
 use gpui::{
-    AnyElement, AnyWindowHandle, App, Context, Div, FontWeight, Image, SharedString, Window,
-    accesskit::Role, div, prelude::*, px, relative, rems,
+    AnyElement, AnyWindowHandle, App, Context, Div, FontWeight, Image, ObjectFit, ScrollHandle,
+    SharedString, Window, accesskit::Role, div, img, prelude::*, px, relative, rems,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -44,9 +45,33 @@ pub(super) struct DownloadsTab {
     missing: HashSet<i64>,
     /// Dónde dejó el perfil cada descarga: posición y duración.
     resumes: HashMap<i64, (f64, Option<f64>)>,
-    /// Las series con sus episodios a la vista, por su id de IMDb.
-    open: HashSet<String>,
+    played_runtimes: HashMap<i64, u16>,
+    page: Option<DownloadPage>,
+    detail_scroll: ScrollHandle,
+    runtimes: HashMap<i64, u16>,
+    requested_episodes: HashSet<(u64, u16, u16)>,
+    episodes: HashMap<(u64, u16, u16), EpisodeArt>,
     posters: HashMap<i64, Option<Arc<Image>>>,
+}
+
+#[derive(Clone)]
+enum DownloadPage {
+    Movie(i64),
+    Series(String),
+}
+
+impl DownloadPage {
+    fn contains(&self, download: &Download) -> bool {
+        match self {
+            Self::Movie(id) => download.id == *id,
+            Self::Series(imdb) => download.episode.is_some() && download.imdb == *imdb,
+        }
+    }
+}
+
+struct EpisodeArt {
+    minutes: Option<u16>,
+    thumbnail: Option<Arc<Image>>,
 }
 
 /// La que se va a cancelar o borrar.
@@ -55,13 +80,19 @@ struct Discard {
     ids: Vec<i64>,
     /// Es la serie entera, aunque solo quede un episodio.
     series: bool,
+    episode: bool,
     name: String,
     /// Lo que ocupa, si está terminada.
     frees: Option<u64>,
 }
 
 impl Library {
-    pub(super) fn render_downloads(&mut self, cx: &mut Context<CatalogView>) -> Div {
+    pub(super) fn render_downloads(
+        &mut self,
+        window: &Window,
+        television: bool,
+        cx: &mut Context<CatalogView>,
+    ) -> Div {
         self.tick(cx);
         let Some(downloads) = Downloads::get(cx) else {
             return div()
@@ -69,35 +100,117 @@ impl Library {
                 .child("No se pudieron leer las descargas. Reinicia vttvBox.");
         };
         let list = downloads.list();
-        if list.is_empty() {
-            return div()
+        if let Some(page) = self.downloads.page.clone() {
+            let mut entries: Vec<_> = list
+                .iter()
+                .filter(|of| page.contains(&of.download))
+                .collect();
+            entries.sort_by(|a, b| a.download.episode.cmp(&b.download.episode));
+            let viewport = window.viewport_size();
+            let rem = window.rem_size();
+            let wide = television
+                && viewport.width >= rems(54.).to_pixels(rem)
+                && viewport.height >= rems(29.).to_pixels(rem);
+            return self.download_page(&entries, wide, cx);
+        }
+        let title = div()
+            .flex()
+            .items_baseline()
+            .gap_2()
+            .child(
+                div()
+                    .text_color(theme::text_secondary())
+                    .child("Biblioteca ›"),
+            )
+            .child(theme::screen_title("Descargas"));
+        let body = if list.is_empty() {
+            div()
                 .debug_selector(|| "downloads-empty".into())
                 .text_color(theme::text_secondary())
-                .child(
-                    "Aún no hay descargas. Añádelas con el botón de descarga de cada película o serie.",
-                );
-        }
-        let entries = grouped(&list);
-        for entry in &entries {
-            self.load_cover(&entry[0].download, cx);
-        }
-        let total = total_text(&list, &self.downloads.missing);
-        let mut rows = Vec::new();
-        for entry in &entries {
-            if entry[0].download.episode.is_none() {
-                rows.push(self.download_row(entry[0], rows.len(), cx));
-                continue;
-            }
-            rows.push(self.series_row(entry, rows.len(), cx));
-            if self.downloads.open.contains(&entry[0].download.imdb) {
-                for status in entry {
-                    // Sangrados bajo su serie.
-                    let row = self.download_row(status, rows.len(), cx);
-                    rows.push(row.ml(rems(3.75)));
+                .child("Aún no hay descargas")
+                .into_any_element()
+        } else {
+            self.download_grid(&list, window, cx).into_any_element()
+        };
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap_3()
+            .child(title)
+            .children(self.download_notice())
+            .child(body)
+    }
+
+    fn download_notice(&self) -> Option<Div> {
+        self.downloads.notice.clone().map(|text| {
+            div()
+                .debug_selector(|| "downloads-notice".into())
+                .text_color(theme::error())
+                .child(text)
+        })
+    }
+
+    fn download_grid(
+        &mut self,
+        list: &[DownloadStatus],
+        window: &Window,
+        cx: &mut Context<CatalogView>,
+    ) -> gpui::Stateful<Div> {
+        let entries = grouped(list);
+        let (movies, series): (Vec<_>, Vec<_>) = entries
+            .iter()
+            .partition(|group| group[0].download.episode.is_none());
+        let rem = f32::from(window.rem_size());
+        let bounds = self.scroll.bounds().size.width;
+        let width = if bounds > px(0.) {
+            f32::from(bounds)
+        } else {
+            f32::from(window.viewport_size().width) - 4. * rem
+        };
+        let cols = (((width / rem + 1.) / (poster_card::WIDTH + 1.)) as usize).max(1);
+        let groups = [
+            ("Películas", "movies", movies),
+            ("Series", "series", series),
+        ];
+        let side_by_side =
+            groups.iter().all(|(_, _, entries)| !entries.is_empty()) && entries.len() < cols;
+        let mut children = Vec::new();
+        if side_by_side {
+            let sections = groups
+                .into_iter()
+                .map(|(label, key, group)| {
+                    let posters = group
+                        .into_iter()
+                        .map(|entry| self.download_poster(entry, 0, window, cx))
+                        .collect::<Vec<_>>();
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(group_heading(label, key))
+                        .child(div().flex().gap_4().children(posters))
+                })
+                .collect::<Vec<_>>();
+            children.push(div().flex().gap_8().children(sections));
+        } else {
+            for (label, key, group) in groups {
+                if group.is_empty() {
+                    continue;
+                }
+                children.push(group_heading(label, key));
+                for chunk in group.chunks(cols) {
+                    let row = children.len();
+                    let posters = chunk
+                        .iter()
+                        .map(|entry| self.download_poster(entry, row, window, cx))
+                        .collect::<Vec<_>>();
+                    children.push(div().flex().gap_4().children(posters));
                 }
             }
         }
-        let list = div()
+        div()
             .id("downloads-list")
             .track_scroll(&self.scroll)
             .overflow_y_scroll()
@@ -105,28 +218,368 @@ impl Library {
             .min_h_0()
             .flex()
             .flex_col()
-            .gap_2()
-            .children(rows);
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
             .gap_3()
-            .children(total.map(|total| {
+            .children(children)
+            .children(total_text(list, &self.downloads.missing).map(|total| {
                 div()
                     .debug_selector(|| "downloads-total".into())
                     .text_sm()
                     .text_color(theme::text_secondary())
                     .child(total)
             }))
-            .children((self.downloads.notice.clone()).map(|notice| {
+    }
+
+    fn download_poster(
+        &mut self,
+        entries: &[&DownloadStatus],
+        row: usize,
+        window: &Window,
+        cx: &mut Context<CatalogView>,
+    ) -> Div {
+        let download = &entries[0].download;
+        self.load_cover(download, cx);
+        let id = download.id;
+        let series = download.episode.is_some();
+        let page = if series {
+            DownloadPage::Series(download.imdb.clone())
+        } else {
+            DownloadPage::Movie(id)
+        };
+        let key = match &page {
+            DownloadPage::Movie(id) => format!("library/downloads/{id}/poster"),
+            DownloadPage::Series(imdb) => format!("library/downloads/{imdb}/poster"),
+        };
+        let mut title = openable(&download.title);
+        title.year = if series { None } else { download.year };
+        let detail = if series {
+            Some(episode_count(entries.len()))
+        } else {
+            self.movie_runtime(download)
+        };
+        let progress = poster_progress(entries);
+        let art = self
+            .downloads
+            .posters
+            .get(&id)
+            .cloned()
+            .flatten()
+            .map_or(Picture::Missing, Picture::Ready);
+        let card = poster_card::download_card(
+            SharedString::from(format!("download-poster-{id}")),
+            Card {
+                title: &title,
+                genre: detail.as_deref(),
+                image: art,
+                focused: input::is_focused(&key, window, cx),
+                width: poster_card::WIDTH,
+            },
+            Spot::new(key.clone()).in_list(&self.scroll, row),
+            progress.as_ref().map(|part| {
+                bar(part.received, part.size.unwrap_or(0))
+                    .debug_selector(move || format!("download-progress-{id}"))
+            }),
+            cx,
+            move |view, _, _, cx| {
+                let tab = &mut view.library.downloads;
+                tab.detail_scroll = ScrollHandle::new();
+                tab.page = Some(page.clone());
+                tab.notice = None;
+                input::open_screen_from(key.clone(), cx);
+                cx.notify();
+            },
+        )
+        .debug_selector(move || format!("download-poster-{id}"));
+        let status = self.poster_status(entries, progress);
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .child(card)
+            .children(status.map(|text| {
                 div()
-                    .debug_selector(|| "downloads-notice".into())
-                    .text_color(theme::error())
-                    .child(notice)
+                    .px_1()
+                    .text_xs()
+                    .text_color(theme::text_secondary())
+                    .child(text)
             }))
-            .child(list)
+    }
+
+    fn poster_status(
+        &self,
+        entries: &[&DownloadStatus],
+        progress: Option<PosterProgress>,
+    ) -> Option<String> {
+        let download = &entries[0].download;
+        progress.map(|part| part.text()).or_else(|| {
+            if entries
+                .iter()
+                .any(|of| self.downloads.missing.contains(&of.download.id))
+            {
+                Some("Falta el archivo".into())
+            } else if entries
+                .iter()
+                .any(|of| matches!(of.download.state, DownloadState::Failed(_)))
+            {
+                Some("Descarga detenida".into())
+            } else if entries.len() == 1 && download.episode.is_none() {
+                match download.state {
+                    DownloadState::Done => download.size.map(video_size),
+                    DownloadState::Waiting => Some("En espera".into()),
+                    DownloadState::Removing => Some("Borrando…".into()),
+                    _ => None,
+                }
+            } else {
+                None
+            }
+        })
+    }
+
+    fn movie_runtime(&self, download: &Download) -> Option<String> {
+        self.downloads
+            .runtimes
+            .get(&download.id)
+            .copied()
+            .or_else(|| self.saved_runtime(download.id))
+            .map(runtime)
+    }
+
+    fn saved_runtime(&self, id: i64) -> Option<u16> {
+        self.downloads.played_runtimes.get(&id).copied()
+    }
+
+    pub(super) fn has_download_page(&self) -> bool {
+        self.downloads.page.is_some()
+    }
+
+    pub(in crate::screens) fn close_download_page(
+        &mut self,
+        cx: &mut Context<CatalogView>,
+    ) -> bool {
+        if self.downloads.page.take().is_none() {
+            return false;
+        }
+        self.downloads.notice = None;
+        input::close_screen(cx);
+        cx.notify();
+        true
+    }
+
+    pub(in crate::screens) fn leave_download_page(&mut self, cx: &mut Context<CatalogView>) {
+        if self.downloads.page.take().is_some() {
+            input::forget_screen(cx);
+        }
+    }
+
+    fn download_page(
+        &mut self,
+        entries: &[&DownloadStatus],
+        wide: bool,
+        cx: &mut Context<CatalogView>,
+    ) -> Div {
+        let back = input::clickable(
+            button("downloads-back", "‹ Descargas", theme::surface_2()).role(Role::Button),
+            Spot::new("library/downloads/back").initial(),
+            cx,
+            |view, _, _, cx| {
+                view.library.close_download_page(cx);
+            },
+        );
+        let mut children = Vec::new();
+        let mut side_poster = None;
+        if let Some(first) = entries.first() {
+            let download = &first.download;
+            self.load_cover(download, cx);
+            let picture = self
+                .downloads
+                .posters
+                .get(&download.id)
+                .and_then(Option::as_ref);
+            let details = if download.episode.is_some() {
+                let count = entries
+                    .iter()
+                    .filter(|of| {
+                        of.download.state == DownloadState::Done
+                            && !self.downloads.missing.contains(&of.download.id)
+                    })
+                    .count();
+                let counted = if count == 1 {
+                    "1 episodio descargado".to_owned()
+                } else {
+                    format!("{count} episodios descargados")
+                };
+                vec![Some("Serie".to_owned()), Some(counted)]
+            } else {
+                vec![self.movie_runtime(download)]
+            };
+            let facts = download
+                .year
+                .map(|year| year.to_string())
+                .into_iter()
+                .chain(details.into_iter().flatten())
+                .collect::<Vec<_>>()
+                .join(" · ");
+            let heading = div()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .text_2xl()
+                        .font_weight(FontWeight::BOLD)
+                        .child(download.title.name.clone()),
+                )
+                .child(div().text_color(theme::text_secondary()).child(facts));
+            let side_by_side = wide && download.episode.is_some();
+            let width = if side_by_side { 14. } else { 10. };
+            let poster = Self::framed(picture)
+                .flex_none()
+                .w(rems(width))
+                .h(rems(poster_card::poster_height(width)));
+            let header = div()
+                .debug_selector(|| "downloads-detail".into())
+                .flex()
+                .items_center()
+                .gap_5();
+            if side_by_side {
+                side_poster = Some(poster);
+                children.push(header.pt_3().child(heading));
+            } else {
+                children.push(header.child(poster).child(heading));
+            }
+            if download.episode.is_some() {
+                children.push(self.series_actions(entries, children.len(), cx));
+            }
+            let mut last_season = None;
+            for status in entries {
+                if let Some(episode) = &status.download.episode
+                    && last_season != Some(episode.season)
+                {
+                    self.load_season(download, episode.season, entries, cx);
+                    last_season = Some(episode.season);
+                    let season = episode.season;
+                    let title = if season == 0 {
+                        "Especiales".to_owned()
+                    } else {
+                        format!("Temporada {season}")
+                    };
+                    children.push(
+                        div()
+                            .debug_selector(move || format!("downloads-season-{season}"))
+                            .pt_2()
+                            .text_lg()
+                            .font_weight(FontWeight::BOLD)
+                            .child(title),
+                    );
+                }
+                children.push(self.download_row(status, children.len(), cx));
+            }
+        } else {
+            children.push(
+                div()
+                    .text_color(theme::text_secondary())
+                    .child("Ya no quedan descargas aquí."),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_color(theme::text_secondary())
+                            .child("Biblioteca ›"),
+                    )
+                    .child(back),
+            )
+            .children(self.download_notice())
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .flex_1()
+                    .min_h_0()
+                    .gap_6()
+                    .children(side_poster)
+                    .child(
+                        div()
+                            .id("download-detail-scroll")
+                            .track_scroll(&self.downloads.detail_scroll)
+                            .overflow_y_scroll()
+                            .flex_1()
+                            .h_full()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            .children(children),
+                    ),
+            )
+    }
+
+    fn load_season(
+        &mut self,
+        download: &Download,
+        season: u16,
+        entries: &[&DownloadStatus],
+        cx: &mut Context<CatalogView>,
+    ) {
+        let Some(catalog) = ActiveLibrary::session(cx).and_then(|session| session.catalog.clone())
+        else {
+            return;
+        };
+        let title = openable(&download.title);
+        let numbers: HashSet<_> = entries
+            .iter()
+            .filter_map(|of| of.download.episode.as_ref())
+            .filter(|episode| episode.season == season)
+            .map(|episode| episode.number)
+            .filter(|&number| {
+                self.downloads
+                    .requested_episodes
+                    .insert((title.id, season, number))
+            })
+            .collect();
+        if numbers.is_empty() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let id = title.id;
+            let episodes = cx
+                .background_executor()
+                .spawn(async move {
+                    catalog
+                        .episodes(&title, season)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|episode| numbers.contains(&episode.number))
+                        .map(|episode| {
+                            let bytes = episode.thumbnail.and_then(|url| catalog.poster(&url).ok());
+                            (episode.number, episode.runtime_minutes, bytes)
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await;
+            this.update(cx, |view, cx| {
+                for (number, minutes, bytes) in episodes {
+                    let thumbnail = bytes.map(|bytes| Arc::new(crate::widgets::picture(bytes)));
+                    view.library
+                        .downloads
+                        .episodes
+                        .insert((id, season, number), EpisodeArt { minutes, thumbnail });
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Deja «Descargas» como la pestaña que se ve al abrir la biblioteca.
@@ -170,19 +623,48 @@ impl Library {
         self.downloads.posters.insert(id, None);
         let (downloads, url) = (Downloads::get(cx), download.title.poster.clone());
         let catalog = ActiveLibrary::session(cx).and_then(|session| session.catalog.clone());
+        let (kind, title_id, movie) = (
+            download.title.kind,
+            download.title.id,
+            download.episode.is_none(),
+        );
         cx.spawn(async move |this, cx| {
-            let read = move || {
-                (downloads.and_then(|downloads| downloads.poster(id)))
-                    .or_else(|| catalog?.poster(&url?).ok())
-            };
-            let bytes = cx.background_executor().spawn(async move { read() }).await;
-            if let Some(bytes) = bytes {
+            let artwork = catalog.clone();
+            let poster = cx
+                .background_executor()
+                .spawn(async move {
+                    downloads
+                        .and_then(|downloads| downloads.poster(id))
+                        .or_else(|| artwork?.poster(&url?).ok())
+                })
+                .await;
+            if let Some(bytes) = poster {
                 this.update(cx, |view, cx| {
-                    let image = Arc::new(crate::widgets::picture(bytes));
-                    view.library.downloads.posters.insert(id, Some(image));
+                    view.library
+                        .downloads
+                        .posters
+                        .insert(id, Some(Arc::new(crate::widgets::picture(bytes))));
                     cx.notify();
                 })
                 .ok();
+            }
+            if let Some(catalog) = catalog.filter(|_| movie) {
+                let minutes = cx
+                    .background_executor()
+                    .spawn(async move {
+                        catalog
+                            .details(kind, title_id)
+                            .ok()
+                            .and_then(|details| details.runtime_minutes)
+                    })
+                    .await;
+                if let Some(minutes) = minutes {
+                    this.update(cx, |view, cx| {
+                        view.library.downloads.runtimes.insert(id, minutes);
+                        cx.notify();
+                    })
+                    .ok();
+                }
             }
         })
         .detach();
@@ -207,8 +689,9 @@ impl Library {
                 let look = move || {
                     let missing = downloads.missing().into_iter().collect();
                     let mut resumes = HashMap::new();
+                    let mut runtimes = HashMap::new();
                     let Some((service, profile)) = progress else {
-                        return (missing, resumes);
+                        return (missing, resumes, runtimes);
                     };
                     // Una vez por título: una serie tiene muchos episodios.
                     let mut saved = HashMap::new();
@@ -220,16 +703,24 @@ impl Library {
                         let episode = of.episode.map(|of| (of.season, of.number));
                         let entry = (entries.iter())
                             .find(|entry| entry.season.zip(entry.episode) == episode);
-                        if let Some(entry) = entry.filter(|entry| !entry.is_watched()) {
-                            resumes.insert(of.id, (entry.position_secs, entry.duration_secs));
+                        if let Some(entry) = entry {
+                            if let Some(seconds) = entry
+                                .duration_secs
+                                .filter(|seconds| seconds.is_finite() && *seconds >= 30.)
+                            {
+                                runtimes.insert(of.id, (seconds / 60.).round() as u16);
+                            }
+                            if !entry.is_watched() {
+                                resumes.insert(of.id, (entry.position_secs, entry.duration_secs));
+                            }
                         }
                     }
-                    (missing, resumes)
+                    (missing, resumes, runtimes)
                 };
                 let found = cx.background_executor().spawn(async move { look() }).await;
                 this.update(cx, |view, cx| {
                     let tab = &mut view.library.downloads;
-                    (tab.missing, tab.resumes) = found;
+                    (tab.missing, tab.resumes, tab.played_runtimes) = found;
                     cx.notify();
                 })
                 .ok();
@@ -247,56 +738,159 @@ impl Library {
     ) -> Div {
         let download = &status.download;
         let id = download.id;
-        let name = match &download.episode {
-            Some(of) if of.name.is_empty() => format!("T{} E{}", of.season, of.number),
-            Some(of) => format!("T{} E{} · {}", of.season, of.number, of.name),
-            None => titled(download),
-        };
+        let episode = download.episode.as_ref();
+        let name = episode.map_or_else(
+            || titled(download),
+            |of| {
+                if of.name.is_empty() {
+                    format!("Episodio {}", of.number)
+                } else {
+                    of.name.clone()
+                }
+            },
+        );
         let done = download.state == DownloadState::Done;
         let missing = done && self.downloads.missing.contains(&id);
         let ready = done && !missing;
-        let failed = missing || matches!(download.state, DownloadState::Failed(_));
+        let playable = ready && download.folder.is_none();
+        let early = download.state == DownloadState::Active && !status.checking;
         let mut text = if missing {
             "El archivo ya no está en el disco.".to_owned()
+        } else if episode.is_some() {
+            match download.state {
+                DownloadState::Done if playable => "Descargado".to_owned(),
+                DownloadState::Active => poster_progress(&[status])
+                    .map_or_else(|| status_text(status), |part| part.text()),
+                DownloadState::Paused(None) => "En pausa".to_owned(),
+                _ => status_text(status),
+            }
         } else {
             status_text(status)
         };
-        let playable = ready && download.folder.is_none();
-        if let Some(&(at, total)) = (self.downloads.resumes.get(&id)).filter(|_| playable) {
+        if let Some(&(at, total)) = self.downloads.resumes.get(&id).filter(|_| playable) {
             text = format!("{text} · {}", progress_text(at, total));
         }
         let running = !matches!(
             download.state,
             DownloadState::Done | DownloadState::Removing
         );
-        let bar = (download.size.filter(|_| running)).map(|size| bar(download.received, size));
-        let info = info(name.clone(), text, failed, index).children(bar);
+        let failed = missing || matches!(download.state, DownloadState::Failed(_));
         let key = format!("library/downloads/{id}");
+        let art = episode.and_then(|of| {
+            self.downloads
+                .episodes
+                .get(&(download.title.id, of.season, of.number))
+        });
+        let minutes = art
+            .and_then(|art| art.minutes)
+            .or_else(|| self.saved_runtime(id));
+        if let Some(minutes) = minutes.filter(|_| episode.is_some()) {
+            text = format!("{} · {text}", runtime(minutes));
+        }
+        let caption = info(name.clone(), text, failed, index);
+        let caption = if let Some(of) = episode {
+            let thumbnail = div()
+                .w(rems(8.))
+                .h(rems(4.5))
+                .rounded_md()
+                .overflow_hidden()
+                .flex_none()
+                .bg(theme::surface_2())
+                .children(
+                    art.and_then(|art| art.thumbnail.clone())
+                        .map(|image| img(image).size_full().object_fit(ObjectFit::Cover)),
+                );
+            let label = div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(format!("EPISODIO {}", of.number));
+            div()
+                .flex()
+                .items_center()
+                .flex_1()
+                .min_w_0()
+                .gap_3()
+                .child(thumbnail)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1()
+                        .child(label)
+                        .child(caption),
+                )
+        } else {
+            caption.children(
+                download
+                    .size
+                    .filter(|_| running)
+                    .map(|size| bar(download.received, size)),
+            )
+        };
+        let face = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .flex_1()
+            .min_w_0()
+            .p_2()
+            .rounded_md()
+            .child(caption);
+        let face = if playable || early {
+            let spot = Spot::new(play_key(id)).in_list(&self.downloads.detail_scroll, index);
+            let film = name.clone();
+            input::clickable(
+                theme::pointer(face.id(("download-play", index)))
+                    .role(Role::Button)
+                    .aria_label(format!("Reproducir {name}"))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .pr_1()
+                            .child(icon::glyph(icon::PLAY, theme::text()))
+                            .when(episode.is_none(), |action| action.child("Reproducir")),
+                    ),
+                spot,
+                cx,
+                move |view, _, window, cx| {
+                    if !early {
+                        return view.play_download(id, window, cx);
+                    }
+                    view.library.downloads.watch = Some((id, film.clone(), window.window_handle()));
+                    input::open_dialog(WATCH, cx);
+                    cx.notify();
+                },
+            )
+            .into_any_element()
+        } else {
+            face.into_any_element()
+        };
         let toggle = match download.state {
             DownloadState::Active | DownloadState::Waiting => Some((icon::PAUSE, "Pausar")),
             DownloadState::Paused(_) => Some((icon::DOWNLOAD, "Reanudar")),
             DownloadState::Failed(_) => Some((icon::ROTATE_CW, "Reintentar")),
             DownloadState::Removing | DownloadState::Done => None,
-        };
-        let toggle = toggle.map(|(glyph, action)| {
+        }
+        .map(|(glyph, action)| {
             input::clickable(
                 icon_button(
-                    // Con la acción: si no, la ayuda abierta seguiría diciendo la anterior.
                     SharedString::from(format!("download-{action}-{index}")),
                     glyph,
                     format!("{action} {name}"),
                     Some(&format!("{key}/toggle")),
                     theme::text(),
                 ),
-                Spot::new(format!("{key}/toggle")).in_list(&self.scroll, index),
+                Spot::new(format!("{key}/toggle")).in_list(&self.downloads.detail_scroll, index),
                 cx,
                 move |view, _, _, cx| view.library.toggle_download(id, cx),
             )
         });
-        // La carpeta es la de toda la serie: se abre desde su fila.
-        let open = (ready && download.episode.is_none())
-            .then(|| self.folder_button(id, &name, &key, index, cx));
-        // Aquí no se borra ningún vídeo: no hace falta confirmar.
+        let open =
+            (ready && episode.is_none()).then(|| self.folder_button(id, &name, &key, index, cx));
         let forget = (done && !playable).then(|| {
             input::clickable(
                 button(
@@ -306,15 +900,25 @@ impl Library {
                 )
                 .role(Role::Button)
                 .aria_label(format!("Quitar {name} de la lista")),
-                Spot::new(format!("{key}/forget")).in_list(&self.scroll, index),
+                Spot::new(format!("{key}/forget")).in_list(&self.downloads.detail_scroll, index),
                 cx,
                 move |view, _, _, cx| view.library.forget_download(id, cx),
             )
         });
-        let frees = playable.then(|| download.size.unwrap_or(0));
+        let is_episode = episode.is_some();
         let discard = (running || playable).then(|| {
-            let name = name.clone();
-            let action = if playable { "Borrar" } else { "Cancelar" };
+            let action = if is_episode {
+                "Quitar"
+            } else if playable {
+                "Borrar"
+            } else {
+                "Cancelar"
+            };
+            let frees = if is_episode && download.folder.is_none() {
+                Some(download.received)
+            } else {
+                playable.then(|| download.size.unwrap_or(download.received))
+            };
             input::clickable(
                 icon_button(
                     ("download-cancel", index),
@@ -323,15 +927,15 @@ impl Library {
                     Some(&format!("{key}/cancel")),
                     theme::text(),
                 ),
-                Spot::new(format!("{key}/cancel")).in_list(&self.scroll, index),
+                Spot::new(format!("{key}/cancel")).in_list(&self.downloads.detail_scroll, index),
                 cx,
                 move |view, _, _, cx| {
                     let tab = &mut view.library.downloads;
-                    let name = name.clone();
                     let discard = Discard {
                         ids: vec![id],
                         series: false,
-                        name,
+                        episode: is_episode,
+                        name: name.clone(),
                         frees,
                     };
                     (tab.discard, tab.error) = (Some(discard), None);
@@ -340,101 +944,33 @@ impl Library {
                 },
             )
         });
-        let card = match &download.episode {
-            Some(_) => info.px_4().py_3(),
-            None => self.card(id, info),
-        };
-        let early = download.state == DownloadState::Active && !status.checking;
-        let play = (playable || early).then(|| {
-            let film = name.clone();
-            input::clickable(
-                icon_button(
-                    ("download-play", index),
-                    icon::PLAY,
-                    format!("Reproducir {name}"),
-                    Some(&play_key(id)),
-                    theme::text(),
-                ),
-                Spot::new(play_key(id)).in_list(&self.scroll, index),
-                cx,
-                move |view, _, window, cx| {
-                    if !early {
-                        return view.play_download(id, window, cx);
-                    }
-                    let window = window.window_handle();
-                    view.library.downloads.watch = Some((id, film.clone(), window));
-                    input::open_dialog(WATCH, cx);
-                    cx.notify();
-                },
-            )
-        });
-        row(card)
-            .children(play)
+        row(face)
+            .debug_selector(move || format!("download-detail-row-{id}"))
             .children(toggle)
             .children(open)
             .children(forget)
             .children(discard)
     }
 
-    /// El póster de una fila y, a su lado, `info`.
-    fn card(&self, id: i64, info: Div) -> Div {
-        let poster = self.downloads.posters.get(&id).and_then(Option::as_ref);
-        div()
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .items_center()
-            .gap_3()
-            .p_2()
-            .rounded_md()
-            .child(Self::framed(poster).w(rems(3.)).h(rems(4.5)))
-            .child(info)
-    }
-
-    /// La fila de una serie: lo que lleva en total y los botones para toda ella (CA-138.4 a
-    /// CA-138.6).
-    fn series_row(
+    /// Acciones sobre todos los episodios de la serie (CA-138.4 a CA-138.6).
+    fn series_actions(
         &self,
         episodes: &[&DownloadStatus],
         index: usize,
         cx: &mut Context<CatalogView>,
     ) -> Div {
         let first = &episodes[0].download;
-        let (name, imdb) = (titled(first), first.imdb.clone());
+        let name = titled(first);
         let ids: Vec<_> = episodes.iter().map(|of| of.download.id).collect();
-        let key = format!("library/downloads/{imdb}");
+        let key = format!("library/downloads/{}", first.imdb);
         let state = SeriesState::of(episodes, &self.downloads.missing);
-        let part = state.unfinished.then(|| bar(state.received, state.size));
-        let info = info(name.clone(), state.text(), state.failed > 0, index).children(part);
-        let open = self.downloads.open.contains(&imdb);
-        let action = if open {
-            "Ocultar episodios"
-        } else {
-            "Ver episodios"
-        };
-        let expand = input::clickable(
-            icon_button(
-                SharedString::from(format!("download-{action}-{index}")),
-                if open {
-                    icon::CHEVRON_DOWN
-                } else {
-                    icon::CHEVRON_RIGHT
-                },
-                format!("{action} de {name}"),
-                Some(&format!("{key}/episodes")),
-                theme::text(),
-            )
-            .aria_expanded(open),
-            Spot::new(format!("{key}/episodes")).in_list(&self.scroll, index),
-            cx,
-            move |view, _, _, cx| {
-                let tab = &mut view.library.downloads;
-                if !tab.open.remove(&imdb) {
-                    tab.open.insert(imdb.clone());
-                }
-                cx.notify();
-            },
-        );
+        let summary = info(
+            "Descargas de la serie".to_owned(),
+            state.text(),
+            state.failed > 0,
+            index,
+        )
+        .p_3();
         let toggle = state.unfinished.then(|| {
             let (glyph, action) = if state.runs {
                 (icon::PAUSE, "Pausar")
@@ -450,12 +986,14 @@ impl Library {
                     Some(&format!("{key}/toggle")),
                     theme::text(),
                 ),
-                Spot::new(format!("{key}/toggle")).in_list(&self.scroll, index),
+                Spot::new(format!("{key}/toggle")).in_list(&self.downloads.detail_scroll, index),
                 cx,
                 move |view, _, _, cx| view.library.toggle_series(&ids, cx),
             )
         });
-        let ready = (episodes.iter().map(|of| &of.download))
+        let ready = episodes
+            .iter()
+            .map(|of| &of.download)
             .find(|of| of.state == DownloadState::Done && !self.downloads.missing.contains(&of.id));
         let folder = ready.map(|of| self.folder_button(of.id, &name, &key, index, cx));
         let discard = input::clickable(
@@ -466,13 +1004,14 @@ impl Library {
                 Some(&format!("{key}/cancel")),
                 theme::text(),
             ),
-            Spot::new(format!("{key}/cancel")).in_list(&self.scroll, index),
+            Spot::new(format!("{key}/cancel")).in_list(&self.downloads.detail_scroll, index),
             cx,
             move |view, _, _, cx| {
                 let tab = &mut view.library.downloads;
                 let discard = Discard {
                     ids: ids.clone(),
                     series: true,
+                    episode: false,
                     name: name.clone(),
                     frees: Some(state.received),
                 };
@@ -481,8 +1020,7 @@ impl Library {
                 cx.notify();
             },
         );
-        row(self.card(first.id, info))
-            .child(expand)
+        row(summary.into_any_element())
             .children(toggle)
             .children(folder)
             .child(discard)
@@ -505,7 +1043,7 @@ impl Library {
             )
             .role(Role::Button)
             .aria_label(format!("Abrir la carpeta de {name}")),
-            Spot::new(format!("{key}/open")).in_list(&self.scroll, index),
+            Spot::new(format!("{key}/open")).in_list(&self.downloads.detail_scroll, index),
             cx,
             move |_, _, _, cx| {
                 let file = Downloads::get(cx).and_then(|downloads| downloads.file(id));
@@ -621,9 +1159,11 @@ impl Library {
             name,
             frees,
             series,
+            episode,
             ..
         } = self.downloads.discard.as_ref()?;
         let text = match frees {
+            Some(size) if *episode => format!("Se liberan {} en el disco.", video_size(*size)),
             Some(size) if *series => format!(
                 "Se borran todos sus episodios y se liberan {}. Tu progreso y tus listas no \
                  cambian.",
@@ -637,12 +1177,18 @@ impl Library {
         };
         Some(modal(
             DISCARD,
-            format!("¿Borrar la descarga de «{name}»?"),
+            if *episode {
+                format!("¿Quitar la descarga de “{name}”?")
+            } else {
+                format!("¿Borrar la descarga de «{name}»?")
+            },
             div()
                 .text_color(theme::text_secondary())
                 .child(text)
                 .into_any_element(),
-            if frees.is_some() {
+            if *episode {
+                "Quitar descarga"
+            } else if frees.is_some() {
                 "Borrar descarga"
             } else {
                 "Borrar"
@@ -675,7 +1221,7 @@ const fn runs(state: &DownloadState) -> bool {
 }
 
 /// Marco de una fila, con `card` a la izquierda de sus botones.
-fn row(card: Div) -> Div {
+fn row(card: AnyElement) -> Div {
     div()
         .flex()
         .flex_shrink_0()
@@ -717,7 +1263,11 @@ fn info(name: String, text: String, failed: bool, index: usize) -> Div {
 }
 
 fn bar(received: u64, size: u64) -> Div {
-    let part = received as f64 / size.max(1) as f64;
+    let part = if size == 0 {
+        0.
+    } else {
+        received as f64 / size as f64
+    };
     div()
         .w_full()
         .h(px(4.))
@@ -732,20 +1282,89 @@ fn bar(received: u64, size: u64) -> Div {
         )
 }
 
-/// Las filas, en el orden en que se pidieron: cada película sola y los episodios de cada serie
-/// juntos y ordenados. Ninguna está vacía.
-fn grouped(list: &[DownloadStatus]) -> Vec<Vec<&DownloadStatus>> {
-    let mut entries: Vec<Vec<&DownloadStatus>> = Vec::new();
-    for status in list {
-        let of = &status.download;
-        let same = |entry: &&mut Vec<&DownloadStatus>| {
-            let other = &entry[0].download;
-            of.episode.is_some() && other.episode.is_some() && other.imdb == of.imdb
+fn episode_count(count: usize) -> String {
+    if count == 1 {
+        "1 episodio".to_owned()
+    } else {
+        format!("{count} episodios")
+    }
+}
+
+struct PosterProgress {
+    active: bool,
+    received: u64,
+    size: Option<u64>,
+}
+
+impl PosterProgress {
+    fn text(&self) -> String {
+        let label = if self.active {
+            "Descargando"
+        } else {
+            "En pausa"
         };
-        match entries.iter_mut().find(same) {
-            Some(entry) => entry.push(status),
-            None => entries.push(vec![status]),
+        self.size.filter(|&size| size > 0).map_or_else(
+            || label.to_owned(),
+            |size| {
+                let percent = (u128::from(self.received) * 100 / u128::from(size)).min(99);
+                format!("{label} · {percent} %")
+            },
+        )
+    }
+}
+
+fn poster_progress(entries: &[&DownloadStatus]) -> Option<PosterProgress> {
+    let active = entries
+        .iter()
+        .any(|of| of.download.state == DownloadState::Active);
+    let paused = entries
+        .iter()
+        .any(|of| matches!(of.download.state, DownloadState::Paused(_)));
+    if !active && !paused {
+        return None;
+    }
+    let received = entries
+        .iter()
+        .fold(0u64, |total, of| total.saturating_add(of.download.received));
+    let size = entries.iter().try_fold(0u64, |total, of| {
+        let download = &of.download;
+        let size = if download.state == DownloadState::Done {
+            download.received.max(download.size.unwrap_or(0))
+        } else {
+            download.size?
+        };
+        Some(total.saturating_add(size))
+    });
+    Some(PosterProgress {
+        active,
+        received,
+        size,
+    })
+}
+
+fn group_heading(label: &'static str, key: &'static str) -> Div {
+    div()
+        .debug_selector(move || format!("downloads-{key}"))
+        .text_lg()
+        .font_weight(FontWeight::BOLD)
+        .child(label)
+}
+
+/// En orden de alta, con los episodios de cada serie juntos y en orden de temporada.
+fn grouped(list: &[DownloadStatus]) -> Vec<Vec<&DownloadStatus>> {
+    let mut entries: Vec<Vec<_>> = Vec::new();
+    let mut series = HashMap::new();
+    for status in list {
+        let download = &status.download;
+        if download.episode.is_none() {
+            entries.push(vec![status]);
+            continue;
         }
+        let index = *series.entry(&download.imdb).or_insert_with(|| {
+            entries.push(Vec::new());
+            entries.len() - 1
+        });
+        entries[index].push(status);
     }
     for entry in &mut entries {
         entry.sort_by(|a, b| a.download.episode.cmp(&b.download.episode));
@@ -943,6 +1562,31 @@ mod tests {
         status.download.size = None;
         status.download.folder = Some("Cine".into());
         assert_eq!(status_text(&status), "Guardada en Cine");
+    }
+
+    #[test]
+    fn poster_progress_uses_known_totals_and_preserves_unknown_sizes() {
+        let mut status = DownloadStatus {
+            download: crate::screens::outage::TestDownloads::film(),
+            speed: 0,
+            checking: false,
+            restarted: false,
+        };
+        status.download.received /= 2;
+        status.download.state = DownloadState::Active;
+        assert_eq!(
+            poster_progress(&[&status]).unwrap().text(),
+            "Descargando · 50 %"
+        );
+        status.download.state = DownloadState::Paused(None);
+        assert_eq!(
+            poster_progress(&[&status]).unwrap().text(),
+            "En pausa · 50 %"
+        );
+        status.download.size = None;
+        assert_eq!(poster_progress(&[&status]).unwrap().text(), "En pausa");
+        status.download.state = DownloadState::Done;
+        assert!(poster_progress(&[&status]).is_none());
     }
 
     /// CA-138.4: los episodios van juntos y en orden, y su fila dice lo que suman.

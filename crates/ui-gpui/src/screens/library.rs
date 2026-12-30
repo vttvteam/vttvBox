@@ -432,6 +432,7 @@ impl Library {
         cx: &mut Context<CatalogView>,
         open: OpenTitle,
         (photo, width): (continue_row::ArtOf, Rems),
+        television: bool,
     ) -> Div {
         let tabs = [Tab::Summary]
             .into_iter()
@@ -461,7 +462,7 @@ impl Library {
         }
         let body = match (self.tab, &self.entries) {
             (Tab::Collections, _) => self.render_collections(cx),
-            (Tab::Downloads, _) => self.render_downloads(cx),
+            (Tab::Downloads, _) => self.render_downloads(window, television, cx),
             (Tab::Saved(list), _) => self.saved_list(list, open, cx),
             (_, Err(error)) => div().text_color(theme::error()).child(error.clone()),
             (Tab::Summary, Ok(entries)) => {
@@ -497,8 +498,13 @@ impl Library {
             .flex()
             .flex_col()
             .gap_4()
-            .child(theme::screen_title("Biblioteca"))
-            .child(div().flex().flex_wrap().ml(px(-RING_ROOM)).children(tabs))
+            .when(!self.has_download_page(), |screen| {
+                screen
+                    .when(self.tab != Tab::Downloads, |screen| {
+                        screen.child(theme::screen_title("Biblioteca"))
+                    })
+                    .child(div().flex().flex_wrap().ml(px(-RING_ROOM)).children(tabs))
+            })
             .child(body)
             .children(self.removal.as_ref().map(|entry| self.confirm(entry, cx)))
             .children(self.collection_dialog(cx))

@@ -19,7 +19,7 @@ Cubre: RF-41.14.
 3. CA-188.3: Con el foco o con el puntero encima, el póster se resalta con el anillo marfil. Aceptar abre una película (o la reproduce sin conexión si está completa, con las reglas de HU-142 y HU-143) o la página de la serie.
 4. CA-188.4: Sin descargas se lee «Aún no hay descargas».
 
-**Estado.** pendiente.
+**Estado.** en progreso: implementada (Nico, 2026-12-30); criterios en `docs/04-calidad.md`.
 
 ## HU-189: Una serie descargada y quitar episodios
 
@@ -33,4 +33,4 @@ Cubre: RF-41.14.
 2. CA-189.2: Quitar abre la confirmación «¿Quitar la descarga de “Título”?», con «Se liberan N GB en el disco.», «Quitar descarga» y «Cancelar», y el foco empieza en «Cancelar». Al confirmar se borra la descarga, como ya hace la app.
 3. CA-189.3: Aceptar sobre una fila descargada la reproduce sin conexión.
 
-**Estado.** pendiente.
+**Estado.** en progreso: implementada (Nico, 2026-12-30); criterios en `docs/04-calidad.md`.

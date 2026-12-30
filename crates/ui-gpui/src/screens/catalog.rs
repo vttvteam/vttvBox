@@ -472,6 +472,9 @@ impl CatalogView {
         if self.destination == Destination::Library && to != Destination::Library {
             self.library.leave_collections(cx);
         }
+        if self.destination == Destination::Library {
+            self.library.leave_download_page(cx);
+        }
         self.destination = to;
         match to {
             Destination::Library => self.library.reload(),
@@ -672,7 +675,8 @@ impl CatalogView {
                     series.update(cx, |view, cx| view.back(window, cx));
                 }
                 None if self.destination == Destination::Library
-                    && self.library.close_collection(cx) => {}
+                    && (self.library.close_download_page(cx)
+                        || self.library.close_collection(cx)) => {}
                 None => cx.propagate(),
             },
             Some(_) => cx.propagate(),
@@ -1184,6 +1188,95 @@ mod tests {
         );
     }
 
+    use crate::screens::outage::TestDownloads;
+
+    fn install_downloads(entries: Vec<application::Download>, cx: &mut gpui::App) {
+        let store = Arc::new(TestDownloads(entries));
+        let links = Arc::new(infra_addons::StremioAddons);
+        let downloads = application::ManageDownloads::new(store, links).unwrap();
+        cx.set_global(crate::movie_view::download::Downloads(downloads));
+    }
+
+    #[gpui::test]
+    fn downloads_show_an_empty_state_and_group_movies_and_series_on_pc_and_tv(
+        cx: &mut TestAppContext,
+    ) {
+        use application::{DownloadState, DownloadedEpisode};
+
+        cx.update(|cx| {
+            cx.bind_keys(input::actions::bindings());
+            install_downloads(Vec::new(), cx);
+        });
+        let (view, cx) = cx.add_window_view(catalog(1));
+        click("shell/library", cx);
+        click("library/downloads", cx);
+        assert!(cx.debug_bounds("downloads-empty").is_some());
+
+        let mut movie = TestDownloads::film();
+        movie.state = DownloadState::Active;
+        movie.received /= 2;
+        let mut episode = TestDownloads::film();
+        episode.id = 2;
+        episode.imdb = "tt2".into();
+        episode.title.kind = TitleKind::Series;
+        episode.title.name = "La señal".into();
+        episode.episode = Some(DownloadedEpisode {
+            season: 2,
+            number: 1,
+            name: "La antena".into(),
+        });
+        let mut special = episode.clone();
+        special.id = 3;
+        special.episode.as_mut().unwrap().season = 0;
+        let entries = vec![movie, episode, special];
+        for television in [false, true] {
+            if television {
+                cx.simulate_resize(gpui::size(px(1920.), px(1080.)));
+            }
+            view.update(cx, |view, cx| {
+                install_downloads(entries.clone(), cx);
+                if television {
+                    view.television_for_test(cx);
+                }
+                cx.notify();
+            });
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("downloads-empty").is_none());
+            for tag in [
+                "downloads-movies",
+                "download-poster-1",
+                "download-progress-1",
+                "downloads-series",
+                "download-poster-3",
+            ] {
+                assert!(cx.debug_bounds(tag).is_some(), "Falta {tag}");
+            }
+            assert!(cx.debug_bounds("download-poster-2").is_none());
+            click("library/downloads/tt2/poster", cx);
+            focused("library/downloads/back", cx);
+            for tag in [
+                "downloads-detail",
+                "downloads-season-0",
+                "downloads-season-2",
+                "download-detail-row-2",
+                "download-detail-row-3",
+            ] {
+                assert!(cx.debug_bounds(tag).is_some(), "Falta {tag}");
+            }
+            assert!(painted("library/downloads/2/play", cx));
+            click("library/downloads/2/cancel", cx);
+            focused("collection-dialog/cancel", cx);
+            cx.simulate_keystrokes("enter");
+            assert!(painted("library/downloads/2/play", cx));
+            click("library/downloads/2/cancel", cx);
+            click("collection-dialog/submit", cx);
+            assert!(cx.debug_bounds("download-detail-row-2").is_none());
+            assert!(cx.debug_bounds("download-detail-row-3").is_some());
+            cx.simulate_keystrokes("escape");
+            focused("library/downloads/tt2/poster", cx);
+        }
+    }
+
     #[gpui::test]
     fn offline_the_library_is_one_step_away(cx: &mut TestAppContext) {
         cx.update(|cx| cx.bind_keys(input::actions::bindings()));
@@ -1200,14 +1293,14 @@ mod tests {
         );
         cx.update(|_, cx| {
             assert!(!input::is_painted_for_test(
-                "library/downloads/1/cancel",
+                "library/downloads/1/poster",
                 cx
             ))
         });
 
         // CA-145.7: con algo descargado va directo a «Descargas».
         cx.update(|_, cx| {
-            let store = Arc::new(crate::screens::outage::OneFilm);
+            let store = Arc::new(TestDownloads(vec![TestDownloads::film()]));
             let links = Arc::new(infra_addons::StremioAddons);
             let downloads = application::ManageDownloads::new(store, links).unwrap();
             cx.set_global(crate::movie_view::download::Downloads(downloads));
@@ -1215,7 +1308,7 @@ mod tests {
         click("shell/home", cx);
         click("outage/library", cx);
         cx.run_until_parked();
-        cx.update(|_, cx| assert!(input::is_painted_for_test("library/downloads/1/cancel", cx)));
+        cx.update(|_, cx| assert!(input::is_painted_for_test("library/downloads/1/poster", cx)));
     }
 
     #[gpui::test]

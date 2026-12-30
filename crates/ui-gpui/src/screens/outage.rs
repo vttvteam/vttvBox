@@ -199,12 +199,12 @@ impl CatalogView {
 
 /// Una descarga terminada, sin tocar el disco.
 #[cfg(test)]
-pub(super) struct OneFilm;
+pub(super) struct TestDownloads(pub Vec<application::Download>);
 
 #[cfg(test)]
-impl application::DownloadStore for OneFilm {
-    fn list(&self) -> Result<Vec<application::Download>, application::DownloadError> {
-        Ok(vec![application::Download {
+impl TestDownloads {
+    pub(super) fn film() -> application::Download {
+        application::Download {
             id: 1,
             imdb: "tt1".into(),
             title: application::SavedTitle {
@@ -214,13 +214,20 @@ impl application::DownloadStore for OneFilm {
                 poster: None,
             },
             episode: None,
-            year: None,
-            size: Some(1),
-            received: 1,
+            year: Some(2025),
+            size: Some(1_000_000_000),
+            received: 1_000_000_000,
             folder: None,
             file: "a.mkv".into(),
             state: DownloadState::Done,
-        }])
+        }
+    }
+}
+
+#[cfg(test)]
+impl application::DownloadStore for TestDownloads {
+    fn list(&self) -> Result<Vec<application::Download>, application::DownloadError> {
+        Ok(self.0.clone())
     }
     fn add(
         &self,
