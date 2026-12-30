@@ -305,4 +305,8 @@ Según ISO/IEC/IEEE 42010. La lista la propuso el asistente a partir de `00-cont
 - [AD-242](features/arranque-rapido/decisiones.md#ad-242-la-medición-de-conexión-no-bloquea-la-búsqueda) La medición de conexión no bloquea la búsqueda
 - [AD-243](features/arranque-rapido/decisiones.md#ad-243-un-enlace-directo-se-da-por-bueno-con-su-primer-bloque) Un enlace directo se da por bueno con su primer bloque
 - [AD-244](features/arranque-rapido/decisiones.md#ad-244-la-carga-desde-la-ficha-muestra-solo-el-título-y-la-fase-con-las-salidas-abajo) La carga desde la ficha muestra solo el título y la fase, con las salidas abajo
+- [AD-245](features/descargar-de-un-toque/decisiones.md#ad-245-descargar-usa-el-destino-por-defecto-y-el-panel-de-antes-queda-para-otra-versión) Descargar usa el destino por defecto y el panel de antes queda para «Otra versión»
+- [AD-246](features/descargas-en-posteres/decisiones.md#ad-246-descargas-como-rejilla-de-pósteres-en-los-dos-modos) Descargas como rejilla de pósteres en los dos modos
+- [AD-247](features/idioma-en-el-reproductor/decisiones.md#ad-247-cambiar-de-fuente-sin-perder-el-minuto) Cambiar de fuente sin perder el minuto
+- [AD-248](features/ficha-que-elige/decisiones.md#ad-248-arreglos-de-las-críticas-de-usuarios-2026-12-30) Arreglos de las críticas de usuarios
 - [AD-213](features/descarga-de-peliculas/decisiones.md#ad-213-la-descarga-usa-el-panel-de-elegir-fuente-con-filtros-propios) La descarga usa el panel de «Elegir fuente» con filtros propios

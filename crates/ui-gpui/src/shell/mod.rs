@@ -129,6 +129,7 @@ mod tests {
             };
             topbar(
                 Destination::Home,
+                false,
                 &profile,
                 cx,
                 |this, to, _, _| this.0 = Some(to),

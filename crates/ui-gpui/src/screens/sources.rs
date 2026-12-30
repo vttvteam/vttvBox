@@ -51,6 +51,8 @@ const ROW: f32 = 3.;
 /// En Televisión, unos 96 px: la calidad grande y los subtítulos debajo.
 const TV_ROW: f32 = 3.25;
 const ROW_GAP: f32 = 0.;
+/// Lo que va en el sitio de la calidad cuando la fuente no la dice.
+const NO_QUALITY: &str = "Sin indicar";
 /// Filas pintadas de más por arriba y por abajo de lo que se ve: la flecha llega a la contigua, y
 /// absorben los textos que hay entre filas.
 const OVERDRAW: usize = 4;
@@ -1011,6 +1013,11 @@ fn downloadable(read: &ReadSources, checks: &Checks) -> (ReadSources, usize) {
     (files.into_iter().collect(), hls)
 }
 
+/// Cuántas van comprobadas de las que se piden (CA-158.9).
+fn checked_so_far(of: usize, wanted: usize) -> String {
+    format!("Comprobadas: {of} de {wanted}")
+}
+
 /// Puesto de una fuente en su grupo: las que respondieron, de la más rápida a la más lenta, y las
 /// demás. Sin `discard`, las que fallan van tras las probadas y antes que las otras (CA-124.3).
 fn place(link: Option<Link>, discard: bool) -> (u8, Duration) {
@@ -1518,7 +1525,10 @@ impl Panel<'_> {
             };
             let mut content = vec![body];
             content.extend((!draft.all_languages).then(|| self.totals().into_any_element()));
-            let frame = self.frame(true);
+            // La lista de idiomas no tiene alto propio; las opciones sí, y pueden pasar del de
+            // las fuentes para no quedar bajo el pie.
+            let options = !draft.all_languages;
+            let frame = self.frame(!options, options);
             return SidePanel {
                 dialog: DIALOG,
                 subject: self.title,
@@ -1585,7 +1595,7 @@ impl Panel<'_> {
             0 => self.title.clone(),
             shown => format!("{} · {shown} {noun}", self.title),
         };
-        let frame = self.frame(!listed || self.tall);
+        let frame = self.frame(!listed || self.tall, false);
         let body = div().min_h_0().flex().flex_col().gap_2();
         let body = match frame {
             Frame::Card { .. } => body.flex_auto(),
@@ -1617,11 +1627,11 @@ impl Panel<'_> {
     }
 
     /// Tarjeta en Escritorio y panel lateral en Televisión (AD-239).
-    fn frame(&self, tall: bool) -> Frame {
+    fn frame(&self, tall: bool, roomy: bool) -> Frame {
         if self.television {
             Frame::Television
         } else {
-            Frame::Card { tall }
+            Frame::Card { tall, roomy }
         }
     }
 
@@ -1659,7 +1669,7 @@ impl Panel<'_> {
     fn progress(&self) -> Option<SharedString> {
         if !self.searching {
             let (of, wanted) = self.table.answers?;
-            return Some(format!("Probando: respondieron {of} de {wanted}").into());
+            return Some(checked_so_far(of, wanted).into());
         }
         let (of, total) = self.answered.filter(|_| self.table.found > 0)?;
         Some(searching_more(total.saturating_sub(of)).into())
@@ -1870,8 +1880,11 @@ impl Panel<'_> {
                 div()
                     .flex_1()
                     .min_w_0()
-                    // La fila no da para una segunda línea.
-                    .truncate()
+                    // En la tarjeta la fila no da para una segunda línea; en Televisión, sí.
+                    .map(|data| match self.television {
+                        true => data.line_clamp(2).text_ellipsis(),
+                        false => data.truncate(),
+                    })
                     .child(text.collect::<Vec<_>>().join("  ·  ")),
             )
     }
@@ -2225,6 +2238,10 @@ impl Panel<'_> {
             self.row_height(),
         )
         .when(lit && !self.television, |row| row.bg(theme::hover()))
+        // Con los datos en dos líneas la fila de Televisión crece.
+        .when(described && self.television, |row| {
+            row.h_auto().min_h(rems(self.row_height()))
+        })
         .child(self.cells(source, lit, &spot, cx))
         .children(described.then(|| {
             let ink = if lit && self.television {
@@ -2341,20 +2358,27 @@ impl Panel<'_> {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(match &source.resolution {
                     Some(resolution) => div().child(SharedString::from(resolution.clone())),
-                    None => div().text_color(ink).debug_selector(none).child("—"),
+                    None => div()
+                        .text_sm()
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(ink)
+                        .debug_selector(none)
+                        .child(NO_QUALITY),
                 })
         } else {
             div()
-                .w(rems(3.625))
+                .w(rems(4.5))
                 .flex()
                 .flex_none()
                 .child(match &source.resolution {
                     Some(resolution) => badge(SharedString::from(resolution.clone())),
-                    // Sin borde, pero en el sitio del texto de las insignias.
-                    None => badge("—")
-                        .border_color(gpui::rgba(0))
+                    // En el sitio de la insignia, sin borde ni relleno.
+                    None => div()
+                        .text_size(rems(0.75))
+                        .whitespace_nowrap()
                         .text_color(ink)
-                        .debug_selector(none),
+                        .debug_selector(none)
+                        .child(NO_QUALITY),
                 })
         };
         // Marca de que la fila dice su idioma, que está en la cabecera del grupo.
@@ -3255,5 +3279,10 @@ mod tests {
         let chosen = SourceTab::Languages(vec![Language::SpanishLatam, Language::English]);
         let row = Source::new(&read, None, &key(chosen));
         assert_eq!(row.heard.unwrap().1, "Español +1");
+    }
+
+    #[test]
+    fn the_checks_are_counted_apart_from_the_sources() {
+        assert_eq!(checked_so_far(1, 10), "Comprobadas: 1 de 10");
     }
 }

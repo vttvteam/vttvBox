@@ -43,6 +43,7 @@ fn icon(destination: Destination) -> &'static [u8] {
 fn item<V: 'static>(
     destination: Destination,
     on: bool,
+    quiet: bool,
     cx: &mut Context<V>,
     select: impl Fn(&mut V, Destination, &mut Window, &mut Context<V>) + 'static,
 ) -> Stateful<Div> {
@@ -55,7 +56,11 @@ fn item<V: 'static>(
         Dir::Left => Dir::Right,
         _ => Dir::Left,
     });
-    let tint = if on { theme::on_ivory() } else { theme::text() };
+    let tint = if on && !quiet {
+        theme::on_ivory()
+    } else {
+        theme::text()
+    };
     let face = div()
         .h(rems(2.5))
         .min_w(rems(2.5))
@@ -68,8 +73,15 @@ fn item<V: 'static>(
         .child(glyph(icon(destination), tint))
         .map(|face| {
             if on {
-                face.bg(theme::ivory())
-                    .when(named, |face| face.px_4().child(name))
+                face.bg(if quiet {
+                    theme::surface_2()
+                } else {
+                    theme::ivory()
+                })
+                .debug_selector(move || {
+                    format!("nav-active-{}", if quiet { "quiet" } else { "ivory" })
+                })
+                .when(named, |face| face.px_4().child(name))
             } else {
                 face.group_hover(GROUP, |style| style.bg(theme::hover()))
             }
@@ -99,15 +111,17 @@ fn item<V: 'static>(
     )
 }
 
-/// Los destinos y el avatar. `select` recibe el elegido, por clic, Enter o mando.
+/// Los destinos y el avatar. `select` recibe el elegido, por clic, Enter o mando. Con `quiet`, el
+/// actual no va en marfil: en Televisión, así solo brilla lo que tiene el foco.
 pub fn topbar<V: 'static>(
     active: Destination,
+    quiet: bool,
     profile: &Profile,
     cx: &mut Context<V>,
     select: impl Fn(&mut V, Destination, &mut Window, &mut Context<V>) + Clone + 'static,
     on_avatar: impl Fn(&mut V, &ClickEvent, &mut Window, &mut Context<V>) + 'static,
 ) -> Div {
-    let items = Destination::ALL.map(|to| item(to, to == active, cx, select.clone()));
+    let items = Destination::ALL.map(|to| item(to, to == active, quiet, cx, select.clone()));
     let vertical = theme::nav(cx) != NavPlace::Top;
     let [previous, next] = section_help(cx).map_or([None, None], |marks| marks.map(Some));
     div()

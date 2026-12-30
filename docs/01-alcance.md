@@ -71,6 +71,8 @@ Ficha que elige, pedida el 2026-12-29 y con las historias aprobadas por adelanta
 
 Arranque rápido, pedido el 2026-12-30 y en revisión: medir cada paso, reproducir en cuanto haya una fuente buena, no esperar a la medición de conexión ni repetir el primer bloque de un enlace, y una sola pantalla de carga en la que se despeja la ficha (RF-04.22, RF-04.23, HU-180 a HU-184, `docs/features/arranque-rapido/`).
 
+Cortes 2 a 4 de la ficha que elige, escritos y programados en el encargo nocturno del 2026-12-30, pendientes de la revisión de la usuaria: descargar de un toque (RF-41.11 a RF-41.13, HU-185 a HU-187, `docs/features/descargar-de-un-toque/`), descargas en pósteres (RF-41.14, HU-188 y HU-189, `docs/features/descargas-en-posteres/`) y el idioma en el reproductor (RF-36.3, HU-190 y HU-191, `docs/features/idioma-en-el-reproductor/`).
+
 ## Fuera del alcance
 
 - **Elementos de los mockups que nadie ha pedido** (2026-12-20): idioma de la interfaz, filtros avanzados y órdenes del catálogo distintos de "Más populares", avatares con imagen propia o incluida, el engranaje de ajustes del reproductor y la sección “Acerca de” en Configuración.

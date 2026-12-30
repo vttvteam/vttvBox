@@ -1902,3 +1902,56 @@ fn removing_the_filters_keeps_the_saved_languages(cx: &mut TestAppContext) {
     chosen(&page, &[], cx);
     assert_eq!(saved(cx), before);
 }
+
+/// Con todo lo que puede ofrecer, y también ordenando por tamaño, el pie de los filtros no tapa
+/// nada en Escritorio; en Televisión las opciones se desplazan sobre él.
+#[gpui::test]
+fn the_filter_panel_never_runs_under_its_footer(cx: &mut TestAppContext) {
+    let (page, cx, _) = movie_page(cx);
+    // El interior de una ventana de 1600 × 900.
+    cx.simulate_resize(gpui::size(px(1582.), px(853.)));
+    speaks(Some(Language::SpanishLatam), cx);
+    click(sources::TRIGGER, cx);
+    let streams = [
+        "👤 9 2160p Latino",
+        "👤 8 1080p Castellano",
+        "👤 7 720p English",
+        "👤 6 480p French",
+        "👤 5 Latino",
+    ];
+    update_sources(&page, ready(streams.map(seeded).into()), cx);
+    // En el sitio de la insignia va el texto, no una raya.
+    let none = cx
+        .debug_bounds("source-no-quality-0-4")
+        .expect("sin calidad");
+    assert!(none.size.width > px(48.), "{none:?}");
+    click(sources::FILTERS, cx);
+    let fits = |last: &'static str, cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        let options = cx.debug_bounds("sources-filter-options").expect("opciones");
+        let last = cx.debug_bounds(last).expect("última opción");
+        let apply = cx.debug_bounds("sources-apply").expect("aplicar");
+        let totals = cx.debug_bounds("sources-totals").expect("contadores");
+        assert!(last.bottom() <= options.bottom(), "{last:?} {options:?}");
+        assert!(options.bottom() <= apply.top() && apply.bottom() <= totals.top());
+        assert!(cx.debug_bounds("sources-panel").unwrap().bottom() < px(853.));
+    };
+    fits(sources::order_key(sources::Order::Default), cx);
+    click("sources/filters/order/size", cx);
+    fits(sources::order_key(sources::Order::Smallest), cx);
+
+    let movie = page.read_with(cx, |page, _| page.movie.clone());
+    cx.simulate_resize(gpui::size(px(1920.), px(1080.)));
+    cx.update(|window, _| window.set_rem_size(px(20.)));
+    movie.update(cx, |movie, cx| {
+        movie.set_mode(DisplayMode::Television, cx);
+    });
+    cx.run_until_parked();
+    let options = cx.debug_bounds("sources-filter-options").expect("opciones");
+    let apply = cx.debug_bounds("sources-apply").expect("aplicar");
+    assert!(options.bottom() <= apply.top(), "{options:?} {apply:?}");
+    let unsaid = cx.debug_bounds(sources::quality_key(0).leak());
+    let unsaid = unsaid.expect("Sin indicar");
+    assert!(unsaid.right() <= options.right(), "{unsaid:?} {options:?}");
+    assert!(apply.bottom() < px(1080.), "{apply:?}");
+}

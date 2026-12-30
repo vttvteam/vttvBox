@@ -761,7 +761,7 @@ impl CatalogView {
 
 impl CatalogView {
     /// La barra, igual en los dos modos y en el mismo sitio en todas las pantallas (AD-116).
-    fn header(&mut self, cx: &mut Context<Self>) -> Div {
+    fn header(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
         let place = theme::nav(cx);
         let strip = match place {
             NavPlace::Top => div().pt_4().pr(rems(theme::right(cx))).flex().justify_end(),
@@ -777,8 +777,10 @@ impl CatalogView {
                 .flex()
                 .items_center(),
         };
+        let in_bar = input::focused(window, cx).is_some_and(|key| key.starts_with("shell/"));
         strip.child(shell::topbar(
             self.destination,
+            self.mode == DisplayMode::Television && !in_bar,
             &self.profile,
             cx,
             |this, to, _, cx| this.go(to, cx),
@@ -966,7 +968,7 @@ impl Render for CatalogView {
             Some(Opened::Series(series)) => Some(series.read(cx).scroll_y(cx)),
             None => (self.destination == Destination::Home).then(|| self.home_scroll.offset().y),
         };
-        let header = self.header(cx);
+        let header = self.header(window, cx);
         let header = match curtain.cleared || curtain.returning {
             true => div().child(crate::screens::movie::veil(header, "nav-veil", curtain)),
             false => header,
@@ -1850,6 +1852,22 @@ mod tests {
         cx.simulate_keystrokes("right right right");
         let at = cx.update(|window, cx| input::focused(window, cx)).unwrap();
         assert!(at.starts_with("settings/"), "{at}");
+    }
+
+    #[gpui::test]
+    fn on_television_the_current_destination_is_ivory_only_from_the_bar(cx: &mut TestAppContext) {
+        let database =
+            Arc::new(infra_store::SqliteStore::open(std::path::Path::new(":memory:")).unwrap());
+        let settings = ManageSettings::new(database);
+        settings.set_display_mode(DisplayMode::Television).unwrap();
+        let (_, cx) = cx.add_window_view(catalog_with(&settings));
+        cx.update(|window, cx| input::focus_for_test("shell/search", window, cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("nav-active-ivory").is_some());
+        cx.update(|window, cx| window.blur(cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("nav-active-quiet").is_some());
+        assert!(cx.debug_bounds("nav-active-ivory").is_none());
     }
 
     #[gpui::test]

@@ -25,5 +25,15 @@ pub(crate) fn badge(content: impl IntoElement) -> Div {
 
 /// El hueco gris de una insignia por venir.
 pub(crate) fn badge_ghost(width: f32) -> Div {
-    skeleton::block().w(rems(width)).h(rems(HEIGHT))
+    // El borde lo deja ver sobre una foto clara.
+    let border = gpui::Rgba {
+        a: 0.25,
+        ..theme::text()
+    };
+    skeleton::block()
+        .w(rems(width))
+        .h(rems(HEIGHT))
+        .rounded(px(5.))
+        .border_1()
+        .border_color(border)
 }

@@ -114,3 +114,17 @@ Implementación (Elena y Tomás, 2026-12-29):
 - En las series, las pestañas pasan a «Episodios · Relacionadas · Reparto», y «Más como esta» pasa a llamarse «Relacionadas». **Contradicción registrada** con el texto de HU-16, HU-20 y HU-47.
 Consequences: sustituye la disposición de cabecera de AD-70 y AD-71 en la ficha, y la presentación de AD-237 en PC. Los contadores, los filtros y el estado de las pruebas solo se ven al abrir «Filtros y orden».
 Status: active
+
+## AD-248: Arreglos de las críticas de usuarios (2026-12-30)
+
+Date: 2026-12-30
+Context: tres críticas de diseño hechas con modelos (usuaria común en PC, usuario común en TV y usuario técnico; capturas en el scratchpad de la sesión) señalaron incoherencias y solapes.
+Alternatives considered: aplicar todo; aplicar solo lo que no contradice decisiones de la usuaria (AD-244, CA-175.2, la barra con iconos y la línea técnica en la fila enfocada).
+Decision: lo segundo. Elena lo implementó el 2026-12-30:
+- en las filas sin calidad conocida, «Sin indicar»;
+- en filtros, nada se solapa (opciones de 40 px y tarjeta de hasta el 83 % del alto) y el contador dice «Comprobadas: N de M»;
+- en TV, el subtítulo del panel ocupa dos líneas, y la línea de datos de la fila enfocada también;
+- en TV, el destino activo de la barra va sin marfil mientras el foco no está en ella;
+- los huecos de las insignias llevan un borde tenue.
+Consequences: en TV, con orden por semillas o tamaño, las opciones de filtros no caben y se desplazan con el borde difuminado. Cambia en TV el aspecto del destino activo de AD-63.
+Status: active

@@ -65,7 +65,7 @@ pub(super) fn filter(id: SharedString, on: bool) -> Stateful<Div> {
 
 /// Una opción del panel de filtros; la elegida de una calidad va en marfil.
 pub(super) fn tile(id: SharedString, on: bool) -> Stateful<Div> {
-    filter(id, on).h(rems(2.75)).rounded(px(12.)).px_3()
+    filter(id, on).h(rems(2.5)).rounded(px(12.)).px_3()
 }
 
 /// El carril de las opciones de las que solo vale una.

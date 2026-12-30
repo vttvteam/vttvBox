@@ -12,7 +12,7 @@ use crate::widgets::button::icon_button;
 use crate::widgets::button::{focus_hint, named};
 use crate::widgets::icon::{self, glyph};
 use crate::widgets::language_flag;
-use crate::widgets::side_panel::header_button;
+use crate::widgets::side_panel::{fading_list, header_button};
 use application::{ReadSource, SourceTab};
 use domain::{Language, StreamSource};
 use gpui::{AnyElement, Context, Div, SharedString, Stateful, div, prelude::*};
@@ -138,7 +138,7 @@ fn option(tile: Stateful<Div>, name: impl Into<SharedString>, on: bool) -> State
 fn title(text: &'static str) -> Div {
     div()
         .px_1()
-        .pb_2()
+        .pb_1()
         .text_sm()
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .child(text)
@@ -216,25 +216,34 @@ impl Panel<'_> {
             blocks.push(self.language_block(draft, blocks.len(), cx));
         }
         blocks.push(self.order_block(draft, blocks.len(), cx));
-        div()
-            .debug_selector(|| "sources-filter-panel".into())
-            .flex_1()
+        // En la tarjeta mide lo que sus opciones; en Televisión, todo el alto del panel.
+        let card = !self.television;
+        let fit = |of: Div| if card { of.flex_auto() } else { of.flex_1() };
+        let options = div()
+            .id("sources-filter-options")
+            .debug_selector(|| "sources-filter-options".into())
+            .track_scroll(self.tabs_scroll)
+            .map(|list| {
+                if card {
+                    list.flex_auto()
+                } else {
+                    list.flex_1()
+                }
+            })
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .children(blocks);
+        // Si no caben, el borde difuminado dice que hay más.
+        let options = fit(fading_list(self.tabs_scroll, options, cx));
+        fit(div().debug_selector(|| "sources-filter-panel".into()))
             .min_h_0()
             .flex()
             .flex_col()
             .gap_3()
-            .child(
-                div()
-                    .id("sources-filter-options")
-                    .track_scroll(self.tabs_scroll)
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .children(blocks),
-            )
+            .child(options)
             .child(self.filter_footer(cx))
             .into_any_element()
     }
@@ -273,7 +282,8 @@ impl Panel<'_> {
         div()
             .flex_shrink_0()
             .child(title("Calidad"))
-            .child(div().flex().gap_2().children(tiles))
+            // En Televisión no caben en un renglón.
+            .child(div().flex().flex_wrap().gap_2().children(tiles))
             .into_any_element()
     }
 

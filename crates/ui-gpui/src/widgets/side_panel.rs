@@ -50,6 +50,8 @@ pub(crate) enum Frame {
     Card {
         /// En su alto máximo.
         tall: bool,
+        /// Puede crecer hacia abajo más que las demás, para no recortar lo que lleva.
+        roomy: bool,
     },
 }
 
@@ -57,6 +59,8 @@ pub(crate) enum Frame {
 const CARD_HEIGHT: f32 = 0.7;
 /// Y lo que deja encima: con su alto máximo queda centrada.
 const CARD_TOP: f32 = (1. - CARD_HEIGHT) / 2.;
+/// El alto máximo de la que puede crecer más.
+const CARD_ROOMY: f32 = 0.83;
 
 /// Un botón de la cabecera de la tarjeta: redondo sobre un fondo tenue.
 pub(crate) fn header_button(button: Stateful<Div>) -> Stateful<Div> {
@@ -112,14 +116,14 @@ impl SidePanel {
                 .when(card, |line| line.text_size(rems(0.8125)))
                 .text_color(theme::text_secondary())
         };
+        let noted = self.note.is_some();
         let note = self.note.map(|note| {
             div()
                 .debug_selector(move || format!("{dialog}-more"))
                 .flex_none()
                 .child(note)
         });
-        let subject =
-            (!self.subject.is_empty()).then(|| div().min_w_0().truncate().child(self.subject));
+        let subject = (!self.subject.is_empty()).then(|| div().min_w_0().child(self.subject));
         let title = div()
             .map(|title| {
                 if card {
@@ -132,21 +136,27 @@ impl SidePanel {
             .child(self.title);
         let lines = div().flex_1().min_w_0();
         let lines = if self.below {
-            lines
-                .child(title)
-                .children(subject.map(|subject| small().child(subject)))
-                .child(
-                    small()
-                        .h(rems(1.25))
-                        .line_height(rems(1.25))
-                        .flex()
-                        .children(note),
-                )
+            // La obra y el aviso comparten dos líneas reservadas: sin aviso, el título de la
+            // obra puede usar las dos y no se corta. El alto no cambia.
+            let kept = if noted { 1 } else { 2 };
+            lines.child(title).child(
+                small()
+                    .min_h(rems(2.5))
+                    .line_height(rems(1.25))
+                    .flex()
+                    .flex_col()
+                    .children(subject.map(|subject| subject.line_clamp(kept).text_ellipsis()))
+                    .child(div().flex().children(note)),
+            )
         } else {
             lines
-                .children(
-                    subject.map(|subject| small().flex().gap_3().child(subject).children(note)),
-                )
+                .children(subject.map(|subject| {
+                    small()
+                        .flex()
+                        .gap_3()
+                        .child(subject.truncate())
+                        .children(note)
+                }))
                 .child(title)
         };
         let header = div()
@@ -197,8 +207,10 @@ impl SidePanel {
                     .pb(rems(1.85))
                     .pl(rems(1.9))
                     .pr(rems(2.7)),
-                Frame::Card { tall } => panel
-                    .max_h(relative(CARD_HEIGHT / (1. - CARD_TOP)))
+                Frame::Card { tall, roomy } => panel
+                    .max_h(relative(
+                        if roomy { CARD_ROOMY } else { CARD_HEIGHT } / (1. - CARD_TOP),
+                    ))
                     .when(tall, |panel| {
                         panel.h(relative(CARD_HEIGHT / (1. - CARD_TOP)))
                     })
