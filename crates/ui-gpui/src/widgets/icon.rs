@@ -91,6 +91,10 @@ pub(crate) const PLUS: &[u8] =
 pub(crate) const UNKNOWN: &[u8] = line_icon!(
     r#"<circle cx="12" cy="12" r="9.5"/><path d="M9.3 9.3a2.8 2.8 0 0 1 5.4 1c0 1.8-2.7 2.3-2.7 3.9M12 17.2h.01"/>"#
 );
+/// Carpeta.
+pub(crate) const FOLDER: &[u8] = line_icon!(
+    r#"<path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>"#
+);
 /// Los tres puntos de «más acciones».
 pub(crate) const ELLIPSIS: &[u8] = line_icon!(
     r#"<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>"#

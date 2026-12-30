@@ -1495,6 +1495,13 @@ mod tests {
         view.update(cx, |view, _| view.player = Ok(player.clone()));
         click("shell/library", cx);
         click("library/downloads", cx);
+        // El clic en el «…» abre su menú, no reproduce (CA-193.4).
+        click("library/downloads/1/more", cx);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("download-menu").is_some());
+        assert!(!player.calls.lock().unwrap().contains(&Call::Load));
+        cx.simulate_keystrokes("escape");
+        focused("library/downloads/1/more", cx);
         click("library/downloads/1/poster", cx);
         cx.run_until_parked();
         assert!(player.calls.lock().unwrap().contains(&Call::Load));
@@ -1520,6 +1527,125 @@ mod tests {
                 cx
             ))
         });
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    /// HU-193: el «…» de una película completa, su menú y la confirmación.
+    #[gpui::test]
+    fn a_downloaded_film_is_managed_from_its_dots(cx: &mut TestAppContext) {
+        use crate::player::view::tests::{Call, FakePlayer};
+
+        let directory =
+            std::env::temp_dir().join(format!("vttvbox-film-more-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("a.mkv"), b"\x1a\x45\xdf\xa3-").unwrap();
+        let mut paused = TestDownloads::film();
+        paused.id = 2;
+        paused.imdb = "tt9".into();
+        paused.file = "b.mkv".into();
+        paused.state = application::DownloadState::Paused(None);
+        cx.update(|cx| {
+            cx.bind_keys(input::actions::bindings());
+            install_downloads(
+                Arc::new(TestDownloads {
+                    entries: vec![TestDownloads::film(), paused],
+                    directory: Some(directory.clone()),
+                    ..Default::default()
+                }),
+                cx,
+            );
+        });
+        let (view, cx) = cx.add_window_view(catalog(1));
+        let player = Arc::new(FakePlayer::default());
+        view.update(cx, |view, _| view.player = Ok(player.clone()));
+        click("shell/library", cx);
+        click("library/downloads", cx);
+        // Se ve el botón si pinta su fondo.
+        let shown = |cx: &mut gpui::VisualTestContext| {
+            let dots = cx.debug_bounds("download-more-1").unwrap();
+            cx.update(|window, _| {
+                let dots = dots.scale(window.scale_factor());
+                window
+                    .painted_quads()
+                    .iter()
+                    .any(|quad| quad.bounds == dots && quad.background == theme::surface_2().into())
+            })
+        };
+        assert!(cx.debug_bounds("download-more-2").is_none());
+        let poster = cx.debug_bounds("download-poster-1").unwrap();
+        cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::default());
+        cx.simulate_mouse_move(point(px(2.), px(2.)), None, Modifiers::default());
+        assert!(!shown(cx));
+        cx.simulate_mouse_move(poster.center(), None, Modifiers::default());
+        assert!(shown(cx));
+        cx.simulate_mouse_move(point(px(2.), px(2.)), None, Modifiers::default());
+        assert!(!shown(cx));
+
+        // Bajar desde la pestaña llega al póster, no al «…».
+        cx.update(|window, cx| input::focus_for_test("library/downloads", window, cx));
+        cx.simulate_keystrokes("down");
+        let below = cx.update(|window, cx| input::focused(window, cx).unwrap());
+        assert!(below.ends_with("/poster"), "{below}");
+
+        // Con las flechas, también en Televisión: derecha desde el póster.
+        view.update(cx, |view, cx| view.television_for_test(cx));
+        cx.simulate_resize(gpui::size(px(1920.), px(1080.)));
+        cx.update(|window, cx| input::focus_for_test("library/downloads/1/poster", window, cx));
+        cx.simulate_keystrokes("right left");
+        focused("library/downloads/1/poster", cx);
+        assert!(shown(cx));
+        cx.simulate_keystrokes("right");
+        focused("library/downloads/1/more", cx);
+        assert!(shown(cx));
+
+        // El menú empieza en «Abrir carpeta», con el único marfil, y Esc vuelve al «…».
+        cx.simulate_keystrokes("enter");
+        focused("library/downloads/menu/menu-folder", cx);
+        // Cuántos marfiles hay sobre la película y su menú.
+        let ivory = |cx: &mut gpui::VisualTestContext| {
+            let area = cx
+                .debug_bounds("download-poster-1")
+                .unwrap()
+                .union(&cx.debug_bounds("download-menu").unwrap());
+            // La pestaña «Descargas» tampoco queda en marfil.
+            let tab = cx.update(|_, cx| input::center_for_test("library/downloads", cx));
+            cx.update(|window, _| {
+                let area = area.scale(window.scale_factor());
+                let ivory = theme::ivory();
+                let mut found = Vec::new();
+                for quad in window.painted_quads() {
+                    if (quad.background == ivory.into() || quad.border_color == ivory.into())
+                        && (area.intersects(&quad.bounds)
+                            || quad.bounds.contains(&tab.scale(window.scale_factor())))
+                        && !found.contains(&quad.bounds)
+                    {
+                        found.push(quad.bounds);
+                    }
+                }
+                found.len()
+            })
+        };
+        assert_eq!(ivory(cx), 1);
+        cx.simulate_keystrokes("down");
+        focused("library/downloads/menu/menu-remove", cx);
+        assert_eq!(ivory(cx), 1);
+        cx.simulate_keystrokes("escape");
+        assert!(cx.debug_bounds("download-menu").is_none());
+        focused("library/downloads/1/more", cx);
+
+        // La confirmación empieza en «Cancelar», que no borra.
+        cx.simulate_keystrokes("enter down enter");
+        focused("collection-dialog/cancel", cx);
+        cx.simulate_keystrokes("enter");
+        focused("library/downloads/1/more", cx);
+        assert!(directory.join("a.mkv").is_file());
+        cx.simulate_keystrokes("enter down enter");
+        click("collection-dialog/submit", cx);
+        cx.run_until_parked();
+        assert!(!directory.join("a.mkv").exists());
+        assert!(cx.debug_bounds("download-poster-1").is_none());
+        focused("library/downloads", cx);
+        assert!(!player.calls.lock().unwrap().contains(&Call::Load));
         std::fs::remove_dir_all(&directory).unwrap();
     }
 
@@ -1567,7 +1693,7 @@ mod tests {
         cx.simulate_keystrokes("escape");
         cx.simulate_mouse_move(first.center(), None, Modifiers::default());
         assert!(ring(first, cx));
-        cx.simulate_keystrokes("right");
+        cx.simulate_keystrokes("right right");
         focused("library/downloads/2/poster", cx);
         assert!(!ring(first, cx) && ring(second, cx));
         cx.simulate_mouse_move(

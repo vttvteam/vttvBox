@@ -34,3 +34,18 @@ Cubre: RF-41.14.
 3. CA-189.3: Aceptar sobre una fila descargada la reproduce sin conexión.
 
 **Estado.** en progreso: implementada (Nico, 2026-12-30); criterios en `docs/04-calidad.md`.
+
+## HU-193: Gestionar una película descargada sin conexión
+
+Cubre: RF-41.14. Es la opción A de las maquetas `pc-09c` a `pc-09e` y `tv-09c` a `tv-09e`, elegida por la usuaria el 2026-12-30. Hace falta porque, con CA-188.3, aceptar sobre una película completa la reproduce y su página ya no se abre.
+
+**Historia.** Como espectador sin conexión, quiero quitar una película descargada o abrir su carpeta sin entrar en la ficha.
+
+**Criterios de aceptación.**
+
+1. CA-193.1: Junto al título de cada película completa aparece un botón «…», con el nombre accesible «Más opciones». En PC se ve al pasar el puntero sobre la película o con el foco del teclado en ella. En TV se ve en la película enfocada, y desde el póster se llega con derecha.
+2. CA-193.2: El «…» abre un menú con «Abrir carpeta» y «Quitar descarga». La opción enfocada lleva el relleno marfil (el foco empieza en la primera) y hay un solo marfil en pantalla.
+3. CA-193.3: «Quitar descarga» pide «¿Quitar la descarga de “Título”?», con «Se liberan N GB en el disco.», «Cancelar» (con el foco al abrirse) y «Quitar descarga». Al confirmar se borra el archivo, igual que hoy.
+4. CA-193.4: Aceptar sobre el póster sigue reproduciendo (CA-188.3). Esc o volver cierran el menú y devuelven el foco al «…».
+
+**Estado.** en progreso: implementada (Nico, 2026-12-30); criterios en `docs/04-calidad.md`.

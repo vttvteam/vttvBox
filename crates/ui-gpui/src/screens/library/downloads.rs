@@ -1,12 +1,12 @@
 //! Rejilla de descargas y páginas de película y serie (HU-188 y HU-189).
 
 use super::{ActiveLibrary, CatalogView, Library, Tab, openable};
-use crate::input::{self, Spot};
+use crate::input::{self, Dir, Spot, actions::GoBack};
 use crate::movie_view::Watch;
 use crate::movie_view::download::{self, Downloads, why_not};
 use crate::screens::{movie::runtime, sources::video_size};
 use crate::theme;
-use crate::widgets::button::{button, icon_button};
+use crate::widgets::button::{button, icon_button, tall};
 use crate::widgets::collection_name::modal;
 use crate::widgets::continue_row::progress_text;
 use crate::widgets::{
@@ -16,8 +16,9 @@ use crate::widgets::{
 use application::{Download, DownloadState, DownloadStatus};
 use domain::Title;
 use gpui::{
-    AnyElement, AnyWindowHandle, App, Context, Div, FontWeight, Image, ObjectFit, ScrollHandle,
-    SharedString, Window, accesskit::Role, div, img, prelude::*, px, relative, rems,
+    Anchor, AnyElement, AnyWindowHandle, App, Context, Div, FontWeight, Image, ObjectFit,
+    ScrollHandle, SharedString, Window, accesskit::Role, anchored, div, img, prelude::*, px,
+    relative, rems,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -27,6 +28,8 @@ use std::time::Duration;
 pub(in crate::screens) const DISCARD: &str = "download-discard";
 /// Diálogo que avisa antes de ver una película que se está descargando.
 pub(in crate::screens) const WATCH: &str = "download-watch";
+/// Menú «…» de una película descargada (HU-193).
+const FILM_MENU: &str = "download-menu";
 /// Cada cuánto se actualiza el avance.
 const REFRESH: Duration = Duration::from_secs(1);
 /// Aviso cuando la fuente rechaza continuar desde el punto guardado.
@@ -38,6 +41,8 @@ pub(super) struct DownloadsTab {
     /// Hay una tarea que la repinta.
     ticking: bool,
     discard: Option<Discard>,
+    /// La película cuyo «…» tiene el menú abierto.
+    menu: Option<i64>,
     error: Option<String>,
     /// La que se va a ver sin terminar: su id, su nombre y la ventana del reproductor.
     watch: Option<(i64, String, AnyWindowHandle)>,
@@ -55,6 +60,12 @@ pub(super) struct DownloadsTab {
     episodes: HashMap<(u64, u16, u16), EpisodeArt>,
     cover_requests: VisitRequests<i64>,
     posters: HashMap<i64, Option<Arc<Image>>>,
+}
+
+impl DownloadsTab {
+    pub(super) fn film_menu_open(&self) -> bool {
+        self.menu.is_some()
+    }
 }
 
 /// Un fallo se puede reintentar en la próxima visita, sin duplicar peticiones en curso.
@@ -106,7 +117,10 @@ struct Discard {
     ids: Vec<i64>,
     /// Es la serie entera, aunque solo quede un episodio.
     series: bool,
-    episode: bool,
+    /// Se pregunta por «quitar»: un episodio, o una película desde su «…».
+    quits: bool,
+    /// El vídeo está en una carpeta de la persona: solo sale de la lista.
+    keeps: bool,
     name: String,
     /// Lo que ocupa, si está terminada.
     frees: Option<u64>,
@@ -118,13 +132,17 @@ impl Discard {
         Self {
             ids: vec![download.id],
             series: false,
-            episode: download.episode.is_some(),
+            quits: download.episode.is_some(),
+            keeps: false,
             name,
             frees: complete.then(|| download.size.unwrap_or(download.received)),
         }
     }
 
     fn description(&self) -> String {
+        if self.keeps {
+            return "Se quita de la lista. El vídeo sigue en su carpeta.".to_owned();
+        }
         match self.frees {
             Some(size) if self.series => format!(
                 "Se borran todos sus episodios y se liberan {}.",
@@ -183,7 +201,8 @@ impl Library {
                 .child("Aún no hay descargas")
                 .into_any_element()
         } else {
-            self.download_grid(&list, window, cx).into_any_element()
+            self.download_grid(&list, television, window, cx)
+                .into_any_element()
         };
         div()
             .flex()
@@ -216,6 +235,7 @@ impl Library {
     fn download_grid(
         &mut self,
         list: &[DownloadStatus],
+        television: bool,
         window: &Window,
         cx: &mut Context<CatalogView>,
     ) -> gpui::Stateful<Div> {
@@ -244,7 +264,7 @@ impl Library {
                 .map(|(label, key, group)| {
                     let posters = group
                         .into_iter()
-                        .map(|entry| self.download_poster(entry, 0, window, cx))
+                        .map(|entry| self.download_poster(entry, 0, television, window, cx))
                         .collect::<Vec<_>>();
                     div()
                         .flex()
@@ -265,7 +285,7 @@ impl Library {
                     let row = children.len();
                     let posters = chunk
                         .iter()
-                        .map(|entry| self.download_poster(entry, row, window, cx))
+                        .map(|entry| self.download_poster(entry, row, television, window, cx))
                         .collect::<Vec<_>>();
                     children.push(div().flex().gap_4().children(posters));
                 }
@@ -288,9 +308,10 @@ impl Library {
         &mut self,
         entries: &[&DownloadStatus],
         row: usize,
+        television: bool,
         window: &Window,
         cx: &mut Context<CatalogView>,
-    ) -> Div {
+    ) -> gpui::Stateful<Div> {
         let download = &entries[0].download;
         self.load_cover(download, cx);
         let id = download.id;
@@ -323,6 +344,19 @@ impl Library {
             .cloned()
             .flatten()
             .map_or(Picture::Missing, Picture::Ready);
+        // Una película completa lleva su «…» (CA-193.1).
+        let more = play.then(|| more_key(id));
+        let mut spot = Spot::new(key.clone()).in_list(&self.scroll, row);
+        if let Some(more) = &more {
+            spot = spot.toward(Dir::Right, more.clone());
+        }
+        let dots = more.map(|more| {
+            let shown = self.downloads.menu == Some(id)
+                || input::ring_visible(cx)
+                    && (input::is_focused(&key, window, cx)
+                        || input::is_focused(&more, window, cx));
+            self.film_more(download, key.clone(), shown, television, window, cx)
+        });
         let card = poster_card::download_card(
             SharedString::from(format!("download-poster-{id}")),
             Card {
@@ -332,7 +366,8 @@ impl Library {
                 focused: input::is_focused(&key, window, cx),
                 width: poster_card::WIDTH,
             },
-            Spot::new(key.clone()).in_list(&self.scroll, row),
+            spot,
+            dots.is_some(),
             progress.as_ref().map(|part| {
                 bar(part.received, part.size.unwrap_or(0))
                     .debug_selector(move || format!("download-progress-{id}"))
@@ -349,10 +384,14 @@ impl Library {
         .debug_selector(move || format!("download-poster-{id}"));
         let status = self.poster_status(entries, progress);
         div()
+            .id(("download-cell", id as u64))
+            .group(FILM_MENU)
+            .relative()
             .flex()
             .flex_col()
             .flex_none()
             .child(card)
+            .children(dots)
             .children(status.map(|text| {
                 div()
                     .px_1()
@@ -360,6 +399,149 @@ impl Library {
                     .text_color(theme::text_secondary())
                     .child(text)
             }))
+    }
+
+    /// El «…» junto al título y, abierto, su menú (CA-193.1 y CA-193.2).
+    fn film_more(
+        &self,
+        download: &Download,
+        poster: String,
+        shown: bool,
+        television: bool,
+        window: &Window,
+        cx: &mut Context<CatalogView>,
+    ) -> Div {
+        let id = download.id;
+        let key = more_key(id);
+        let dots = icon_button(
+            ("download-more", id as u64),
+            icon::ELLIPSIS,
+            "Más opciones",
+            Some(&key),
+            theme::text(),
+        )
+        .size(rems(2.))
+        .bg(theme::surface_2())
+        .debug_selector(move || format!("download-more-{id}"))
+        .opacity(if shown { 1. } else { 0. })
+        .when(!input::ring_visible(cx), |dots| {
+            dots.group_hover(FILM_MENU, |style| style.opacity(1.))
+        });
+        let spot = Spot::new(key.clone())
+            .aside()
+            .toward(Dir::Left, poster.clone())
+            .toward(Dir::Up, poster);
+        let dots = input::clickable(dots, spot, cx, move |view, _, _, cx| {
+            // Está sobre la tarjeta: no la reproduce.
+            cx.stop_propagation();
+            view.library.downloads.menu = Some(id);
+            input::restore_dialog(FILM_MENU, key.clone(), cx);
+            cx.notify();
+        });
+        let menu = (self.downloads.menu == Some(id))
+            .then(|| self.film_menu(download, television, window, cx));
+        div()
+            .absolute()
+            .right_1()
+            .top(rems(poster_card::poster_height(poster_card::WIDTH) + 0.5))
+            .child(dots)
+            .children(menu)
+    }
+
+    fn film_menu(
+        &self,
+        download: &Download,
+        television: bool,
+        window: &Window,
+        cx: &mut Context<CatalogView>,
+    ) -> AnyElement {
+        let id = download.id;
+        let item =
+            |key: &'static str, glyph, label: &'static str, cx: &mut Context<CatalogView>| {
+                let focus = format!("library/downloads/menu/{key}");
+                // El relleno marfil es el indicador de foco (CA-193.2).
+                let chosen = input::is_focused(&focus, window, cx);
+                let ink = if chosen {
+                    theme::on_ivory()
+                } else {
+                    theme::text()
+                };
+                let row = div()
+                    .id(key)
+                    .debug_selector(move || key.into())
+                    .cursor_pointer()
+                    .role(Role::Button)
+                    .aria_label(label)
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .whitespace_nowrap()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(ink)
+                    .map(|row| {
+                        if chosen {
+                            row.bg(theme::ivory())
+                        } else {
+                            row.hover(|row| row.bg(theme::hover()))
+                        }
+                    })
+                    .child(icon::glyph(glyph, ink).size_5())
+                    .child(label);
+                let row = if television { tall(row) } else { row };
+                (row, Spot::new(focus).in_dialog(FILM_MENU).own_ring())
+            };
+        let (open, spot) = item("menu-folder", icon::FOLDER, "Abrir carpeta", cx);
+        let open = input::clickable(open, spot.initial(), cx, move |view, _, _, cx| {
+            view.library.close_film_menu(cx);
+            open_folder(id, cx);
+        });
+        let (quit, spot) = item("menu-remove", icon::TRASH, "Quitar descarga", cx);
+        let mut discard = Discard::single(download, download.title.name.clone());
+        discard.quits = true;
+        discard.keeps = download.folder.is_some();
+        let quit = input::clickable(quit, spot, cx, move |view, _, _, cx| {
+            view.library.close_film_menu(cx);
+            let tab = &mut view.library.downloads;
+            (tab.discard, tab.error) = (Some(discard.clone()), None);
+            input::restore_dialog(DISCARD, more_key(id), cx);
+            input::focus_initial(cx);
+        });
+        let menu = div()
+            .debug_selector(|| "download-menu".into())
+            .p_1()
+            .flex()
+            .flex_col()
+            .rounded_lg()
+            .bg(gpui::Rgba {
+                a: 1.,
+                ..theme::glass_panel()
+            })
+            .border_1()
+            .border_color(theme::border())
+            .shadow_lg()
+            .text_color(theme::text())
+            .child(open)
+            .child(quit)
+            .on_mouse_down_out(cx.listener(|view, _, _, cx| view.library.close_film_menu(cx)))
+            .on_action(cx.listener(|view, _: &GoBack, _, cx| view.library.close_film_menu(cx)));
+        // Bajo el «…», pegado a su borde derecho y sin salirse de la ventana.
+        let place = div().absolute().bottom_0().right_0().child(
+            anchored()
+                .anchor(Anchor::TopRight)
+                .snap_to_window()
+                .child(menu),
+        );
+        input::dialog(FILM_MENU, place, cx)
+    }
+
+    fn close_film_menu(&mut self, cx: &mut Context<CatalogView>) {
+        if self.downloads.menu.take().is_some() {
+            input::close_dialog(FILM_MENU, cx);
+            cx.notify();
+        }
     }
 
     fn poster_status(
@@ -1118,7 +1300,8 @@ impl Library {
                 let discard = Discard {
                     ids: ids.clone(),
                     series: true,
-                    episode: false,
+                    quits: false,
+                    keeps: false,
                     name: name.clone(),
                     frees: (!state.unfinished).then_some(state.received),
                 };
@@ -1152,12 +1335,7 @@ impl Library {
             .aria_label(format!("Abrir la carpeta de {name}")),
             Spot::new(format!("{key}/open")).in_list(&self.downloads.detail_scroll, index),
             cx,
-            move |_, _, _, cx| {
-                let file = Downloads::get(cx).and_then(|downloads| downloads.file(id));
-                if let Some(folder) = file.as_deref().and_then(|file| file.parent()) {
-                    cx.open_with_system(folder);
-                }
-            },
+            move |_, _, _, cx| open_folder(id, cx),
         )
         .into_any_element()
     }
@@ -1253,8 +1431,15 @@ impl Library {
             return;
         };
         let removed = downloads.remove_all(&chosen.ids);
+        let film = chosen.quits && !chosen.series && self.downloads.page.is_none();
         match removed {
-            Ok(()) => self.keep_download(cx),
+            Ok(()) => {
+                self.keep_download(cx);
+                // Su «…» ya no está.
+                if film {
+                    input::refocus("library/downloads", cx);
+                }
+            }
             Err(error) => {
                 tracing::warn!(%error, "no se pudo borrar una descarga");
                 self.downloads.error = Some("No se pudo borrar. Inténtalo de nuevo.".into());
@@ -1268,7 +1453,7 @@ impl Library {
         let name = &discard.name;
         Some(modal(
             DISCARD,
-            if discard.episode {
+            if discard.quits {
                 format!("¿Quitar la descarga de “{name}”?")
             } else {
                 format!("¿Borrar la descarga de «{name}»?")
@@ -1277,7 +1462,7 @@ impl Library {
                 .text_color(theme::text_secondary())
                 .child(discard.description())
                 .into_any_element(),
-            if discard.episode {
+            if discard.quits {
                 "Quitar descarga"
             } else if discard.frees.is_some() {
                 "Borrar descarga"
@@ -1290,6 +1475,19 @@ impl Library {
             |view, cx| view.library.keep_download(cx),
             cx,
         ))
+    }
+}
+
+/// El «…» de una película descargada.
+fn more_key(id: i64) -> String {
+    format!("library/downloads/{id}/more")
+}
+
+/// Abre en el sistema la carpeta del archivo de la descarga `id`.
+fn open_folder(id: i64, cx: &mut App) {
+    let file = Downloads::get(cx).and_then(|downloads| downloads.file(id));
+    if let Some(folder) = file.as_deref().and_then(|file| file.parent()) {
+        cx.open_with_system(folder);
     }
 }
 

@@ -449,13 +449,15 @@ impl Library {
         (photo, width): (continue_row::ArtOf, Rems),
         television: bool,
     ) -> Div {
+        // Con el menú «…» abierto el único marfil es su opción (CA-193.2).
+        let marked = !self.downloads.film_menu_open();
         let tabs = [Tab::Summary]
             .into_iter()
             .chain(SavedList::ALL.map(Tab::Saved))
             .chain([Tab::Collections, Tab::Downloads, Tab::History])
             .map(|tab| {
                 input::clickable(
-                    chip(tab.key(), tab.label().into(), self.tab == tab)
+                    chip(tab.key(), tab.label().into(), marked && self.tab == tab)
                         .role(Role::Tab)
                         .aria_selected(self.tab == tab),
                     Spot::new(format!("library/{}", tab.key())),

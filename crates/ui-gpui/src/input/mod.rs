@@ -316,7 +316,8 @@ impl Nav {
                     && !item(p).hidden()
                     && window.contains(&item(p).centre());
                 p == at
-                    || ((!sideways || visible)
+                    || (!item(p).spot.aside
+                        && (!sideways || visible)
                         && match side {
                             Some(_) if leaving => !bar,
                             Some(_) => bar == from_bar,
@@ -455,6 +456,8 @@ pub struct Spot {
     toward: Vec<(Dir, SharedString)>,
     /// Se alcanza también con la pantalla sellada (`seal`).
     awake: bool,
+    /// Solo se llega a él con una flecha que lo nombre (`toward`) o con el puntero.
+    aside: bool,
 }
 
 impl Spot {
@@ -472,7 +475,14 @@ impl Spot {
             side: None,
             toward: Vec::new(),
             awake: false,
+            aside: false,
         }
+    }
+
+    /// Las flechas no lo eligen por posición: solo `toward`.
+    pub fn aside(mut self) -> Self {
+        self.aside = true;
+        self
     }
 
     /// Se alcanza también con la pantalla sellada (`seal`).
@@ -1018,7 +1028,7 @@ pub fn open_dialog(name: &'static str, cx: &mut App) {
 }
 
 /// Restaura un diálogo cuyo botón de origen se volverá a pintar en el próximo fotograma.
-pub fn restore_dialog(name: &'static str, trigger: &'static str, cx: &mut App) {
+pub fn restore_dialog(name: &'static str, trigger: impl Into<SharedString>, cx: &mut App) {
     push_dialog(name, Some(trigger.into()), cx);
 }
 

@@ -71,6 +71,8 @@ pub(crate) fn download_card<V: 'static>(
     id: impl Into<gpui::ElementId>,
     card: Card,
     spot: Spot,
+    // Deja sitio al «…» junto al título.
+    more: bool,
     progress: Option<Div>,
     cx: &mut Context<V>,
     on_open: impl Fn(&mut V, &ClickEvent, &mut Window, &mut Context<V>) + 'static,
@@ -79,7 +81,7 @@ pub(crate) fn download_card<V: 'static>(
         id,
         card,
         spot.own_ring(),
-        Some(DownloadDecoration { progress }),
+        Some(DownloadDecoration { progress, more }),
         cx,
         on_open,
     )
@@ -87,6 +89,7 @@ pub(crate) fn download_card<V: 'static>(
 
 struct DownloadDecoration {
     progress: Option<Div>,
+    more: bool,
 }
 
 fn render<V: 'static>(
@@ -135,6 +138,7 @@ fn render<V: 'static>(
     let name = SharedString::from(title.name.clone());
     const POSTER: &str = "download-poster";
     let is_download = download.is_some();
+    let more = download.as_ref().is_some_and(|decoration| decoration.more);
     let keyboard = is_download && input::ring_visible(cx);
     let card = theme::pointer(div().id(id))
         .when(is_download, |card| card.group(POSTER))
@@ -186,6 +190,7 @@ fn render<V: 'static>(
                 .h(rems(CAPTION_HEIGHT))
                 .flex_none()
                 .overflow_hidden()
+                .when(more, |caption| caption.pr(rems(2.25)))
                 .map(|caption| {
                     if pending {
                         caption
