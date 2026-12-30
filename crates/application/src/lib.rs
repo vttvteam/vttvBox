@@ -70,7 +70,7 @@ pub use storage::{
 };
 pub use streams::{
     AddonStreams, AddonSubtitles, Connection, FoundSubtitle, ListStreams, ReadSource, ReadSources,
-    SourceProbe, StreamError, StreamProvider, StreamTarget, StreamsError, StreamsQuery,
+    Rest, SourceProbe, StreamError, StreamProvider, StreamTarget, StreamsError, StreamsQuery,
     StreamsReport, SubtitleFinder, TabSources, language_rank, vague_spanish,
 };
 pub use torrents::{

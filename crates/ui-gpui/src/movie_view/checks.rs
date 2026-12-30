@@ -112,20 +112,35 @@ impl Job {
         done: impl FnOnce(&mut MovieView, Option<T>, &mut Context<MovieView>) + 'static,
         cx: &mut Context<MovieView>,
     ) -> Self {
+        let none = |_: &mut MovieView, (): (), _: &mut Context<MovieView>| {};
+        Self::start_in_two(move |flag, _| work(flag), none, done, cx)
+    }
+
+    /// Como `start`, y `work` puede adelantar algo, que llega a `early` antes que el resultado.
+    fn start_in_two<E: Send + 'static, T: Send + 'static>(
+        work: impl FnOnce(&AtomicBool, oneshot::Sender<E>) -> T + Send + 'static,
+        early: impl FnOnce(&mut MovieView, E, &mut Context<MovieView>) + 'static,
+        done: impl FnOnce(&mut MovieView, Option<T>, &mut Context<MovieView>) + 'static,
+        cx: &mut Context<MovieView>,
+    ) -> Self {
         let cancelled = Arc::new(AtomicBool::new(false));
         let (send, receive) = oneshot::channel();
+        let (first, first_received) = oneshot::channel();
         let flag = cancelled.clone();
         // Hilo propio: puede bloquear decenas de segundos y no debe quitar sitio a imágenes y fichas.
         // Si no se puede crear, `send` se suelta.
         let spawned = std::thread::Builder::new()
             .name("source-check".into())
             .spawn(move || {
-                send.send(work(&flag)).ok();
+                send.send(work(&flag, first)).ok();
             });
         if let Err(error) = spawned {
             tracing::warn!(%error, "no se pudo comprobar una fuente");
         }
         let task = cx.spawn(async move |this, cx| {
+            if let Ok(value) = first_received.await {
+                this.update(cx, |view, cx| early(view, value, cx)).ok();
+            }
             let result = receive.await.ok();
             this.update(cx, |view, cx| done(view, result, cx)).ok();
         });
@@ -289,7 +304,12 @@ impl Checks {
     /// Lo que sigue valiendo al volver a abrir la misma lista: las que respondieron y lo que se
     /// supo de ellas (AD-226).
     pub(super) fn known_good(mut self) -> Self {
-        self.links.retain(|_, link| matches!(link, Link::Alive(_)));
+        // Con las pistas a medio leer se vuelve a probar entera, como en `cancel_links`.
+        let states = &self.states;
+        self.links.retain(|key, link| {
+            matches!(link, Link::Alive(_))
+                && !(matches!(key, LinkKey::Url(_)) && states.get(key) == Some(&Check::Checking))
+        });
         self.states
             .retain(|_, check| matches!(check, Check::Known(_)));
         Self {
@@ -314,7 +334,8 @@ impl Checks {
             plan.torrents = false;
             plan.skipped.clear();
         }
-        self.states.retain(|_, check| *check != Check::Checking);
+        self.states
+            .retain(|key, check| matches!(key, LinkKey::Url(_)) || *check != Check::Checking);
         self.cancel_links(|key| matches!(key, LinkKey::File(_)));
     }
 
@@ -439,6 +460,12 @@ impl Checks {
         self.link_running.retain(|key, _| !which(key));
         self.links.retain(|key, link| {
             if which(key) {
+                // Con las pistas a medio leer se vuelve a probar entera.
+                if matches!(key, LinkKey::Url(_)) && self.states.get(key) == Some(&Check::Checking)
+                {
+                    self.states.remove(key);
+                    return false;
+                }
                 let Some(left) = link.cancelled() else {
                     return false;
                 };
@@ -543,7 +570,7 @@ impl MovieView {
     /// resultado. Las de torrent, solo con el motor encendido. Para descargar se prueban aunque
     /// el ajuste esté apagado (CA-160.5).
     pub(super) fn auto_test(&mut self, cx: &mut Context<Self>) {
-        if !self.sources_open || self.filtering.is_some() {
+        if !self.wants_sources() || self.filtering.is_some() {
             return;
         }
         let table = self.table_key(cx);
@@ -637,35 +664,38 @@ impl MovieView {
             let languages = Languages::on(cx)
                 && !matches!(self.checks.states.get(&key), Some(Check::Known(_)))
                 && (matches!(key, LinkKey::File(_)) || stream.is_some_and(sources::unclear));
-            let work = move |flag: &AtomicBool| match (&source, torrents, service) {
-                (StreamSource::Torrent(file), Some(torrents), _) => {
-                    test_torrent(&torrents, file, languages, flag)
-                }
-                (StreamSource::Url(url), _, Some(service)) => {
-                    match service.answers(url, declared) {
-                        Ok((after, probe)) => {
-                            let found = languages
-                                .then(|| service.check_languages(url, flag))
-                                .and_then(|found| {
-                                    found
-                                        .inspect_err(|error| {
-                                            tracing::warn!(%error, "no se leyeron las pistas de una fuente directa");
-                                        })
-                                        .ok()
-                                });
-                            Tested::Alive(after, probe, found)
-                        }
-                        Err(error) => {
-                            tracing::warn!(%error, "una fuente directa no respondió");
-                            Tested::Silent
+            let work = move |flag: &AtomicBool, early: oneshot::Sender<(Duration, SourceProbe)>| {
+                match (&source, torrents, service) {
+                    (StreamSource::Torrent(file), Some(torrents), _) => {
+                        test_torrent(&torrents, file, languages, flag)
+                    }
+                    (StreamSource::Url(url), _, Some(service)) => {
+                        match service.open(url, declared) {
+                            Ok((after, probe, tracks)) => {
+                                // Ya responde: las pistas siguen con la misma respuesta (HU-183).
+                                let found = languages.then(|| {
+                                early.send((after, probe)).ok();
+                                tracks(flag)
+                                    .inspect_err(|error| {
+                                        tracing::warn!(%error, "no se leyeron las pistas de una fuente directa");
+                                    })
+                                    .ok()
+                            });
+                                Tested::Alive(after, probe, found.flatten())
+                            }
+                            Err(error) => {
+                                tracing::warn!(%error, "una fuente directa no respondió");
+                                Tested::Silent
+                            }
                         }
                     }
+                    _ => Tested::Untested,
                 }
-                _ => Tested::Untested,
             };
-            let done = key.clone();
-            let job = Job::start(
+            let (first, done) = (key.clone(), key.clone());
+            let job = Job::start_in_two(
                 work,
+                move |view, (after, probe), cx| view.answered_first(first, after, probe, cx),
                 move |view, result, cx| {
                     view.tested(done, result.unwrap_or(Tested::Untested), languages, cx);
                 },
@@ -673,6 +703,23 @@ impl MovieView {
             );
             self.checks.link_running.insert(key, job);
         }
+    }
+
+    /// Un enlace directo ya entregó su principio y se siguen leyendo sus pistas (CA-183.1).
+    fn answered_first(
+        &mut self,
+        key: LinkKey,
+        after: Duration,
+        probe: SourceProbe,
+        cx: &mut Context<Self>,
+    ) {
+        self.checks.probes.insert(key.clone(), probe);
+        self.checks.states.insert(key.clone(), Check::Checking);
+        self.checks.links.insert(key, Link::Alive(after));
+        self.streams.forget();
+        self.auto_test(cx);
+        self.pump(cx);
+        cx.notify();
     }
 
     fn tested(&mut self, key: LinkKey, result: Tested, languages: bool, cx: &mut Context<Self>) {
@@ -690,10 +737,15 @@ impl MovieView {
                         self.checks.states.insert(key.clone(), check);
                     }
                     // Unas pistas ilegibles dejan lo que dice el texto (CA-165.4).
-                    _ => {
-                        let known = check.map(|check| (key.clone(), check));
-                        self.checks.states.extend(known);
-                    }
+                    _ => match check {
+                        Some(check) => {
+                            self.checks.states.insert(key.clone(), check);
+                        }
+                        None if matches!(key, LinkKey::Url(_)) => {
+                            self.checks.states.remove(&key);
+                        }
+                        None => {}
+                    },
                 }
                 Some(Link::Alive(after))
             }
@@ -731,7 +783,7 @@ impl MovieView {
         let StreamsState::Ready(found) = &self.streams else {
             return;
         };
-        if !self.sources_open || !self.unanswered.is_empty() || !Languages::on(cx) {
+        if !self.wants_sources() || !self.unanswered.is_empty() || !Languages::on(cx) {
             return;
         }
         // Mientras se prueban fuentes no se sabe a cuáles les tocará (CA-122.6).

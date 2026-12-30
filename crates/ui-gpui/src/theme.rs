@@ -255,6 +255,35 @@ pub fn title_size(name: &str, big: f32, width: Pixels, window: &Window, cx: &App
         .unwrap_or(sizes[3])
 }
 
+/// El mayor tamaño (rem), de `big` a `min` de 2 en 2 px, con el que `name` cabe en una línea de
+/// `width`; si ni con `min`, ese, y parte en dos.
+pub fn line_title_size(
+    name: &str,
+    (big, min): (f32, f32),
+    width: Pixels,
+    window: &Window,
+    cx: &App,
+) -> f32 {
+    let mut font = window.text_style().font();
+    font.weight = FontWeight::BOLD;
+    let rem = window.rem_size();
+    let steps = ((big - min) * 8.) as u32;
+    (0..=steps)
+        .map(|step| big - step as f32 / 8.)
+        .find(|&size| {
+            cx.text_system()
+                .line_wrapper(font.clone(), rems(size).to_pixels(rem))
+                .wrap_line(
+                    &[LineFragment::text(name)],
+                    width,
+                    IndentAdjustment::NoIndent,
+                )
+                .next()
+                .is_none()
+        })
+        .unwrap_or(min)
+}
+
 /// Cuánto se mete la foto por dentro del oscurecido, para que el redondeo a píxeles no la deje
 /// asomar por debajo (CA-57.6).
 const PHOTO_INSET: f32 = 2.;

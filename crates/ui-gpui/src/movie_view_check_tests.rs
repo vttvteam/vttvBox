@@ -386,6 +386,8 @@ fn results_are_shown_and_remembered_and_a_failure_can_be_retried(cx: &mut TestAp
     );
 
     t.engine.answers.lock().unwrap().remove(&hash('c'));
+    // Con idiomas sabidos las filas se agruparon: se espera a que un clic vuelva a contar.
+    t.cx.executor().advance_clock(Duration::from_secs(1));
     click("sources/check/0-2", t.cx);
     t.answer('c', Ok(&["eng"]));
     assert!(t.painted("source-audio-0-2"));
@@ -426,8 +428,10 @@ fn playing_cancels_the_pending_checks(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn closing_the_panel_cancels_the_pending_checks(cx: &mut TestAppContext) {
-    cancels(cx, |t| t.cx.simulate_keystrokes("escape"));
+fn leaving_the_sheet_cancels_the_pending_checks(cx: &mut TestAppContext) {
+    cancels(cx, |t| {
+        t.movie.update(t.cx, |movie, _| movie.stop_search());
+    });
 }
 
 #[gpui::test]
@@ -543,7 +547,8 @@ fn a_click_on_a_button_that_just_went_away_does_not_play(cx: &mut TestAppContext
     t.open(None, seven());
     t.asked(5);
     let button = t.cx.debug_bounds("sources/check/0-1").unwrap().center();
-    t.answer('b', Ok(&["es-419"]));
+    // Sin idioma que decir: con uno, la fila cambiaría de grupo.
+    t.answer('b', Ok(&[]));
     t.cx.simulate_click(button, Modifiers::default());
     assert!(!t.played());
     t.cx.executor().advance_clock(Duration::from_secs(1));
@@ -661,6 +666,21 @@ fn direct_links_do_not_use_up_the_attempts(cx: &mut TestAppContext) {
     assert_eq!(t.tested(10), hashes("abcdefghij"));
 }
 
+/// HU-176: desde la primera fila, también desde su botón, arriba va a «Filtros».
+#[gpui::test]
+fn up_from_the_first_row_and_its_button_goes_to_the_filters(cx: &mut TestAppContext) {
+    let mut t = testing(cx);
+    t.cx.update(|_, cx| cx.set_global(crate::screens::library::TestCount(1)));
+    t.open(None, vec![source('a', "👤 3")]);
+    for key in ["sources/row/0-0", "sources/check/0-0"] {
+        t.cx.update(|window, cx| input::focus_for_test(key, window, cx));
+        t.cx.run_until_parked();
+        t.cx.simulate_keystrokes("up");
+        t.cx.run_until_parked();
+        focus_is(sources::FILTERS, t.cx);
+    }
+}
+
 /// CA-158.3 y CA-168.3: con «Latino» elegido, un «español» sin precisar con muchas semillas no se
 /// prueba antes que un «Latino» con pocas, y las que declaran 0 van al final.
 #[gpui::test]
@@ -714,10 +734,9 @@ fn rows_being_tested_show_that_they_load(cx: &mut TestAppContext) {
     t.cx.update(|_, cx| cx.set_global(crate::screens::library::TestCount(7)));
     t.open(None, twelve());
     // Cinco en marcha y dos que esperan; «a» es la propuesta.
-    assert!(t.painted("source-loading-response-0-1"));
     assert!(t.painted("source-loading-subtitles-0-1"));
-    assert!(t.painted("source-loading-response-0-6"));
-    assert!(!t.painted("source-loading-response-0-7"));
+    assert!(t.painted("source-loading-subtitles-0-6"));
+    assert!(!t.painted("source-loading-subtitles-0-7"));
     assert!(t.painted("source-untested-0-7") && !t.painted("source-untested-0-6"));
     let answers = |t: &mut Checks<'_>| t.movie.read_with(t.cx, |m, _| m.checks.answers());
     assert_eq!(answers(&mut t), Some((0, 7)));
@@ -725,12 +744,12 @@ fn rows_being_tested_show_that_they_load(cx: &mut TestAppContext) {
     assert_eq!(answers(&mut t), Some((1, 7)));
     let (link, no) = ("source-link-0-1", "source-subtitles-0-1");
     assert!(t.painted(link) && t.painted(no));
-    assert!(!t.painted("source-loading-response-0-1"));
+    assert!(!t.painted("source-loading-subtitles-0-1"));
     for of in "acdefg".chars() {
         t.answer(of, Ok(&["eng"]));
     }
-    for n in 0..12 {
-        assert!(!t.painted(format!("source-loading-response-0-{n}").leak()));
+    for n in 0..7 {
+        assert!(!t.painted(format!("source-loading-subtitles-0-{n}").leak()));
     }
 }
 
@@ -915,7 +934,7 @@ fn turning_the_engine_off_or_closing_cancels_the_tests(cx: &mut TestAppContext) 
     // Al encenderlo se prueban las mismas.
     t.turn_on();
     t.tested(10);
-    t.cx.simulate_keystrokes("escape");
+    t.movie.update(t.cx, |movie, _| movie.stop_search());
     cancelled(&mut t, 10);
 }
 
@@ -1132,9 +1151,8 @@ fn download_filters_last_until_the_panel_closes(cx: &mut TestAppContext) {
     t.answer('b', Ok(&["eng"]));
     pick(&[sources::quality_key(1080).leak()], t.cx);
     assert!(t.painted("source-0-0") && !t.painted("source-0-1"));
-    click("sources/filters/chip/quality", t.cx);
+    pick(&[sources::quality_key(1080).leak()], t.cx);
     pick(&[ENGLISH_TAB], t.cx);
-    assert!(t.painted("sources-tabs"));
     assert_eq!(saved(&mut t), before);
 
     t.movie.update(t.cx, |movie, cx| {
@@ -1163,18 +1181,6 @@ fn the_engine_can_be_turned_on_from_the_download_panel(cx: &mut TestAppContext) 
     panel.update(t.cx, |panel, cx| panel.accept(cx));
     t.cx.run_until_parked();
     assert!(!t.painted("sources-engine-off"));
-}
-
-/// CA-160.9: con el motor encendido no hay columna «Tipo», y por semillas sí se ven.
-#[gpui::test]
-fn downloads_have_no_kind_column(cx: &mut TestAppContext) {
-    let mut t = setup(cx, true);
-    open_download(&mut t, vec![source('a', "👤 9"), source('b', "👤 5")]);
-    t.answer('a', Ok(&["eng"]));
-    t.answer('b', Ok(&["eng"]));
-    assert!(t.painted("source-0-1") && !t.painted("sources-kind"));
-    pick(&["sources/filters/order/seeds"], t.cx);
-    assert!(t.painted("sources-kind"));
 }
 
 /// CA-140.7: sin motor no se prueba ningún torrent, y al encenderlo sí.
@@ -1228,7 +1234,7 @@ fn sources_being_tested_go_before_the_rest(cx: &mut TestAppContext) {
     streams.extend("mn".chars().map(|of| source(of, "👤 258 Spanish")));
     t.open(LATINO, streams);
     assert_eq!(t.tested(2), hashes("ab"));
-    assert!(t.painted("source-loading-response-0-0"));
+    assert!(t.painted("source-loading-subtitles-0-0"));
     above("source-0-0", "source-0-4", t.cx);
 }
 
@@ -1483,4 +1489,19 @@ fn choosing_a_torrent_to_download_asks_for_the_engine(cx: &mut TestAppContext) {
     panel.update(t.cx, |panel, cx| panel.accept(cx));
     t.cx.run_until_parked();
     assert!(saving(&mut t) && !t.played());
+}
+
+/// HU-183: un enlace con las pistas a medio leer no se da por bueno al reabrir la lista: se
+/// vuelve a probar entero.
+#[test]
+fn a_link_with_unread_tracks_is_not_kept_as_good() {
+    use crate::movie_view::checks::{Check, Checks, Link, LinkKey};
+    let key = |url: &str| LinkKey::Url(url.into());
+    let mut checks = Checks::default();
+    for url in ["a", "b"] {
+        checks.links.insert(key(url), Link::Alive(Duration::ZERO));
+    }
+    checks.states.insert(key("a"), Check::Checking);
+    let kept = checks.known_good();
+    assert!(!kept.links.contains_key(&key("a")) && kept.links.contains_key(&key("b")));
 }

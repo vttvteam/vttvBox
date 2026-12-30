@@ -1,0 +1,116 @@
+> Estado: en revisión (AD-234 a AD-236 los propone la orquestadora y esperan la aprobación de la usuaria)
+> Última actualización: 2026-12-29
+> Modo: new-feature
+
+# Decisiones: ficha que elige
+
+## AD-234: La búsqueda empieza al abrir la ficha
+
+Date: 2026-12-29
+Context: hoy la búsqueda, la propuesta y las pruebas de fuentes solo existen con el panel abierto (`sources_open`), y cerrarlo las cancela. La ficha de AD-231 necesita la propuesta sin abrir nada (CA-175.1).
+Alternatives considered: buscar al pulsar «Reproducir», lo que obliga a esperar después del clic; buscar al abrir la ficha.
+Decision: buscar al abrir la ficha y cancelar al salir de ella. «Buscando» se separa de «panel abierto»: el panel solo decide si se ve la lista.
+Consequences: cada ficha abierta pregunta a los addons, aunque la persona no reproduzca. Las pruebas automáticas de fuentes (AD-221) corren igual que con el panel abierto, así que la red se usa más. Las pruebas que abren el panel con `sources::TRIGGER` cambian.
+Implementación de HU-175, parte A (Lucas, 2026-12-29):
+- `revealed` guarda una copia de la fuente revelada y de sus insignias, no su fila, y se borra al volver a buscar.
+- Si la búsqueda acaba sin propuesta, el botón abre el panel. Es provisional hasta HU-177.
+- Al salir del reproductor se vuelve a la ficha, no al panel. Si la propuesta falla al reproducir, se abre el panel con el aviso, también de forma provisional hasta CA-177.4.
+- Abrir una película relacionada cancela la búsqueda, y al volver se retoma.
+- «Otra versión ›» se ve también mientras se busca. El botón principal usa la clave de foco `movie/start`, y «Otra versión» conserva `sources::TRIGGER`.
+Implementación de HU-175, parte B (Marta, 2026-12-29):
+- `SeriesView` mantiene oculto el `MovieView` del episodio que toca y lo pone en pantalla al pulsar «Reproducir» u «Otra versión».
+- El botón dice «Reproducir T1, E1» o «Continuar T1, E3».
+- Rechazar el motor de torrents devuelve a la ficha de la serie.
+Status: active (pendiente de aprobación)
+
+## AD-235: No hay insignia de canales
+
+Date: 2026-12-29
+Context: las maquetas mostraban «5.1», pero no hay ningún dato de canales de audio en `ReadSource` ni en `Source`. La feature reutiliza el backend.
+Alternatives considered: leer los canales de las pistas del archivo; inventarlos a partir del nombre del archivo; no mostrarlos.
+Decision: no mostrar la insignia de canales.
+Consequences: la línea queda con calidad, audio y subtítulos. Si en el futuro hay ese dato, se puede añadir sin cambiar el resto.
+Status: active (pendiente de aprobación)
+
+## AD-236: La ficha conoce el modo de pantalla
+
+Date: 2026-12-29
+Context: `MovieView` no recibe el modo de pantalla: solo nota el tamaño base del texto. La ficha de TV (HU-178) cambia el foco, los paneles y las medidas.
+Alternatives considered: deducirlo del tamaño base del texto; pasarlo desde `CatalogView`.
+Decision: pasar el modo desde `CatalogView` al crear la ficha y al cambiarlo.
+Implementación de HU-178 (Lucía, 2026-12-29):
+- En TV el panel crece 1,475 veces (unos 700 px de ancho).
+- Los botones miden 64 px, las insignias y el texto menor 22 px, el resto 26 px, y el título se queda en 80 px.
+- En TV, «Descargar» va antes que «+».
+- `Spot::toward` admite varias direcciones.
+- Quedan por debajo de 22 px, fuera de esta historia: las tarjetas de episodios y relacionadas, el aviso «Agregar a», «ES» del audio sin variante y el panel de temporadas.
+Consequences: solo se toca `ui-gpui`, donde vive la composición, y se respeta la dirección de capas.
+Status: active (pendiente de aprobación)
+
+## AD-237: «Otra versión» es una lista agrupada por idioma, sin tabla
+
+Date: 2026-12-29
+Context: HU-176 convierte el panel «Elegir fuente» en una capa secundaria.
+Alternatives considered: conservar la tabla de cinco columnas; una lista agrupada por idioma con una línea de datos para la fila señalada.
+Decision: lista agrupada por idioma con cabecera de bandera. Cada fila lleva calidad y subtítulos, y ✓ en la fuente revelada en la ficha. Implementado por Pablo (2026-12-29):
+- La línea de datos (tamaño, semillas, respuesta, addon, archivo y «Torrent») va dentro del alto de la fila, porque si la fila crecía las demás saltaban y un clic caía en otra acción.
+- El «+1» del audio múltiple ya no se ve.
+- «Al final del grupo» (CA-176.4) solo vale con el panel abierto mientras se busca. En el resto rige el orden de CA-45.1. **Contradicción registrada:** CA-176.4 frente a CA-45.1.
+- Textos nuevos de Pablo: «Ninguna fuente está lista» y «Elige otra en «Otra versión».». «Ir a Catálogo» con un título no reconocido sale de la ficha.
+- Dos textos de Configuración que nombraban «Elegir fuente» se actualizaron.
+Arreglos de la revisión (Pablo, 2026-12-29):
+- La propuesta guardada caduca como `upcoming::URL_LIFE` y se vuelve a buscar.
+- Lo que llega tarde con el panel abierto se añade al final de su grupo.
+- El foco inicial cae en la fila del ✓.
+- Sin calidad conocida se ve «—», y sin datos de subtítulos, «Sin comprobar».
+- `Found` guarda las dos últimas tablas, para no rehacerlas en cada fotograma.
+- Sin reproductor, la ficha dice «No se puede reproducir», con «Reintentar».
+- Pendiente: si ya se ve un fallo, una propuesta caducada no se vuelve a buscar sola. Y la fuente destacada todavía puede subir dentro de su grupo aunque llegue tarde.
+Consequences: sustituye la presentación de AD-90 (tabla y fuente destacada). Al resolverse un idioma, una fila puede cambiar de grupo.
+Status: active (pendiente de aprobación)
+
+## AD-238: Pulido del corte 1 (calidad sin indicar, «Comprobando…» y nombres de idioma)
+
+Date: 2026-12-29
+Context: la pasada de pulido con `better-interface` (Sara) y la revisión de TV (Diego) dejaron hallazgos de interfaz. Algunos cambian criterios anteriores.
+Alternatives considered: ocultar la calidad cuando no se conoce o mostrarla como desconocida; conservar los huecos de carga por columna o pasar a texto.
+Decision: la orquestadora eligió, y Pablo lo implementó el 2026-12-29:
+- La ficha muestra «Calidad sin indicar», en texto secundario, cuando la calidad no se conoce.
+- Mientras se comprueban los subtítulos, la fila dice «Comprobando…».
+- Desaparece el bloque de la columna «Respuesta», que ya no existe. **Cambia CA-158.8** en esa parte.
+- «España» pasa a llamarse «Castellano» también en los filtros.
+- En TV, las filas son de unos 96 px, con la calidad grande, y la línea de datos solo aparece en la fila enfocada.
+- Fundido de 150 ms al revelar las insignias, sin él con «Reducir movimiento».
+- En TV, la flecha izquierda desde «+» vuelve a la fila de botones.
+Consequences: la línea de datos de TV ocupa una sola línea y puede cortarse.
+Status: active (pendiente de aprobación)
+
+## AD-239: La ficha y «Otra versión» siguen la maqueta, con la identidad de la app
+
+Date: 2026-12-29
+Context: la primera implementación añadió insignias a la ficha de siempre y conservó el panel lateral con su cabecera técnica. Al verla, la usuaria dijo que no se parece a las maquetas (2026-12-29) y pidió que sea «como los mockups, pero utilizando ya cosas de nuestra identidad».
+Alternatives considered: conservar la disposición actual y añadir insignias (lo implementado); copiar la maqueta entera, con su barra de navegación de texto y sus fondos de CSS; disposición de la maqueta con la identidad de la app.
+Decision: disposición de la maqueta con la identidad de la app.
+- **De la maqueta:**
+  - la cabecera alta con el contenido anclado abajo;
+  - el orden título, datos, sinopsis, insignias, botones;
+  - «Relacionadas» justo debajo y el «Reparto» después;
+  - en PC, «Otra versión» como tarjeta flotante centrada y compacta; en TV, como panel lateral grande;
+  - sin cabecera técnica a la vista.
+- **De la app:**
+  - la barra de navegación con iconos;
+  - las fotos de TMDB con su velo (AD-70);
+  - Inter y el tema (`theme.rs`);
+  - los botones marfil y de cristal;
+  - las banderas (AD-233) y el anillo de foco (AD-187).
+- **Excepciones registradas, por no perder funciones:**
+  - «+» (Agregar a) se queda como botón de icono después de «Descargar»;
+  - «Volver» se queda como flecha de icono discreta.
+  - La usuaria puede pedir quitarlos.
+- La línea «Dirección» y los géneros largos salen de la ficha: se deja un solo género, como en la maqueta.
+Implementación (Elena y Tomás, 2026-12-29):
+- `domain::TitleDetails` gana `recommendation_backdrops`, la imagen apaisada de cada recomendado. El adaptador de TMDB la rellena con la URL validada, y su prueba de contrato lo comprueba. Es el único dato nuevo de la feature.
+- La sinopsis se recorta a dos líneas sin «Leer más» (ficha más fiel a pc-02b, 2026-12-29). El texto completo sale en la ayuda al pasar el ratón y en el nombre accesible. Pendiente: con teclado o mando no se puede leer entera en PC. En TV sigue «Leer más».
+- En las series, las pestañas pasan a «Episodios · Relacionadas · Reparto», y «Más como esta» pasa a llamarse «Relacionadas». **Contradicción registrada** con el texto de HU-16, HU-20 y HU-47.
+Consequences: sustituye la disposición de cabecera de AD-70 y AD-71 en la ficha, y la presentación de AD-237 en PC. Los contadores, los filtros y el estado de las pruebas solo se ven al abrir «Filtros y orden».
+Status: active

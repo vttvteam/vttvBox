@@ -33,6 +33,10 @@ struct Fakes {
     hls: Mutex<bool>,
     /// Idioma de la pista de audio de las fuentes directas; sin él no se pueden leer.
     track: Mutex<Option<&'static str>>,
+    /// Las pistas no llegan mientras sea cierto.
+    held: Mutex<bool>,
+    /// Lo que dice el texto de las fuentes.
+    named: Mutex<Option<&'static str>>,
 }
 
 impl MetadataProvider for Fakes {
@@ -62,9 +66,17 @@ impl MetadataProvider for Fakes {
             runtime_minutes: None,
             directors: vec![],
             cast: vec![],
+            recommendation_backdrops: Vec::new(),
             recommendations: vec![],
             season_count: None,
-            seasons: vec![],
+            seasons: (kind == TitleKind::Series)
+                .then(|| domain::Season {
+                    number: 1,
+                    name: String::new(),
+                    episode_count: 3,
+                })
+                .into_iter()
+                .collect(),
         })
     }
     fn episodes(&self, _: u64, season: u16) -> Result<Vec<Episode>, MetadataError> {
@@ -122,6 +134,9 @@ impl StreamProvider for Fakes {
             true => torrent_stream(),
             false => http(),
         };
+        if let Some(named) = *self.named.lock().unwrap() {
+            stream.description = named.into();
+        }
         // Cada addon da su torrent, para que no se unan.
         if let StreamSource::Torrent(file) = &mut stream.source
             && index > 0
@@ -171,6 +186,9 @@ impl StreamProvider for Fakes {
         _: Duration,
         _: &std::sync::atomic::AtomicBool,
     ) -> Result<application::Tracks, StreamError> {
+        while *self.held.lock().unwrap() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         let lang = self.track.lock().unwrap().ok_or(StreamError::TimedOut)?;
         Ok(application::Tracks {
             audio: vec![application::TrackInfo {
@@ -278,11 +296,19 @@ fn open_on<'a>(
     original: Option<Language>,
     torrents: Torrents,
 ) -> Lookup<'a> {
-    // La comprobación de los enlaces directos va en un hilo propio.
-    cx.executor().allow_parking();
-    let (page, cx, player) = movie_page_on(cx, torrents);
-    prefers(preferences, cx);
-    let testing = cx.update(|_, cx| crate::screens::library::TestSources::on(cx));
+    let mut it = fake_page(cx, addons, preferences, original, torrents);
+    click(sources::TRIGGER, it.cx);
+    it.cx.run_until_parked();
+    it.checked();
+    it
+}
+
+/// Los dobles de `addons` y el servicio de fuentes que los usa.
+fn fake_service(
+    addons: &[(u64, Option<usize>)],
+    original: Option<Language>,
+    testing: bool,
+) -> (Arc<Fakes>, ListStreams) {
     let fakes = Arc::new(Fakes {
         addons: addons.iter().map(|&(_, count)| count).collect(),
         asked: Mutex::default(),
@@ -298,6 +324,8 @@ fn open_on<'a>(
         alive: Mutex::new(!testing),
         hls: Mutex::default(),
         track: Mutex::default(),
+        held: Mutex::default(),
+        named: Mutex::default(),
     });
     let service = ListStreams::new(
         fakes.clone(),
@@ -306,6 +334,23 @@ fn open_on<'a>(
         Arc::new(ConnectionMonitor::new(fakes.clone())),
     )
     .with_fallback_subtitles(fakes.clone());
+    (fakes, service)
+}
+
+/// La ficha con los addons de prueba, sin buscar todavía.
+fn fake_page<'a>(
+    cx: &'a mut TestAppContext,
+    addons: &[(u64, Option<usize>)],
+    preferences: domain::Preferences,
+    original: Option<Language>,
+    torrents: Torrents,
+) -> Lookup<'a> {
+    // La comprobación de los enlaces directos va en un hilo propio.
+    cx.executor().allow_parking();
+    let (page, cx, player) = movie_page_on(cx, torrents);
+    prefers(preferences, cx);
+    let testing = cx.update(|_, cx| crate::screens::library::TestSources::on(cx));
+    let (fakes, service) = fake_service(addons, original, testing);
     let movie = page.read_with(cx, |page, _| page.movie.clone());
     movie.update(cx, |movie, _| {
         movie.service = Ok(service);
@@ -314,17 +359,19 @@ fn open_on<'a>(
             .map(|&(secs, _)| Duration::from_secs(secs))
             .collect();
     });
-    click(sources::TRIGGER, cx);
-    cx.run_until_parked();
-    let mut it = Lookup {
+    Lookup {
         page,
         cx,
         player,
         fakes,
-    };
-    it.checked();
-    it
+    }
 }
+
+#[path = "movie_view_sheet_tests.rs"]
+mod sheet;
+
+#[path = "movie_view_series_tests.rs"]
+mod series_sheet;
 
 #[gpui::test]
 fn each_addon_is_shown_when_it_answers_and_the_untouched_focus_stays_first(
@@ -537,19 +584,16 @@ fn the_alternative_does_not_stop_searching_for_the_primary_subtitle(cx: &mut Tes
 }
 
 #[gpui::test]
-fn closing_the_dialog_cancels_and_a_new_search_ignores_the_old_one(cx: &mut TestAppContext) {
+fn closing_the_panel_keeps_the_search_alive(cx: &mut TestAppContext) {
     let mut it = open(cx, &[(1, Some(1)), (10, Some(1))]);
     it.advance(1);
     it.cx.simulate_keystrokes("escape");
     it.advance(30);
-    assert_eq!(it.asked(), ["0"]);
-    it.page.read_with(it.cx, |page, cx| {
-        assert!(page.movie.read(cx).lookup.is_empty());
-    });
+    assert_eq!(it.asked(), ["0", "1"]);
     click(sources::TRIGGER, it.cx);
     it.advance(1);
     assert!(it.painted("source-0-0"));
-    assert!(!it.painted("source-1-0"), "nada de la búsqueda anterior");
+    assert!(it.painted("source-1-0"));
 }
 
 #[gpui::test]
@@ -652,6 +696,8 @@ fn play_second(it: &mut Lookup) {
     let movie = it.page.read_with(it.cx, |page, _| page.movie.clone());
     let catalog = BrowseCatalog::new(it.fakes.clone());
     movie.update(it.cx, |movie, cx| {
+        // En la aplicación un episodio tiene su propia vista, sin lo de antes.
+        movie.stop_search();
         movie.watch = Watch::Episode(movie.watch.title().clone(), episode(1, 2));
         movie.load_details(catalog, cx);
         movie.open_sources(cx);
@@ -1851,6 +1897,61 @@ fn the_tracks_of_a_direct_link_tell_its_language(cx: &mut TestAppContext) {
     });
 }
 
+/// CA-183.1 y CA-183.2: un enlace directo responde con su principio; solo si las pistas deciden su
+/// idioma se leen, y la propuesta las espera.
+#[gpui::test]
+fn a_direct_link_waits_for_the_tracks_that_decide_its_language(cx: &mut TestAppContext) {
+    direct_link_answers(cx, None, true);
+}
+
+/// CA-183.2: con el idioma ya dicho, la propuesta no espera ni se leen las pistas.
+#[gpui::test]
+fn a_direct_link_with_a_known_language_is_proposed_at_once(cx: &mut TestAppContext) {
+    direct_link_answers(cx, Some("Inglés"), false);
+}
+
+fn direct_link_answers(cx: &mut TestAppContext, named: Option<&'static str>, read: bool) {
+    let mut it = fake_page(
+        cx,
+        &[(0, Some(1))],
+        Default::default(),
+        None,
+        Torrents::new(Arc::new(TestEngine::default())),
+    );
+    *it.fakes.named.lock().unwrap() = named;
+    *it.fakes.held.lock().unwrap() = true;
+    *it.fakes.track.lock().unwrap() = Some("es-419");
+    *it.fakes.alive.lock().unwrap() = true;
+    click(sources::TRIGGER, it.cx);
+    let movie = it.page.read_with(it.cx, |page, _| page.movie.clone());
+    let answered = |it: &mut Lookup<'_>| {
+        movie.read_with(it.cx, |movie, _| {
+            (movie.checks.links.values()).any(|link| matches!(link, checks::Link::Alive(_)))
+        })
+    };
+    for _ in 0..3000 {
+        it.cx.run_until_parked();
+        if answered(&mut it) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(answered(&mut it));
+    let proposed = movie.update(it.cx, |movie, cx| {
+        let key = movie.table_key(cx);
+        match &mut movie.streams {
+            StreamsState::Ready(found) => found.table(key, &movie.checks).lead.is_some(),
+            _ => false,
+        }
+    });
+    assert_eq!(proposed, !read, "{named:?}");
+    *it.fakes.held.lock().unwrap() = false;
+    it.checked();
+    movie.read_with(it.cx, |movie, _| {
+        assert_eq!(!movie.checks.states.is_empty(), read, "{named:?}");
+    });
+}
+
 /// AD-226: al pasar de reproducir a descargar no se repite lo ya pedido ni lo ya probado, salvo el
 /// addon que falló; pasado el plazo de las direcciones, se pide todo otra vez.
 #[gpui::test]
@@ -1931,3 +2032,6 @@ fn an_untested_torrent_counts_its_announced_size() {
     let none = "sin servicio".to_owned();
     assert_eq!(download::file_size(Err(&none), &stream), Ok(Some(9)));
 }
+
+#[path = "movie_view_tv_tests.rs"]
+mod television;

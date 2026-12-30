@@ -14,8 +14,8 @@ mod downloads;
 mod tracks;
 
 use application::{
-    AddonError, AddonSource, FoundSubtitle, SourceProbe, StreamError, StreamProvider, StreamTarget,
-    SubtitleFinder, Tracks,
+    AddonError, AddonSource, FoundSubtitle, Rest, SourceProbe, StreamError, StreamProvider,
+    StreamTarget, SubtitleFinder, Tracks,
 };
 use domain::{Addon, Stream, StreamSource, Subtitle, TorrentFile, is_known_non_media, is_packed};
 use futures::future;
@@ -144,13 +144,22 @@ impl StreamProvider for StremioAddons {
     }
 
     fn answers(&self, url: &str, wait: Duration) -> Result<SourceProbe, StreamError> {
-        if !is_http(url) {
-            return Err(StreamError::InvalidResponse("dirección no válida".into()));
-        }
-        retry_within(wait, Instant::now, std::thread::sleep, |remaining| {
-            first_bytes(url, remaining)
-        })
-        .map_err(stream_error)
+        start_of(url, wait).map(|(probe, ..)| probe)
+    }
+
+    fn open<'a>(
+        &'a self,
+        url: &'a str,
+        wait: Duration,
+        tracks_wait: Duration,
+    ) -> Result<(SourceProbe, Rest<'a, Tracks>), StreamError> {
+        let (probe, head, response) = start_of(url, wait)?;
+        // Lo que sigue va directo al servidor final, sin repetir las redirecciones.
+        let url = response.url().clone();
+        let rest = move |cancelled: &AtomicBool| {
+            tracks::resume(url, head, response, tracks_wait, cancelled).map_err(stream_error)
+        };
+        Ok((probe, Box::new(rest)))
     }
 
     fn tracks(
@@ -487,8 +496,22 @@ fn not_video(start: &[u8]) -> bool {
     text || packed.iter().any(|mark| start.starts_with(mark))
 }
 
+/// El principio de un vídeo: qué es, sus primeros bytes y la respuesta, sin leer el resto.
+type Start = (SourceProbe, Vec<u8>, Response);
+
+/// El principio del vídeo de `url`, con reintentos dentro de `wait`.
+fn start_of(url: &str, wait: Duration) -> Result<Start, StreamError> {
+    if !is_http(url) {
+        return Err(StreamError::InvalidResponse("dirección no válida".into()));
+    }
+    retry_within(wait, Instant::now, std::thread::sleep, |remaining| {
+        first_bytes(url, remaining)
+    })
+    .map_err(stream_error)
+}
+
 /// Pide el principio de un vídeo y lee solo su primer trozo (HU-122).
-fn first_bytes(url: &str, timeout: Duration) -> Result<SourceProbe, (EnvError, bool)> {
+fn first_bytes(url: &str, timeout: Duration) -> Result<Start, (EnvError, bool)> {
     let client = client().map_err(|e| (e, false))?;
     let request = client
         .get(url)
@@ -496,7 +519,7 @@ fn first_bytes(url: &str, timeout: Duration) -> Result<SourceProbe, (EnvError, b
         // La del reproductor: hay servidores que rechazan una petición sin ella.
         .header(USER_AGENT, "libmpv")
         .timeout(timeout);
-    let response = send(request)?;
+    let mut response = send(request)?;
     let kind = response.headers().get(CONTENT_TYPE);
     if kind.is_some_and(|kind| kind.as_bytes().starts_with(b"text/html")) {
         let reason = "respondió una página web en lugar de un vídeo";
@@ -512,17 +535,18 @@ fn first_bytes(url: &str, timeout: Duration) -> Result<SourceProbe, (EnvError, b
         response.content_length()
     };
     let mut start = Vec::new();
-    match response.take(START_BYTES).read_to_end(&mut start) {
+    match (&mut response).take(START_BYTES).read_to_end(&mut start) {
         Ok(1..) => {
             let hls = listed || start.starts_with(HLS_START);
             if !hls && not_video(&start) {
                 let reason = "respondió algo que no es un video";
                 return Err((EnvError::Other(reason.into()), false));
             }
-            Ok(SourceProbe {
+            let probe = SourceProbe {
                 size: size.filter(|_| !hls),
                 hls,
-            })
+            };
+            Ok((probe, start, response))
         }
         Ok(0) => Err((EnvError::Other("la respuesta está vacía".into()), false)),
         Err(_) => Err((

@@ -106,6 +106,7 @@ impl MetadataProvider for Covers {
             runtime_minutes: None,
             directors: Vec::new(),
             cast: Vec::new(),
+            recommendation_backdrops: Vec::new(),
             recommendations: Vec::new(),
             season_count: None,
             seasons: Vec::new(),

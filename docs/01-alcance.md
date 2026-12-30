@@ -65,6 +65,12 @@ Pruebas y descarga con «Elegir fuente», pedido y aprobado el 2026-12-28: proba
 
 Acierto de idioma, pedido y aprobado el 2026-12-29: combinar texto, nombre de archivo y pistas, y comprobar también enlaces directos y hasta 20 torrents (RF-04.14, RF-04.15, HU-163 a HU-166, `docs/features/acierto-de-idioma/`).
 
+Fuentes y descargas en televisión, pedido el 2026-12-29 y en revisión: en el modo «Televisión», «Elegir fuente», «Descargar» y Descargas pasan a una franja inferior con calidad, audio y subtítulos a la vista, y la lista se muestra entera tras una carga breve (RF-04.18, RF-04.19, RF-41.9, RF-41.10, HU-169 a HU-174, `docs/features/fuentes-y-descargas-en-tv/`). El diseño de escritorio se decidirá aparte.
+
+Ficha que elige, pedida el 2026-12-29 y con las historias aprobadas por adelantado: la ficha busca sola, muestra la fuente propuesta con insignias y «Reproducir», y deja «Otra versión» como capa secundaria, primero en PC y después en TV (RF-04.20, RF-04.21, HU-175 a HU-178, `docs/features/ficha-que-elige/`). Sustituye la franja D3 de «Fuentes y descargas en televisión» (AD-231). Pendientes, en features propias: descargar de un toque, descargas en pósteres y el idioma en el reproductor.
+
+Arranque rápido, pedido el 2026-12-30 y en revisión: medir cada paso, reproducir en cuanto haya una fuente buena, no esperar a la medición de conexión ni repetir el primer bloque de un enlace, y una sola pantalla de carga en la que se despeja la ficha (RF-04.22, RF-04.23, HU-180 a HU-184, `docs/features/arranque-rapido/`).
+
 ## Fuera del alcance
 
 - **Elementos de los mockups que nadie ha pedido** (2026-12-20): idioma de la interfaz, filtros avanzados y órdenes del catálogo distintos de "Más populares", avatares con imagen propia o incluida, el engranaje de ajustes del reproductor y la sección “Acerca de” en Configuración.

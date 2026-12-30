@@ -287,4 +287,22 @@ Según ISO/IEC/IEEE 42010. La lista la propuso el asistente a partir de `00-cont
 - [AD-224](features/filtros-de-fuentes/decisiones.md#ad-224-el-español-sin-precisar-va-en-un-grupo-que-se-puede-ocultar) El español sin precisar va en un grupo que se puede ocultar (cambia AD-111)
 - [AD-225](features/elegir-fuente/decisiones.md#ad-225-vuelve-la-insignia-es) Vuelve la insignia «ES» (sustituye a AD-222)
 - [AD-226](features/descarga-de-peliculas/decisiones.md#ad-226-descargar-muestra-la-lista-entera-y-reutiliza-lo-que-ya-se-sabe) «Descargar» muestra la lista entera y reutiliza lo que ya se sabe (cambia AD-213)
+- [AD-227](features/fuentes-y-descargas-en-tv/decisiones.md#ad-227-en-televisión-fuentes-y-descargas-van-en-una-franja-inferior) En televisión, fuentes y descargas van en una franja inferior (sustituye a AD-90 en ese modo; sustituida por AD-231)
+- [AD-228](features/fuentes-y-descargas-en-tv/decisiones.md#ad-228-cada-fuente-muestra-solo-calidad-audio-y-subtítulos) Cada fuente muestra solo calidad, audio y subtítulos
+- [AD-229](features/fuentes-y-descargas-en-tv/decisiones.md#ad-229-la-lista-de-fuentes-se-retiene-hasta-mostrarla-entera) La lista de fuentes se retiene hasta mostrarla entera (cambia AD-80 en la presentación)
+- [AD-230](features/fuentes-y-descargas-en-tv/decisiones.md#ad-230-el-modo-de-pantalla-elige-también-la-disposición) El modo de pantalla elige también la disposición (amplía AD-63)
+- [AD-231](features/fuentes-y-descargas-en-tv/decisiones.md#ad-231-explorar-una-ficha-que-elige-sola-con-el-idioma-en-el-reproductor) Explorar una ficha que elige sola, con el idioma en el reproductor (elegida para PC y TV; historias por reescribir)
+- [AD-232](features/fuentes-y-descargas-en-tv/decisiones.md#ad-232-descargar-empieza-al-instante-y-solo-avisa-si-no-cabe) Descargar empieza al instante y solo avisa si no cabe
+- [AD-233](features/fuentes-y-descargas-en-tv/decisiones.md#ad-233-las-insignias-de-la-ficha-llevan-bandera) Las insignias de la ficha llevan bandera
+- [AD-234](features/ficha-que-elige/decisiones.md#ad-234-la-búsqueda-empieza-al-abrir-la-ficha) La búsqueda empieza al abrir la ficha
+- [AD-235](features/ficha-que-elige/decisiones.md#ad-235-no-hay-insignia-de-canales) No hay insignia de canales
+- [AD-236](features/ficha-que-elige/decisiones.md#ad-236-la-ficha-conoce-el-modo-de-pantalla) La ficha conoce el modo de pantalla
+- [AD-237](features/ficha-que-elige/decisiones.md#ad-237-otra-versión-es-una-lista-agrupada-por-idioma-sin-tabla) «Otra versión» es una lista agrupada por idioma, sin tabla
+- [AD-238](features/ficha-que-elige/decisiones.md#ad-238-pulido-del-corte-1-calidad-sin-indicar-comprobando-y-nombres-de-idioma) Pulido del corte 1: calidad sin indicar, «Comprobando…» y nombres de idioma (cambia CA-158.8)
+- [AD-239](features/ficha-que-elige/decisiones.md#ad-239-la-ficha-y-otra-versión-siguen-la-maqueta-con-la-identidad-de-la-app) La ficha y «Otra versión» siguen la maqueta, con la identidad de la app
+- [AD-240](features/arranque-rapido/decisiones.md#ad-240-la-ficha-se-despeja-y-se-convierte-en-la-pantalla-de-carga) La ficha se despeja y se convierte en la pantalla de carga
+- [AD-241](features/arranque-rapido/decisiones.md#ad-241-tras-pulsar-gana-la-primera-fuente-válida-del-nivel-preferido) Tras pulsar, gana la primera fuente válida del nivel preferido
+- [AD-242](features/arranque-rapido/decisiones.md#ad-242-la-medición-de-conexión-no-bloquea-la-búsqueda) La medición de conexión no bloquea la búsqueda
+- [AD-243](features/arranque-rapido/decisiones.md#ad-243-un-enlace-directo-se-da-por-bueno-con-su-primer-bloque) Un enlace directo se da por bueno con su primer bloque
+- [AD-244](features/arranque-rapido/decisiones.md#ad-244-la-carga-desde-la-ficha-muestra-solo-el-título-y-la-fase-con-las-salidas-abajo) La carga desde la ficha muestra solo el título y la fase, con las salidas abajo
 - [AD-213](features/descarga-de-peliculas/decisiones.md#ad-213-la-descarga-usa-el-panel-de-elegir-fuente-con-filtros-propios) La descarga usa el panel de «Elegir fuente» con filtros propios

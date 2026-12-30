@@ -1,5 +1,4 @@
-//! Lo que se ve y en qué orden (HU-156): la barra sobre la tabla y el panel «Filtros y orden»,
-//! que trabaja sobre un borrador hasta «Aplicar» (AD-207).
+//! Lo que se ve y en qué orden (HU-156): el panel «Filtros y orden», que trabaja sobre un borrador hasta «Aplicar» (AD-207).
 
 use super::{
     DIALOG, FILTERS, Panel, SD, language_name, look, resolution_label, secondary, tab_key,
@@ -9,12 +8,14 @@ use crate::movie_view::MovieView;
 use crate::movie_view::labels;
 use crate::settings::switch_at;
 use crate::theme;
+use crate::widgets::button::icon_button;
 use crate::widgets::button::{focus_hint, named};
 use crate::widgets::icon::{self, glyph};
 use crate::widgets::language_flag;
+use crate::widgets::side_panel::header_button;
 use application::{ReadSource, SourceTab};
 use domain::{Language, StreamSource};
-use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Stateful, div, prelude::*, rems};
+use gpui::{AnyElement, Context, Div, SharedString, Stateful, div, prelude::*};
 
 /// Volver a ver todo lo que hay, desde el panel sin coincidencias.
 pub(crate) const SHOW_ALL: &str = "sources/filters/show-all";
@@ -82,17 +83,6 @@ impl Order {
     }
 }
 
-/// Un filtro puesto de los que se ven sobre la tabla.
-#[derive(Clone, Copy)]
-pub(crate) enum Chip {
-    /// Las calidades elegidas.
-    Quality,
-    /// Los idiomas elegidos.
-    Languages,
-    /// El orden elegido.
-    Order,
-}
-
 /// Lo elegido en el panel, sin aplicar todavía.
 #[derive(Clone)]
 pub(crate) struct Draft {
@@ -133,41 +123,6 @@ fn quality_label(lines: u16) -> String {
     }
 }
 
-fn qualities_text(chosen: &[u16]) -> String {
-    match chosen {
-        [one] => quality_label(*one),
-        [first, second] => format!("{} y {}", quality_label(*first), quality_label(*second)),
-        more => format!("{} calidades", more.len()),
-    }
-}
-
-fn languages_text(chosen: &[Language]) -> String {
-    match chosen {
-        [one] => labels::short(*one).to_owned(),
-        [first, second] => {
-            let second = match second {
-                // Es el nombre de un país.
-                Language::SpanishSpain => labels::short(*second).to_owned(),
-                _ => labels::short(*second).to_lowercase(),
-            };
-            let and = if second.starts_with('i') { "e" } else { "y" };
-            format!("{} {and} {second}", labels::short(*first))
-        }
-        more => format!("{} idiomas", more.len()),
-    }
-}
-
-/// Los idiomas de una etiqueta dentro de una frase: en minúscula, salvo el nombre de un país.
-fn spoken_text(chosen: &[Language], text: &str) -> String {
-    let mut chars = text.chars();
-    match chars.next() {
-        Some(first) if chosen.first() != Some(&Language::SpanishSpain) => {
-            first.to_lowercase().chain(chars).collect()
-        }
-        _ => text.to_owned(),
-    }
-}
-
 /// Una opción que se marca o se elige: pulsada o no, para el lector de pantalla.
 fn option(tile: Stateful<Div>, name: impl Into<SharedString>, on: bool) -> Stateful<Div> {
     let selector: SharedString = name.into();
@@ -190,91 +145,23 @@ fn title(text: &'static str) -> Div {
 }
 
 impl Panel<'_> {
-    /// El botón, lo que está puesto y cuántas fuentes quedan (CA-156.1).
-    pub(super) fn filter_bar(&self, cx: &mut Context<MovieView>) -> Div {
-        let total = self.table.total;
-        let count = (total > 0).then(|| format!("{} de {total}", self.table.rows.len()));
-        let quality = (!self.qualities.is_empty()).then(|| qualities_text(&self.qualities));
-        let languages = self.tab.languages();
-        let language =
-            (!self.tabs.is_empty() && !languages.is_empty()).then(|| languages_text(languages));
-        let order = (self.order != Order::Default).then(|| self.order.label().to_owned());
-        let chips = [
-            (Chip::Quality, quality),
-            (Chip::Languages, language),
-            (Chip::Order, order),
-        ];
-        let chips: Vec<_> = (chips.into_iter())
-            .filter_map(|(chip, text)| Some(self.chip(chip, text?, cx)))
-            .collect();
-        div()
-            .debug_selector(|| "sources-filters".into())
-            .flex()
-            .flex_wrap()
-            .flex_shrink_0()
-            .items_center()
-            .gap_2()
-            .child(self.filters_button(cx))
-            .children(chips)
-            .children(count.map(|count| secondary().ml_auto().pr_3().child(count)))
-    }
-
-    /// Un filtro puesto, con la ✕ que lo quita.
-    fn chip(&self, chip: Chip, text: String, cx: &mut Context<MovieView>) -> Stateful<Div> {
-        let (key, selector) = match chip {
-            Chip::Quality => ("sources/filters/chip/quality", "sources-chip-quality"),
-            Chip::Languages => ("sources/filters/chip/languages", "sources-tabs"),
-            Chip::Order => ("sources/filters/chip/order", "sources-chip-order"),
-        };
-        let mut spot = Spot::new(key).in_dialog(DIALOG);
-        if let Some(first) = self.table.entry() {
-            spot = spot.toward(Dir::Down, first);
-        }
-        // La etiqueta de los idiomas del perfil lo dice con su icono (CA-167.5).
-        let profile = matches!(chip, Chip::Languages) && self.follows;
-        let name = if profile {
-            let spoken = spoken_text(self.tab.languages(), &text);
-            format!("Quitar filtro: idiomas del perfil, {spoken}")
-        } else {
-            format!("Quitar filtro: {text}")
-        };
-        input::clickable(
-            look::filter(key.into(), false)
-                .h(rems(2.))
-                .debug_selector(move || selector.into())
-                .role(gpui::accesskit::Role::Button)
-                .aria_label(name)
-                .font_weight(FontWeight::SEMIBOLD)
-                .children(profile.then(|| {
-                    div()
-                        .debug_selector(|| "sources-chip-profile".into())
-                        .child(glyph(icon::USERS, theme::text_secondary()).size_3p5())
-                }))
-                .child(text)
-                .child(glyph(icon::CLOSE, theme::text_secondary()).size_3p5()),
-            spot,
-            cx,
-            move |view, _, _, cx| view.drop_filter(chip, cx),
-        )
-    }
-
+    /// El botón de «Filtros y orden», en la cabecera (CA-179.5).
     pub(super) fn filters_button(&self, cx: &mut Context<MovieView>) -> Stateful<Div> {
         let mut spot = Spot::new(FILTERS).in_dialog(DIALOG);
         if let Some(first) = self.table.entry() {
             spot = spot.toward(Dir::Down, first);
         }
-        input::clickable(
-            look::filter(FILTERS.into(), false)
-                .h(rems(2.))
-                .debug_selector(|| "sources-filters-open".into())
-                .role(gpui::accesskit::Role::Button)
-                .aria_label("Filtros y orden")
-                .child(glyph(icon::SLIDERS, theme::text()))
-                .child("Filtros y orden"),
-            spot,
-            cx,
-            |view, _, _, cx| view.open_filters(cx),
+        let button = icon_button(
+            FILTERS,
+            icon::SLIDERS,
+            "Filtros y orden",
+            Some(FILTERS),
+            theme::text(),
         )
+        .debug_selector(|| "sources-filters-open".into());
+        input::clickable(header_button(button), spot, cx, |view, _, _, cx| {
+            view.open_filters(cx)
+        })
     }
 
     /// Con los filtros no queda ninguna (CA-156.7).
@@ -610,31 +497,5 @@ impl Panel<'_> {
                 cx,
                 |view, _, _, cx| view.apply_filters(cx),
             ))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{languages_text, spoken_text};
-    use domain::Language::{English, SpanishLatam, SpanishSpain};
-
-    /// CA-167.5: dentro de la frase va en minúscula, salvo un país.
-    #[test]
-    fn the_spoken_chip_keeps_the_capital_of_a_country() {
-        let spoken = |chosen: &[_]| spoken_text(chosen, &languages_text(chosen));
-        assert_eq!(spoken(&[SpanishLatam, English]), "latino e inglés");
-        assert_eq!(spoken(&[SpanishSpain]), "España");
-    }
-
-    /// CA-156.8: decía «Latino y españa».
-    #[test]
-    fn the_second_language_is_lowercase_unless_it_is_a_country() {
-        for (chosen, text) in [
-            (vec![SpanishLatam, SpanishSpain], "Latino y España"),
-            (vec![SpanishSpain, SpanishLatam], "España y latino"),
-            (vec![SpanishLatam, English], "Latino e inglés"),
-        ] {
-            assert_eq!(languages_text(&chosen), text);
-        }
     }
 }

@@ -1,27 +1,29 @@
 //! Ficha de serie (HU-20, AD-57): fondo y datos de TMDB, temporadas y episodios como tarjetas
 //! apaisadas con duración y miniatura si las hay, progreso por episodio (AD-56) y pestañas de
-//! reparto y «Más como esta» solo con datos. Reutiliza `screens::movie` (AD-67, AD-70).
+//! relacionadas y reparto solo con datos. Reutiliza `screens::movie` (AD-67, AD-70).
 //!
 //! Al volver desde un episodio esta vista sigue viva, así que conserva la temporada elegida
 //! (CA-06.6).
 
 mod download;
+pub(crate) use download::TRIGGER as DOWNLOAD;
 
 use crate::input::{self, Spot};
+use crate::movie_view::ficha::{Stage, line_height};
 use crate::movie_view::{Back, MovieView, OpenAddons, OpenKey, OpenTitle, PlaybackChanged, Watch};
 use crate::player::view::PlayerView;
-use crate::screens::movie::{Controls, Detail, Show, back_link, runtime};
+use crate::screens::movie::{Controls, Curtain, Detail, Show, back_arrow, runtime};
 use crate::theme;
 use crate::torrent_panel::TorrentPanel;
 use crate::widgets::add_to_panel::AddToPanel;
-use crate::widgets::button::{dropdown, primary_blocks, primary_button};
+use crate::widgets::button::{dropdown, primary_blocks, sheet_blocks};
 use crate::widgets::continue_row::{self, Resume};
 
 use crate::widgets::row::scroll_row;
 use crate::widgets::selectable::selectable;
 use crate::widgets::side_panel::{SidePanel, fading_list};
 use crate::widgets::skeleton;
-use application::{BrowseCatalog, ListStreams, ManageProgress, Player, ProgressEntry};
+use application::{BrowseCatalog, DisplayMode, ListStreams, ManageProgress, Player, ProgressEntry};
 use domain::{Episode, ProfileId, Season, Title};
 use gpui::{
     App, ClickEvent, Context, Entity, EventEmitter, FontWeight, Image, ObjectFit, Pixels,
@@ -55,6 +57,8 @@ enum Tab {
 
 /// Ficha de una serie, con sus temporadas y el episodio abierto.
 pub struct SeriesView {
+    /// Modo de pantalla, que pasa a las fichas de sus episodios (AD-236).
+    mode: DisplayMode,
     series: Title,
     catalog: BrowseCatalog,
     streams: Result<ListStreams, String>,
@@ -86,6 +90,9 @@ pub struct SeriesView {
     download: Option<download::Choice>,
     /// Episodio abierto, que ocupa el lugar de la ficha.
     episode: Option<Entity<MovieView>>,
+    /// El episodio que toca, con su temporada y número: busca sus fuentes para la ficha
+    /// (CA-175.7).
+    next: Option<((u16, u16), Entity<MovieView>)>,
 }
 
 impl SeriesView {
@@ -112,6 +119,7 @@ impl SeriesView {
             Self::details_loaded,
         );
         Self {
+            mode: DisplayMode::Desktop,
             series,
             catalog,
             streams,
@@ -135,7 +143,33 @@ impl SeriesView {
             add_to: AddToPanel::default(),
             download: None,
             episode: None,
+            next: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn next_for_test(&self) -> Option<Entity<MovieView>> {
+        self.next.as_ref().map(|(_, view)| view.clone())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_details_for_test(&mut self, details: domain::TitleDetails) {
+        self.detail.set_for_test(details);
+    }
+
+    /// Si la ficha es la de Televisión.
+    fn television(&self) -> bool {
+        self.mode == DisplayMode::Television
+    }
+
+    /// Aplica el modo de pantalla (AD-236).
+    pub(crate) fn set_mode(&mut self, mode: DisplayMode, cx: &mut Context<Self>) {
+        self.mode = mode;
+        let next = self.next.as_ref().map(|(_, view)| view);
+        for view in next.into_iter().chain(&self.episode) {
+            view.update(cx, |view, cx| view.set_mode(mode, cx));
+        }
+        cx.notify();
     }
 
     /// Guarda el progreso en ese perfil. `None` no guarda nada.
@@ -253,10 +287,11 @@ impl SeriesView {
 
     /// Lo que dirá el botón principal, por lo guardado, mientras no llegan los episodios.
     fn expected_label(&self) -> String {
-        play_label(
-            self.last_seen().map(|(season, number, watched)| {
-                (season, if watched { number + 1 } else { number })
-            }),
+        self.last_seen().map_or_else(
+            || "Reproducir".into(),
+            |(season, number, watched)| {
+                play_label(true, season, if watched { number + 1 } else { number })
+            },
         )
     }
 
@@ -399,7 +434,13 @@ impl SeriesView {
     pub(crate) fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.episode.clone() {
             Some(episode) => episode.update(cx, |view, cx| view.back(window, cx)),
-            None => cx.emit(Back),
+            None => {
+                let waiting = (self.next.as_ref())
+                    .is_some_and(|(_, next)| next.update(cx, MovieView::cancel_wait));
+                if !waiting {
+                    cx.emit(Back);
+                }
+            }
         }
     }
 
@@ -410,7 +451,71 @@ impl SeriesView {
         cx: &mut Context<Self>,
     ) {
         input::open_screen(window, cx);
-        self.show_episode(episode, window, cx, MovieView::open_sources);
+        // El que propone la ficha ya se buscó: se abre el mismo.
+        match &self.next {
+            Some((at, next)) if *at == (episode.season, episode.number) => {
+                let next = next.clone();
+                self.stage_next(next, Stage::Other, window, cx);
+            }
+            _ => self.show_episode(episode, window, cx, MovieView::open_sources),
+        }
+    }
+
+    /// Pone en pantalla el episodio que toca y hace en él lo que diga `stage`.
+    fn stage_next(
+        &mut self,
+        view: Entity<MovieView>,
+        stage: Stage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        view.update(cx, |view, cx| {
+            view.borrow_backdrop(&self.detail);
+            view.stage(stage, window, cx);
+        });
+        self.episode = Some(view);
+        cx.notify();
+    }
+
+    /// Vuelve a la ficha desde otra pantalla: una propuesta caducada se busca otra vez.
+    pub(crate) fn come_back(&mut self, cx: &mut Context<Self>) {
+        if let Some((_, next)) = &self.next {
+            next.update(cx, MovieView::come_back);
+        }
+    }
+
+    /// La vista del episodio que toca, que busca mientras se mira la ficha.
+    fn next_view(
+        &mut self,
+        episode: Episode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<MovieView> {
+        let at = (episode.season, episode.number);
+        let view = match &self.next {
+            Some((of, view)) if *of == at => view.clone(),
+            _ => {
+                let view = self.episode_view(episode, window, cx);
+                view.update(cx, |view, _| view.preview());
+                cx.observe(&view, |_, _, cx| cx.notify()).detach();
+                cx.subscribe_in(&view, window, |this, view, &stage: &Stage, window, cx| {
+                    if let Stage::Leave = stage {
+                        return cx.emit(Back);
+                    }
+                    // La espera vuelve a «Reproducir», no a la flecha que tiene ahora el foco.
+                    match stage {
+                        Stage::Play => input::open_screen_from("series/play", cx),
+                        _ => input::open_screen(window, cx),
+                    }
+                    this.stage_next(view.clone(), stage, window, cx);
+                })
+                .detach();
+                self.next = Some((at, view.clone()));
+                view
+            }
+        };
+        view.update(cx, |view, cx| view.keep_searching(cx));
+        view
     }
 
     /// Pone `episode` en el lugar de la ficha y abre en él lo que diga `open`.
@@ -421,12 +526,33 @@ impl SeriesView {
         cx: &mut Context<Self>,
         open: impl FnOnce(&mut MovieView, &mut Context<MovieView>),
     ) {
+        self.stop_search(cx);
+        let view = self.episode_view(episode, window, cx);
+        view.update(cx, open);
+        self.episode = Some(view);
+        cx.notify();
+    }
+
+    /// Suelta la búsqueda del episodio que toca, al dejar la ficha (CA-175.1).
+    fn stop_search(&self, cx: &mut Context<Self>) {
+        if let Some((_, next)) = &self.next {
+            next.update(cx, |view, _| view.stop_search());
+        }
+    }
+
+    fn episode_view(
+        &self,
+        episode: Episode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<MovieView> {
         let before = self.source_before(&episode);
         let watch = Watch::Episode(self.series.clone(), episode);
         let (streams, player) = (self.streams.clone(), self.player.clone());
         let torrents = self.torrents.clone();
         let view = cx.new(|cx| {
             let mut view = MovieView::new(watch, streams, player, torrents, window, cx);
+            view.set_mode(self.mode, cx);
             view.track_progress(self.progress.clone());
             view.came_from(before);
             view.load_details(self.catalog.clone(), cx);
@@ -435,6 +561,10 @@ impl SeriesView {
         cx.subscribe(&view, |this, _, _: &Back, cx| {
             input::close_screen(cx);
             this.episode = None;
+            if let Some((_, next)) = &this.next {
+                next.update(cx, |view, _| view.preview());
+            }
+            this.come_back(cx);
             this.reload_progress();
             this.follow_progress(cx);
             cx.notify();
@@ -449,12 +579,8 @@ impl SeriesView {
             cx.emit(PlaybackChanged)
         })
         .detach();
-        view.update(cx, |view, cx| {
-            view.borrow_backdrop(&self.detail);
-            open(view, cx);
-        });
-        self.episode = Some(view);
-        cx.notify();
+        view.update(cx, |view, _| view.borrow_backdrop(&self.detail));
+        view
     }
 
     /// Desplazamiento vertical de lo que se ve: la serie o el episodio.
@@ -463,6 +589,19 @@ impl SeriesView {
             Some(episode) => episode.read(cx).scroll_y(),
             None => self.detail.scroll_y(),
         }
+    }
+
+    /// Cuánto de la ficha está despejado mientras se espera el vídeo.
+    pub(crate) fn curtain(&self, cx: &App) -> Curtain {
+        match (&self.episode, &self.next) {
+            (Some(view), _) | (None, Some((_, view))) => view.read(cx).curtain(cx),
+            _ => Curtain::default(),
+        }
+    }
+
+    fn arrow_deaf(&self, cx: &mut Context<Self>) -> bool {
+        (self.next.as_ref())
+            .is_some_and(|(_, next)| next.update(cx, |view, cx| view.arrow_deaf(cx)))
     }
 
     /// Reproductor abierto, si hay uno.
@@ -605,13 +744,17 @@ impl SeriesView {
             .children(items);
         Some(
             SidePanel {
+                width: crate::widgets::side_panel::WIDTH,
                 dialog: SEASONS,
                 subject: self.series.name.clone(),
                 title: "Temporadas",
                 close_key: "series/seasons/close",
                 note: None,
+                below: false,
                 inset: false,
                 back: false,
+                frame: crate::widgets::side_panel::Frame::Side,
+                tools: None,
             }
             .render(
                 vec![fading_list(&self.seasons_scroll, list, cx).into_any_element()],
@@ -621,13 +764,13 @@ impl SeriesView {
         )
     }
 
-    /// Pestañas con datos: Episodios siempre, y Reparto y «Más como esta» si TMDB los entregó.
+    /// Pestañas con datos: Episodios siempre, y «Relacionadas» y Reparto si TMDB los entregó.
     /// Son texto subrayado, para no competir con las píldoras de temporada.
     fn tabs(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let tabs = [
             (Tab::Episodes, "Episodios", true),
+            (Tab::More, "Relacionadas", self.detail.has_more()),
             (Tab::Cast, "Reparto", self.detail.has_cast()),
-            (Tab::More, "Más como esta", self.detail.has_more()),
         ];
         if !tabs[1].2 && !tabs[2].2 {
             return Vec::new();
@@ -829,9 +972,9 @@ impl Render for SeriesView {
         if let Some(episode) = &self.episode {
             return div().size_full().child(episode.clone());
         }
-        let (add_button, add_panel) = self
-            .add_to
-            .render(&self.series, cx, |view| &mut view.add_to);
+        let (add_button, add_panel) =
+            self.add_to
+                .render(&self.series, self.television(), cx, |view| &mut view.add_to);
         let target = self.target();
         // El foco de partida es el botón principal. Mientras no esté, espera en «Volver», que
         // solo se queda con él si ya se sabe que no habrá episodio.
@@ -846,19 +989,26 @@ impl Render for SeriesView {
         let resume = target
             .as_ref()
             .and_then(|(episode, _)| self.half_seen(episode));
-        let play = target.map(|(episode, resuming)| {
-            let label = play_label(resuming.then_some((episode.season, episode.number)));
-            input::clickable(
-                primary_button("series-play", label),
-                Spot::new("series/play").initial(),
-                cx,
-                move |view, _: &ClickEvent, window, cx| {
-                    view.open_episode(episode.clone(), window, cx);
-                },
-            )
-            .into_any_element()
-        });
-        // Sin portadas, «Más como esta» puede quedarse vacía y perder su pestaña.
+        let television = self.television();
+        let mut curtain = Curtain::default();
+        let mut exit = None;
+        let (play, badges, note) = match target {
+            Some((episode, resuming)) => {
+                let label = play_label(resuming, episode.season, episode.number);
+                let view = self.next_view(episode, window, cx);
+                let (play, badges, note) =
+                    view.update(cx, |view, cx| view.sheet_action(label, "series/play", cx));
+                curtain = view.read(cx).curtain(cx);
+                exit = view.update(cx, |view, cx| view.wait_exit(cx));
+                (Some(play), badges, note)
+            }
+            // La línea de insignias guarda su sitio mientras llega el episodio (CA-54.5).
+            None => {
+                let room = || div().h(rems(line_height(television))).into_any_element();
+                (None, self.loading().then(room), None)
+            }
+        };
+        // Sin portadas, «Relacionadas» puede quedarse vacía y perder su pestaña.
         let tab = match self.tab {
             Tab::More if !self.detail.has_more() => Tab::Episodes,
             tab => tab,
@@ -891,19 +1041,37 @@ impl Render for SeriesView {
         } else {
             body.into_any_element()
         };
+        let back = if curtain.cleared {
+            Spot::new("series/back").initial().awake()
+        } else {
+            back
+        };
         let controls = Controls {
-            back: input::clickable(back_link(), back, cx, |_, _: &ClickEvent, _, cx| {
-                cx.emit(Back)
-            })
+            curtain,
+            badges,
+            note,
+            exit,
+            back: input::clickable(
+                back_arrow("series/back"),
+                back,
+                cx,
+                |view, _: &ClickEvent, window, cx| {
+                    if !view.arrow_deaf(cx) {
+                        view.back(window, cx);
+                    }
+                },
+            )
             .into_any_element(),
             play: play.unwrap_or_else(|| match self.loading() {
-                true => primary_blocks(self.expected_label()).into_any_element(),
+                true if television => primary_blocks(self.expected_label()).into_any_element(),
+                true => sheet_blocks(self.expected_label()).into_any_element(),
                 false => div().into_any_element(),
             }),
             add: Some(add_button.into_any_element()),
             download: self.download_button(cx),
             resume,
             body: Some(body),
+            television: self.television(),
             show: match tab {
                 Tab::Episodes => Show::Nothing,
                 Tab::Cast => Show::Cast,
@@ -912,7 +1080,9 @@ impl Render for SeriesView {
         };
         let page = self
             .detail
-            .render(&self.series, controls, window, cx, |_, title, _, cx| {
+            .render(&self.series, controls, window, cx, |view, title, _, cx| {
+                // Otra ficha encima: se sale de esta (CA-175.1).
+                view.stop_search(cx);
                 cx.emit(OpenTitle(title))
             });
         div()
@@ -925,12 +1095,10 @@ impl Render for SeriesView {
     }
 }
 
-/// El botón principal: «Continuar» con su episodio, o «Reproducir».
-fn play_label(resuming: Option<(u16, u16)>) -> String {
-    resuming.map_or_else(
-        || "Reproducir".into(),
-        |(season, number)| format!("Continuar T{season} E{number}"),
-    )
+/// El botón principal: «Continuar» o «Reproducir», con su episodio (CA-175.7).
+fn play_label(resuming: bool, season: u16, number: u16) -> String {
+    let verb = if resuming { "Continuar" } else { "Reproducir" };
+    format!("{verb} T{season}, E{number}")
 }
 
 /// La fila de pestañas y temporada, tan alta como una pestaña aunque no haya ninguna (CA-54.5).
@@ -1079,6 +1247,7 @@ mod tests {
                 runtime_minutes: None,
                 directors: vec![],
                 cast: vec![],
+                recommendation_backdrops: Vec::new(),
                 recommendations: vec![],
                 season_count: None,
                 seasons: self.0.clone()?,
@@ -1368,6 +1537,12 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_main_button_names_its_episode() {
+        assert_eq!(play_label(false, 1, 1), "Reproducir T1, E1");
+        assert_eq!(play_label(true, 1, 3), "Continuar T1, E3");
+    }
+
     fn saved(season: u16, episode: u16, position: f64, at: i64) -> ProgressEntry {
         ProgressEntry {
             title: application::SavedTitle {
@@ -1634,9 +1809,11 @@ mod tests {
             view.saved = vec![saved(2, 3, 40., 5)];
         });
         cx.run_until_parked();
-        // Enter activa «Continuar» con el teclado o el mando.
-        cx.update(|window, cx| input::focus_for_test("series/play", window, cx));
-        cx.simulate_keystrokes("enter");
+        // Sin fuentes el botón no abre el episodio: se abre como desde la lista.
+        series.update_in(cx, |view, window, cx| {
+            let (episode, _) = view.target().unwrap();
+            view.open_episode(episode, window, cx);
+        });
         let opened = series.read_with(cx, |view, _| view.episode.clone());
         assert!(opened.is_some());
         opened

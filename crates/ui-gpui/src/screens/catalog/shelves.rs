@@ -138,13 +138,17 @@ impl CatalogView {
             },
         };
         let panel = SidePanel {
+            width: crate::widgets::side_panel::WIDTH,
             dialog: DIALOG,
             subject: names(kind).1.into(),
             title: "Catálogos",
             close_key: "catalogs/close",
             note: None,
+            below: false,
             inset: false,
             back: false,
+            frame: crate::widgets::side_panel::Frame::Side,
+            tools: None,
         }
         .render(
             vec![fading_list(&scroll, list, cx).into_any_element()],

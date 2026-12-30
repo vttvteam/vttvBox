@@ -2,6 +2,7 @@
 //! las caídas observadas al consultar a los addons.
 
 use crate::{Connection, MetadataError, StreamError, StreamsReport};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -47,13 +48,27 @@ pub trait LinkProbe: Send + Sync {
 #[derive(Default)]
 struct State {
     measured: Connection,
+    mbps: Option<f64>,
     dropped: bool,
+}
+
+impl State {
+    fn current(&self) -> (Connection, Option<f64>) {
+        let connection = if self.dropped {
+            Connection::Slow
+        } else {
+            self.measured
+        };
+        (connection, self.mbps)
+    }
 }
 
 /// Decide la calidad de la conexión: la medición de velocidad, más las caídas (AD-25 A y C).
 pub struct ConnectionMonitor {
     probe: Arc<dyn LinkProbe>,
     state: Mutex<State>,
+    /// Ya hay una medición aparte en curso.
+    measuring: AtomicBool,
 }
 
 impl ConnectionMonitor {
@@ -62,12 +77,40 @@ impl ConnectionMonitor {
         Self {
             probe,
             state: Mutex::default(),
+            measuring: AtomicBool::new(false),
         }
+    }
+
+    /// `refresh` en un hilo aparte, de uno en uno: varios a la vez se repartirían el ancho de
+    /// banda y medirían de menos (AD-242).
+    pub(crate) fn refresh_apart(self: &Arc<Self>, poster: String) {
+        if self.measuring.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let monitor = self.clone();
+        let spawned = std::thread::Builder::new()
+            .name("link-probe".into())
+            .spawn(move || {
+                monitor.refresh(Some(&poster));
+                monitor.measuring.store(false, Ordering::SeqCst);
+            });
+        // Sin hilo no hay medición nueva y la anterior sigue valiendo.
+        if spawned.is_err() {
+            self.measuring.store(false, Ordering::SeqCst);
+        }
+    }
+
+    /// La conexión según lo último que se midió, sin medir (AD-242).
+    pub fn current(&self) -> (Connection, Option<f64>) {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .current()
     }
 
     /// Mide de nuevo con `poster` y devuelve la velocidad medida y la conexión que
     /// corresponde. Sin póster, con un error o con menos de `MIN_SAMPLE_BYTES` no hay
-    /// medida y se asume `Stable`; si la última consulta a un addon se agotó (caída),
+    /// medida y vale la anterior, o `Stable` si no la hay; si la última consulta a un addon se agotó (caída),
     /// la conexión es `Slow` aunque la medida sea buena.
     pub fn refresh(&self, poster: Option<&str>) -> (Connection, Option<f64>) {
         // Un error de la medición (ya registrado por el adaptador) equivale a no tener medida.
@@ -75,16 +118,15 @@ impl ConnectionMonitor {
             .and_then(|poster| self.probe.sample(poster).ok())
             .and_then(|sample| sample.mbps());
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        state.measured = match mbps {
-            Some(mbps) if mbps <= SLOW_AT_OR_BELOW_MBPS => Connection::Slow,
-            _ => Connection::Stable,
-        };
-        let connection = if state.dropped {
-            Connection::Slow
-        } else {
-            state.measured
-        };
-        (connection, mbps)
+        if let Some(mbps) = mbps {
+            state.mbps = Some(mbps);
+            state.measured = if mbps <= SLOW_AT_OR_BELOW_MBPS {
+                Connection::Slow
+            } else {
+                Connection::Stable
+            };
+        }
+        state.current()
     }
 
     /// Anota el resultado de una consulta a los addons. Si alguno agotó su espera, la

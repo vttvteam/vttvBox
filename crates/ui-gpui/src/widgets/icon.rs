@@ -162,3 +162,7 @@ pub(crate) const DOWNLOADED: &[u8] = line_icon!(
 pub(crate) const GEAR: &[u8] = line_icon!(
     r#"<circle cx="12" cy="12" r="3.25"/><path d="M10.4 2h3.2l.55 2.28 1.8.75 2-1.22 2.24 2.24-1.22 2 .75 1.8L22 10.4v3.2l-2.28.55-.75 1.8 1.22 2-2.24 2.24-2-1.22-1.8.75L13.6 22h-3.2l-.55-2.28-1.8-.75-2 1.22-2.24-2.24 1.22-2-.75-1.8L2 13.6v-3.2l2.28-.55.75-1.8-1.22-2 2.24-2.24 2 1.22 1.8-.75Z"/>"#
 );
+/// Anillo de espera: gira mientras se busca. Dibujo propio.
+pub(crate) const RING: &[u8] = line_icon!(
+    r#"<circle cx="12" cy="12" r="9" stroke-opacity="0.3"/><path d="M12 3A9 9 0 0 1 21 12"/>"#
+);

@@ -166,6 +166,7 @@ mod tests {
                 runtime_minutes: None,
                 directors: vec![],
                 cast: vec![],
+                recommendation_backdrops: Vec::new(),
                 recommendations: vec![],
                 season_count: None,
                 seasons: (0..=3)

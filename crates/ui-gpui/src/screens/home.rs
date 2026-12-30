@@ -366,7 +366,9 @@ impl CatalogView {
                 let hero = match featured {
                     Some(title) => {
                         let edge = theme::text_edge(window, cx);
-                        let (add, dialog) = self.add_to.render(&title, cx, |view| &mut view.add_to);
+                        let (add, dialog) = self
+                            .add_to
+                            .render(&title, false, cx, |view| &mut view.add_to);
                         add_dialog = dialog;
                         let big = hero_title_size(&title.name, window, cx);
                         let column = (hero_column(window, cx), window.rem_size());
@@ -1200,6 +1202,7 @@ mod tests {
             runtime_minutes: Some(108),
             directors: Vec::new(),
             cast: Vec::new(),
+            recommendation_backdrops: Vec::new(),
             recommendations: Vec::new(),
             season_count: None,
             seasons: Vec::new(),

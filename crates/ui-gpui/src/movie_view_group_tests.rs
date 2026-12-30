@@ -75,7 +75,8 @@ fn a_hidden_group_keeps_its_title_and_is_remembered(cx: &mut TestAppContext) {
     assert!(profile.saved().hidden.spanish);
     assert_eq!(profile.saved().tab, None);
 
-    cx.simulate_keystrokes("escape enter");
+    cx.simulate_keystrokes("escape");
+    click(sources::TRIGGER, cx);
     update_sources(&page, ready(three_groups()), cx);
     assert!(shown("sources-vague", cx) && !shown("source-0-1", cx));
     cx.simulate_keystrokes("down");
@@ -157,7 +158,6 @@ fn the_switch_follows_the_profile(cx: &mut TestAppContext) {
     click(sources::TRIGGER, cx);
     update_sources(&page, ready(two_languages()), cx);
     chosen(&page, &audios, cx);
-    assert!(shown("sources-chip-profile", cx));
     above("source-0-1", "source-0-0", cx);
 
     // Apagarlo marca «Todos»; encenderlo, los del perfil.
@@ -183,13 +183,11 @@ fn the_switch_follows_the_profile(cx: &mut TestAppContext) {
         profile.saved().tab.unwrap().languages(),
         [Language::SpanishLatam, Language::English]
     );
-    assert!(!shown("sources-chip-profile", cx));
     // Una selección propia no ordena por idioma: vuelven a ir por semillas.
     above("source-0-0", "source-0-1", cx);
 
     pick(&[sources::PROFILE], cx);
     assert_eq!(profile.saved().tab, None);
-    assert!(shown("sources-chip-profile", cx));
     above("source-0-1", "source-0-0", cx);
 
     // CA-167.4: un cambio del perfil se nota al volver a abrir.
@@ -211,7 +209,7 @@ fn without_profile_languages_there_is_no_switch(cx: &mut TestAppContext) {
     assert!(shown("sources-filter-panel", cx) && !shown(sources::PROFILE, cx));
 }
 
-/// CA-168.5 y AD-208: la ✕ no guarda «Todos» al plegar, y aplicar idiomas conserva los pliegues.
+/// CA-168.5 y AD-208: plegar no guarda los idiomas, y aplicarlos conserva los pliegues.
 #[gpui::test]
 fn folding_and_applying_keep_each_other(cx: &mut TestAppContext) {
     let (page, cx, _) = movie_page(cx);
@@ -219,7 +217,6 @@ fn folding_and_applying_keep_each_other(cx: &mut TestAppContext) {
     profile.speaks(&[Language::SpanishLatam], cx);
     click(sources::TRIGGER, cx);
     update_sources(&page, ready(three_groups()), cx);
-    click("sources/filters/chip/languages", cx);
     let movie = page.read_with(cx, |page, _| page.movie.clone());
     movie.update(cx, |movie, cx| {
         movie.toggle_group(sources::Group::Spanish, cx)

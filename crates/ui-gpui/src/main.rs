@@ -15,6 +15,7 @@ mod settings;
 mod shell;
 mod system;
 mod theme;
+mod timing;
 mod torrent_panel;
 #[cfg(target_os = "windows")]
 mod video_window;
@@ -36,7 +37,9 @@ where
     W: for<'a> fmt::MakeWriter<'a> + Send + Sync + 'static,
 {
     let ours = filter_fn(|meta| {
-        *meta.level() <= tracing::Level::INFO && !meta.target().starts_with("librqbit")
+        // Los tiempos solo llevan pasos y milisegundos (HU-180).
+        (*meta.level() <= tracing::Level::INFO || meta.target() == timing::TARGET)
+            && !meta.target().starts_with("librqbit")
     });
     tracing_subscriber::registry().with(fmt::layer().with_writer(writer).with_filter(ours))
 }
@@ -105,11 +108,11 @@ fn main() {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::{Arc, Mutex};
 
     #[derive(Clone, Default)]
-    struct Buffer(Arc<Mutex<Vec<u8>>>);
+    pub(crate) struct Buffer(pub(crate) Arc<Mutex<Vec<u8>>>);
 
     impl std::io::Write for Buffer {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {

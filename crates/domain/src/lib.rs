@@ -59,6 +59,8 @@ pub struct TitleDetails {
     pub cast: Vec<CastMember>,
     /// Títulos que el proveedor recomienda a partir de este.
     pub recommendations: Vec<Title>,
+    /// Imagen apaisada de cada recomendado que la tenga, por su identificador (CA-179.3).
+    pub recommendation_backdrops: Vec<(u64, String)>,
     /// Número de temporadas declarado por el proveedor, para una serie.
     pub season_count: Option<u16>,
     /// Temporadas de una serie; vacío en una película.

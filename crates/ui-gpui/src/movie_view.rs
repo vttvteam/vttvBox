@@ -3,6 +3,7 @@
 pub(crate) mod batch;
 pub(crate) mod checks;
 pub(crate) mod download;
+pub(crate) mod ficha;
 pub(crate) mod labels;
 mod upcoming;
 
@@ -14,18 +15,20 @@ use crate::player::progress::PlaybackProgress;
 use crate::player::view::{Episodes, PlayerAction, PlayerView};
 use crate::screens::library::{ActiveLibrary, DiscardSilent, Languages, SkipIntros, TestSources};
 use crate::screens::mascot::Mascot;
-use crate::screens::movie::{Controls, Detail, Show, back_link};
+use crate::screens::movie::{Controls, Detail, Show, back_arrow};
 use crate::screens::sources::{self, StreamsState};
+use crate::timing::Timing;
 use crate::torrent_panel::{Engine, TorrentPanel, category};
 use crate::widgets::{
     add_to_panel::AddToPanel,
-    button::{primary_button, round_icon_button},
+    button::{glass_icon_button, sheet_glass},
     continue_row, icon,
+    side_panel::{self, Zoomed},
 };
 use application::{
-    AddonSubtitles, BrowseCatalog, Connection, ExternalSubtitle, FALLBACK_ORIGIN, HiddenGroups,
-    ListStreams, ManageProgress, PlaybackState, Player, ProgressEntry, ProgressError, ReadSource,
-    SourcePrefs, SourceTab, StreamError, StreamsError, StreamsQuery, StreamsReport,
+    AddonSubtitles, BrowseCatalog, Connection, DisplayMode, ExternalSubtitle, FALLBACK_ORIGIN,
+    HiddenGroups, ListStreams, ManageProgress, PlaybackState, Player, ProgressEntry, ProgressError,
+    ReadSource, SourcePrefs, SourceTab, StreamError, StreamsError, StreamsQuery, StreamsReport,
     SubtitlePreference, Torrents, TrackPreferences,
 };
 use domain::{
@@ -355,6 +358,8 @@ struct Switch {
 /// Ficha de una película o de un episodio, con sus fuentes y su reproductor.
 pub struct MovieView {
     watch: Watch,
+    /// Modo de pantalla, que la ficha y su panel necesitan (AD-236).
+    mode: DisplayMode,
     service: Result<ListStreams, String>,
     streams: StreamsState,
     /// La consulta en curso: su preparación y una tarea por addon. Soltarlas la cancela.
@@ -372,6 +377,30 @@ pub struct MovieView {
     #[cfg(test)]
     delays: Vec<Duration>,
     sources_open: bool,
+    /// La tarjeta de «Otra versión» va en su alto máximo.
+    card_tall: bool,
+    /// Hay una búsqueda sin soltar, se vea o no el panel (AD-234).
+    search_live: bool,
+    /// Pasó la espera de la propuesta: ya no se aguarda a los addons que faltan (CA-175.3).
+    overdue: bool,
+    /// La fuente que la ficha enseña y reproduce; no cambia al llegar más (CA-175.4).
+    revealed: Option<ficha::Proposal>,
+    /// El botón principal se pulsó y aún no se abrió el reproductor.
+    pressed: Option<ficha::Pressed>,
+    /// Cuándo se canceló o falló la espera, para que la ficha vuelva con un fundido.
+    returned: Option<Instant>,
+    /// Los relojes del intento en curso (HU-180).
+    timing: Timing,
+    /// Es la del episodio que toca y la enseña la ficha de la serie (CA-175.7).
+    preview: bool,
+    /// La propuesta no se pudo reproducir: lo que dice la ficha (CA-177.4).
+    failed: Option<(bool, String)>,
+    /// Lo que respondió con el panel abierto durante la búsqueda (CA-176.4).
+    late: Vec<usize>,
+    /// Si el panel se abrió así: entonces se apunta en `late`.
+    appending: bool,
+    /// Se reproduce desde el botón de la ficha: al salir del reproductor se vuelve a ella.
+    from_sheet: bool,
     /// Las fuentes se abrieron para descargar (HU-140).
     download: Option<download::Download>,
     /// Se eligió qué descargar y falta decir dónde (HU-141).
@@ -450,6 +479,11 @@ pub struct MovieView {
     waiting: Option<Stream>,
 }
 
+/// En Televisión, cuánto crece «Otra versión»: su texto menor pasa de 15 a 22 px (CA-178.1).
+const TV_PANEL_ZOOM: f32 = 1.475;
+/// Y su ancho (rem, ya crecido): unos 700 px a 1920 de ancho.
+const TV_PANEL_WIDTH: f32 = 24.;
+
 impl MovieView {
     /// Crea la ficha de `watch`. Los servicios que fallaron llegan con el texto que se muestra.
     pub fn new(
@@ -466,6 +500,7 @@ impl MovieView {
         .detach();
         Self {
             watch,
+            mode: DisplayMode::Desktop,
             service,
             streams: StreamsState::Loading,
             lookup: Vec::new(),
@@ -477,6 +512,18 @@ impl MovieView {
             #[cfg(test)]
             delays: Vec::new(),
             sources_open: false,
+            card_tall: false,
+            search_live: false,
+            overdue: false,
+            revealed: None,
+            pressed: None,
+            returned: None,
+            timing: Timing::new(cx.background_executor().now()),
+            preview: false,
+            failed: None,
+            late: Vec::new(),
+            appending: false,
+            from_sheet: false,
             download: None,
             saving: None,
             batch: None,
@@ -521,6 +568,17 @@ impl MovieView {
             torrents,
             waiting: None,
         }
+    }
+
+    /// Si la ficha es la de Televisión.
+    pub(crate) fn television(&self) -> bool {
+        self.mode == DisplayMode::Television
+    }
+
+    /// Aplica el modo de pantalla (AD-236).
+    pub(crate) fn set_mode(&mut self, mode: DisplayMode, cx: &mut Context<Self>) {
+        self.mode = mode;
+        cx.notify();
     }
 
     /// Guarda el progreso en ese perfil y busca desde dónde seguir. `None` no guarda nada.
@@ -616,9 +674,22 @@ impl MovieView {
 
     /// Abre el diálogo para reproducir o descargar, según `download`.
     fn show_sources(&mut self, cx: &mut Context<Self>) {
+        self.pressed = None;
         input::open_dialog(sources::DIALOG, cx);
         self.sources_open = true;
-        if !self.resume_sources(cx) {
+        self.card_tall = false;
+        let pending = matches!(self.streams, StreamsState::Loading) || !self.unanswered.is_empty();
+        // Con la búsqueda en marcha no se repite: solo se prepara la lista.
+        if self.search_live && pending {
+            self.reset_list(cx);
+            self.appending = true;
+            // Las pruebas de la ficha no son las de una descarga.
+            if self.download.is_some() {
+                self.checks = std::mem::take(&mut self.checks).known_good();
+            }
+            self.auto_check(cx);
+            cx.notify();
+        } else if !self.resume_sources(cx) {
             self.load_sources(cx);
         }
     }
@@ -652,6 +723,20 @@ impl MovieView {
 
     /// Deja la lista como recién abierta, sin nada dentro.
     fn reset_sources(&mut self, cx: &mut Context<Self>) {
+        self.reset_list(cx);
+        self.lookup.clear();
+        self.query = None;
+        self.asked_at = None;
+        self.unanswered.clear();
+        self.search_live = false;
+        self.overdue = false;
+        (self.late, self.appending) = (Vec::new(), false);
+        // Soltar lo de antes cancela sus comprobaciones.
+        self.checks = checks::Checks::default();
+    }
+
+    /// Lo que se elige en la lista, como al abrirla. No toca la búsqueda.
+    fn reset_list(&mut self, cx: &mut Context<Self>) {
         self.preferences = ActiveLibrary::preferences(cx);
         self.subtitles = self.preferences.subtitles;
         let audio = self.preferences.audio;
@@ -682,21 +767,17 @@ impl MovieView {
         self.order = sources::Order::Default;
         self.mascot = Rc::default();
         self.streams_scroll = ScrollHandle::new();
-        self.lookup.clear();
-        self.query = None;
-        self.asked_at = None;
-        self.unanswered.clear();
         self.listing = sources::Listing::default();
-        // Soltar lo de antes cancela sus comprobaciones.
-        self.checks = checks::Checks::default();
     }
 
     /// Pide las fuentes de lo que se va a ver.
     fn load_sources(&mut self, cx: &mut Context<Self>) {
         self.reset_sources(cx);
+        self.search_live = true;
         let held = self.held_original();
         self.streams = match self.service.clone() {
             Ok(service) => {
+                self.await_proposal(cx);
                 let wanted = self.watch.clone();
                 // La ficha de un título que llegó sin ella (biblioteca, Continuar viendo) se
                 // pide sin retrasar la lista; si el perfil pide el idioma original, antes de
@@ -774,6 +855,8 @@ impl MovieView {
         self.streams = StreamsState::Ready(report.into());
         self.query = Some(query);
         self.unanswered = unanswered;
+        // Lo ya pedido no hace esperar.
+        (self.search_live, self.overdue) = (true, true);
         self.ask_title_language(cx);
         cx.notify();
     }
@@ -819,6 +902,7 @@ impl MovieView {
             qualities: self.qualities.clone(),
             order: self.order,
             searching: !self.unanswered.is_empty(),
+            late: self.late.clone(),
         }
     }
 
@@ -1021,22 +1105,6 @@ impl MovieView {
         cx.notify();
     }
 
-    /// Quita uno de los filtros puestos, desde su etiqueta. Los idiomas guardados en el perfil se
-    /// quedan (AD-208).
-    pub(crate) fn drop_filter(&mut self, chip: sources::Chip, cx: &mut Context<Self>) {
-        match chip {
-            sources::Chip::Quality => self.qualities.clear(),
-            sources::Chip::Languages => self.tab = Some(SourceTab::All),
-            sources::Chip::Order => self.order = sources::Order::Default,
-        }
-        self.listing.reorder(cx.background_executor().now());
-        self.listing.keep_focus();
-        self.streams_scroll.set_offset(Default::default());
-        input::refocus(sources::FILTERS, cx);
-        self.auto_test(cx);
-        cx.notify();
-    }
-
     /// Sin coincidencias: quita los filtros sin tocar los idiomas del perfil (CA-156.7).
     pub(crate) fn show_every_source(&mut self, cx: &mut Context<Self>) {
         self.qualities.clear();
@@ -1050,6 +1118,10 @@ impl MovieView {
     fn prepared(&mut self, query: Result<StreamsQuery, StreamsError>, cx: &mut Context<Self>) {
         match query {
             Ok(query) => {
+                self.timing.line("muestra_de_conexion", query.measured_at);
+                if let Some(at) = query.identified_at {
+                    self.timing.line("imdb", at);
+                }
                 self.streams = StreamsState::Ready(query.report().into());
                 self.unanswered = (0..query.len()).collect();
                 self.query = Some(Arc::new(query));
@@ -1114,6 +1186,16 @@ impl MovieView {
             return;
         };
         self.unanswered.remove(at);
+        let now = cx.background_executor().now();
+        if (self.query.as_ref()).is_some_and(|query| self.unanswered.len() + 1 == query.len()) {
+            self.timing.line("primera_respuesta", now);
+        }
+        if self.unanswered.is_empty() {
+            self.timing.line("ultima_respuesta", now);
+        }
+        if self.appending {
+            self.late.push(addon);
+        }
         // Sin direcciones: los errores del adaptador no las llevan.
         if let Err(error) = &result {
             tracing::warn!(addon = slot.addon, %error, "un addon no dio fuentes");
@@ -1140,6 +1222,10 @@ impl MovieView {
         input::close_dialog(sources::DIALOG, cx);
         self.sources_open = false;
         self.filtering = None;
+        (self.late, self.appending) = (Vec::new(), false);
+        if self.download.take().is_some() {
+            self.checks = std::mem::take(&mut self.checks).known_good();
+        }
         // Se dejó sin reproducir el otro episodio: la ventana vuelve a como estaba.
         if let Some(switch) = self.switch.take() {
             cx.defer(move |cx| {
@@ -1151,9 +1237,6 @@ impl MovieView {
                 switch.window.update(cx, restore).ok();
             });
         }
-        // Reproducir o cerrar el panel (CA-65.7).
-        self.cancel_checks();
-        self.lookup.clear();
         self.waiting = None;
         self.message = None;
         cx.notify();
@@ -1214,22 +1297,39 @@ impl MovieView {
                 switch.ahead = None;
             }
         }
-        match panel.read(cx).engine() {
+        match &panel.read(cx).engine().clone() {
             Engine::On => {
                 match self.waiting.take() {
                     Some(stream) if self.sources_open => self.choose_source(&stream, window, cx),
-                    Some(stream) => self.play(&stream, window, cx),
+                    Some(stream) => {
+                        self.play(&stream, window, cx);
+                        if self.from_sheet {
+                            self.sheet_failed(cx);
+                        }
+                    }
                     None => {}
                 }
                 self.auto_check(cx);
             }
             Engine::Asking | Engine::Starting | Engine::Stopping => {}
             Engine::Off => {
-                self.waiting = None;
+                self.release(cx);
+                // Sin permiso, el episodio pedido desde la serie vuelve a su ficha.
+                if self.waiting.take().is_some()
+                    && self.from_sheet
+                    && matches!(self.watch, Watch::Episode(..))
+                {
+                    cx.emit(Back);
+                }
             }
             Engine::Failed(why) => {
+                self.release(cx);
                 if self.waiting.take().is_some() {
+                    // Desde la ficha se lee en ella; desde el panel, en él.
                     self.message = Some(why.clone());
+                    if !self.sources_open {
+                        self.sheet_failed(cx);
+                    }
                 }
             }
         }
@@ -1316,34 +1416,58 @@ impl MovieView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<PlayerView> {
+        // Antes de soltar la búsqueda, que para el reloj.
+        let timing = self.timing.click.take().map(|click| Timing {
+            click: Some(click),
+            ..self.timing
+        });
         self.play_id += 1;
         // Con otra fuente lo preparado ya no sirve (CA-81.5).
         if self.current.as_ref() != stream {
             self.upcoming = None;
         }
         self.current = stream.cloned();
+        self.failed = None;
         let switch = self.switch.take();
         let open = self.playing.clone();
         if let Some(view) = &open {
-            view.update(cx, |view, cx| view.restart(window, cx));
+            view.update(cx, |view, cx| {
+                view.restart(window, cx);
+                view.time(timing);
+            });
             if switch.is_none() {
                 return view.clone();
             }
         }
         self.close_sources(cx);
+        // Desde la ficha, ella sigue delante hasta el primer fotograma (AD-240).
+        let pressed = (self.pressed.take()).filter(|_| self.from_sheet && open.is_none());
+        // Reproducir suelta la búsqueda (CA-65.7).
+        self.stop_search();
+        self.pressed = pressed;
         let source = match stream {
             Some(stream) => ReadSource::new((0, 0), stream).fingerprint(),
             // Verla descargada no cambia con qué fuente se sigue con conexión.
             None => self.saved().ok().flatten().and_then(|entry| entry.source),
         };
         let view = open.unwrap_or_else(|| {
-            input::open_screen(window, cx);
-            self.open_player(player, window, cx)
+            let held = self.pressed.as_ref().map(|pressed| pressed.key);
+            match held {
+                Some(key) => input::open_screen_from(key, cx),
+                None => input::open_screen(window, cx),
+            }
+            let view = self.open_player(player, window, cx);
+            if held.is_some() {
+                let sheet = gpui::AnyView::from(cx.entity()).downgrade();
+                view.update(cx, |view, _| view.wait_on(sheet));
+            }
+            view
         });
         view.update(cx, |view, cx| {
             if let Some(switch) = switch {
                 view.return_to_fullscreen(switch.was_fullscreen);
             }
+            view.time(timing);
             view.prefer_tracks(self.track_preferences());
             if let Some(progress) = self.progress.clone() {
                 let episode = match &self.watch {
@@ -1603,6 +1727,7 @@ impl MovieView {
         cx: &mut Context<Self>,
     ) -> Option<(Option<Departure>, bool)> {
         let view = self.playing.take()?;
+        self.pressed = None;
         let departure = (step == Step::Next)
             .then(|| view.update(cx, |view, _| view.depart(window)))
             .flatten();
@@ -1749,6 +1874,7 @@ impl MovieView {
         }
         input::open_dialog(sources::DIALOG, cx);
         self.sources_open = true;
+        self.card_tall = false;
         self.message = message;
         self.auto_check(cx);
         cx.notify();
@@ -2014,9 +2140,12 @@ impl MovieView {
 
     fn leave_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.upcoming = None;
+        self.note_failure(cx);
         self.stop(window, cx);
         if self.from_library || matches!(self.watch, Watch::Episode(..)) {
             cx.emit(Back);
+        } else if std::mem::take(&mut self.from_sheet) {
+            self.come_back(cx);
         } else {
             self.reopen_sources(cx);
         }
@@ -2028,6 +2157,7 @@ impl MovieView {
         if self.switch.is_some() {
             return self.choose_for_another(None, window, cx);
         }
+        self.note_failure(cx);
         let playing = self.playing.clone();
         let point = playing.and_then(|view| view.update(cx, |view, _| view.resume_point()));
         self.stop(window, cx);
@@ -2042,6 +2172,8 @@ impl MovieView {
     fn reopen_sources(&mut self, cx: &mut Context<Self>) {
         input::restore_dialog(sources::DIALOG, sources::TRIGGER, cx);
         self.sources_open = true;
+        self.card_tall = false;
+        self.search_live = true;
         // Elegir canceló lo que faltaba: al volver a la lista se pide otra vez.
         self.ask_unanswered(cx);
         if self.title_language.is_none() {
@@ -2057,6 +2189,7 @@ impl MovieView {
             view.update(cx, |view, cx| view.stop(window, cx));
             self.reload_resume();
             input::close_screen(cx);
+            self.release(cx);
             cx.emit(PlaybackChanged);
             cx.notify();
         }
@@ -2068,6 +2201,13 @@ impl MovieView {
             self.dismiss_sources(cx);
             return;
         }
+        if self.cancel_wait(cx) {
+            return;
+        }
+        // Esperando el primer fotograma se vuelve a la ficha, no más atrás.
+        if self.pressed.is_some() {
+            return self.leave_player(window, cx);
+        }
         self.upcoming = None;
         self.stop(window, cx);
         cx.emit(Back);
@@ -2078,17 +2218,22 @@ impl Render for MovieView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (add_button, add_panel) = match &self.watch {
             Watch::Movie(title) => {
-                let (button, panel) = self.add_to.render(title, cx, |view| &mut view.add_to);
+                let television = self.television();
+                let (button, panel) = self
+                    .add_to
+                    .render(title, television, cx, |view| &mut view.add_to);
                 (Some(button), panel)
             }
             Watch::Episode(..) => (None, None),
         };
         let key = self.table_key(cx);
         let (languages, tab, profile) = (key.languages, key.tab.clone(), key.profile);
-        let (qualities, order, download) = (key.qualities.clone(), key.order, key.download);
+        let (qualities, download) = (key.qualities.clone(), key.download);
         let searching = !self.unanswered.is_empty();
+        // Hasta cerrar: encoger la tarjeta al acabar movería la lista.
+        self.card_tall |= self.sources_open && (searching || self.checks.busy() > 0);
         let (table, answered) = match &mut self.streams {
-            StreamsState::Ready(found) if self.sources_open => {
+            StreamsState::Ready(found) if self.sources_open || self.search_live => {
                 let total = found.report.addons.len();
                 let answered = total.saturating_sub(self.unanswered.len());
                 (found.table(key, &self.checks), Some((answered, total)))
@@ -2129,10 +2274,16 @@ impl Render for MovieView {
             }
             _ => 0,
         };
+        // La fuente de la ficha lleva la marca y el foco de partida (CA-176.2).
+        let marked = self
+            .revealed_stream()
+            .filter(|_| !download)
+            .and_then(|stream| table.rows.iter().find(|source| source.stream == *stream))
+            .map(|source| source.id);
         let anchor = match &self.streams {
             StreamsState::Ready(_) if self.sources_open => self.listing.sync(
                 table.rows.iter().map(|source| source.id).collect(),
-                table.shape(notice),
+                table.shape(notice, marked),
                 &self.streams_scroll,
                 self.filtering.is_some(),
                 window,
@@ -2140,6 +2291,9 @@ impl Render for MovieView {
             ),
             _ => None,
         };
+        if self.reveal(cx) {
+            cx.defer_in(window, Self::play_revealed);
+        }
         let engine_on = *self.torrents.read(cx).engine() == Engine::On;
         let (mut focused, mut on_button) = (None, false);
         for source in &table.rows {
@@ -2156,21 +2310,31 @@ impl Render for MovieView {
                 }
             }
         }
+        let television = self.television();
+        // En Televisión el panel entero mide con un rem mayor, para que nada baje de 22 px.
+        let rem = window.rem_size() * if television { TV_PANEL_ZOOM } else { 1. };
         let dialog = self.sources_open.then(|| {
-            sources::Panel {
+            let panel = sources::Panel {
+                television,
+                tall: self.card_tall,
+                width: if television {
+                    TV_PANEL_WIDTH
+                } else {
+                    side_panel::WIDTH
+                },
+                marked,
                 title: self.watch.heading(),
                 subject: self.watch.this(),
                 state: &self.streams,
                 table,
                 tabs,
                 tab,
-                follows: self.follows_profile(cx),
                 profile: !self.profile_audios(cx).is_empty(),
                 hidden: self.hidden,
                 tabs_scroll: &self.tabs_scroll,
                 filtering: self.filtering.clone(),
                 matches,
-                rem: f32::from(window.rem_size()),
+                rem: f32::from(rem),
                 window_height: f32::from(window.viewport_size().height),
                 scroll: &self.streams_scroll,
                 searching,
@@ -2186,38 +2350,47 @@ impl Render for MovieView {
                 batch: self.batch.is_some(),
                 answered,
                 qualities,
-                order,
                 mascot: &self.mascot,
             }
-            .render(cx)
+            .render(cx);
+            if television {
+                Zoomed { rem, child: panel }.into_any_element()
+            } else {
+                panel
+            }
         });
+        let label = if self.resume.is_some() {
+            "Continuar"
+        } else {
+            "Reproducir"
+        };
+        let (play, badges, off_download) = self.main_action(label.into(), ficha::START, cx);
+        let curtain = self.curtain(cx);
         let controls = Controls {
             back: input::clickable(
-                back_link(),
+                back_arrow("movie/back"),
                 // Mientras la ficha llega, el foco espera en «Volver» (CA-54.7).
                 if self.detail.waiting() {
                     Spot::new("movie/back").meanwhile()
+                } else if curtain.cleared {
+                    Spot::new("movie/back").initial().awake()
                 } else {
                     Spot::new("movie/back")
                 },
                 cx,
-                |view, _: &ClickEvent, window, cx| view.back(window, cx),
+                |view, _: &ClickEvent, window, cx| {
+                    if !view.arrow_deaf(cx) {
+                        view.back(window, cx);
+                    }
+                },
             )
             .into_any_element(),
-            play: input::clickable(
-                primary_button(
-                    "movie-play",
-                    if self.resume.is_some() {
-                        "Continuar"
-                    } else {
-                        "Reproducir"
-                    },
-                ),
-                Spot::new(sources::TRIGGER).initial(),
-                cx,
-                |view, _, _, cx| view.open_sources(cx),
-            )
-            .into_any_element(),
+            play,
+            badges,
+            note: self.wait_note(cx),
+            exit: self.wait_exit(cx),
+            curtain,
+            television,
             add: add_button.map(IntoElement::into_any_element),
             download: matches!(self.watch, Watch::Movie(_)).then(|| {
                 let done = download::in_app(self.watch.title(), cx);
@@ -2226,18 +2399,22 @@ impl Render for MovieView {
                 } else {
                     (icon::DOWNLOAD, "Descargar")
                 };
-                input::clickable(
-                    round_icon_button("movie-download", glyph, name, download::TRIGGER),
-                    Spot::new(download::TRIGGER),
-                    cx,
-                    move |view, _, _, cx| {
-                        if done {
-                            cx.emit(OpenDownloads);
-                        } else {
-                            view.open_download(cx);
-                        }
-                    },
-                )
+                // Sin propuesta aún no hay qué descargar (CA-175.2), ni sin fuentes.
+                let off = off_download && !done;
+                let button = if television {
+                    glass_icon_button("movie-download", glyph, name)
+                } else {
+                    sheet_glass("movie-download", glyph, name)
+                }
+                .when(off, |button| button.opacity(0.4));
+                let (button, spot) = download::on_sheet(button, download::TRIGGER, television);
+                input::clickable(button, spot, cx, move |view, _, _, cx| {
+                    if done {
+                        cx.emit(OpenDownloads);
+                    } else if !off {
+                        view.open_download(cx);
+                    }
+                })
                 .into_any_element()
             }),
             resume: (self.resume).and_then(|at| continue_row::resume(at, self.resume_total)),
@@ -2249,7 +2426,11 @@ impl Render for MovieView {
             controls,
             window,
             cx,
-            |_, title, _, cx| cx.emit(OpenTitle(title)),
+            |view, title, _, cx| {
+                // Otra ficha encima: se sale de esta (CA-175.1).
+                view.stop_search();
+                cx.emit(OpenTitle(title));
+            },
         );
         div()
             .size_full()

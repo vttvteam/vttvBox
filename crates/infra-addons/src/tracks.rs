@@ -1,13 +1,14 @@
 //! Pistas de un enlace directo (HU-165, AD-220): lee por partes las cabeceras de un MKV o un MP4, o
 //! los audios que declara una lista HLS. La dirección puede llevar credenciales: no sale en errores.
 
-use super::{EnvError, HLS_START, client, retry_within, send, whole_size};
+use super::{EnvError, HLS_START, TIMED_OUT, client, retry_within, send, whole_size};
 use application::{TrackInfo, Tracks};
 use reqwest::StatusCode;
 use reqwest::blocking::Response;
 use reqwest::header::{CONTENT_RANGE, RANGE, USER_AGENT};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use url::Url;
 
@@ -20,7 +21,29 @@ const MAX_TRACKS: usize = 64;
 
 /// Las pistas del vídeo de `url`.
 pub(crate) fn read(url: Url, wait: Duration, cancelled: &AtomicBool) -> Result<Tracks, EnvError> {
-    let mut ranges = Ranges {
+    let mut ranges = ranges(url, wait, cancelled);
+    let response = ranges.request(0)?;
+    from(ranges, Vec::new(), response)
+}
+
+/// Las pistas con la respuesta que ya trajo el principio, `head`, sin pedirlo otra vez (AD-243).
+pub(crate) fn resume(
+    url: Url,
+    head: Vec<u8>,
+    response: Response,
+    wait: Duration,
+    cancelled: &AtomicBool,
+) -> Result<Tracks, EnvError> {
+    if cancelled.load(Ordering::SeqCst) {
+        return Err(EnvError::Other("lectura cancelada".into()));
+    }
+    let mut ranges = ranges(url, wait, cancelled);
+    ranges.left -= 1;
+    from(ranges, head, response)
+}
+
+fn ranges(url: Url, wait: Duration, cancelled: &AtomicBool) -> Ranges<'_> {
+    Ranges {
         url,
         size: 0,
         at: 0,
@@ -29,14 +52,17 @@ pub(crate) fn read(url: Url, wait: Duration, cancelled: &AtomicBool) -> Result<T
         left: MAX_BLOCKS,
         deadline: Instant::now() + wait,
         cancelled,
-    };
-    let response = ranges.request(0)?;
+    }
+}
+
+/// Lee las pistas a partir de la respuesta del principio del archivo, del que `head` ya se leyó.
+fn from(mut ranges: Ranges<'_>, head: Vec<u8>, response: Response) -> Result<Tracks, EnvError> {
     let partial = response.status() == StatusCode::PARTIAL_CONTENT;
     let size =
         (response.headers().get(CONTENT_RANGE)).and_then(|range| whole_size(range.to_str().ok()?));
     // Lo que sigue va directo al servidor final, sin repetir las redirecciones.
     ranges.url = response.url().clone();
-    ranges.block = body(response)?;
+    ranges.block = within(ranges.deadline, move || body(head, response))?;
     if ranges.block.starts_with(HLS_START) {
         return playlist(&String::from_utf8_lossy(&ranges.block))
             .ok_or_else(|| EnvError::Other("la lista no declara sus audios".into()));
@@ -51,10 +77,28 @@ pub(crate) fn read(url: Url, wait: Duration, cancelled: &AtomicBool) -> Result<T
         .map_err(|_| EnvError::Other("no se pudieron leer las pistas".into()))
 }
 
-/// El cuerpo de una respuesta, sin pasar de `BLOCK` aunque el servidor mande el archivo entero.
-fn body(response: Response) -> Result<Vec<u8>, EnvError> {
-    let mut data = Vec::new();
-    (response.take(BLOCK).read_to_end(&mut data))
+/// Lo que dé `read` antes de `deadline`. La respuesta reutilizada trae el plazo de la primera
+/// petición, más largo que el de las pistas (CA-183.3), y una lectura parada no se interrumpe: va
+/// en otro hilo, que acaba solo al vencer aquel.
+fn within(
+    deadline: Instant,
+    read: impl FnOnce() -> Result<Vec<u8>, EnvError> + Send + 'static,
+) -> Result<Vec<u8>, EnvError> {
+    let (send, receive) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("tracks-head".into())
+        .spawn(move || send.send(read()))
+        .map_err(|_| EnvError::Other("no se pudieron leer las pistas".into()))?;
+    receive
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .map_err(|_| EnvError::Fetch(TIMED_OUT.into()))?
+}
+
+/// `data` y lo que queda del cuerpo de una respuesta, sin pasar de `BLOCK` aunque el servidor
+/// mande el archivo entero.
+fn body(mut data: Vec<u8>, response: Response) -> Result<Vec<u8>, EnvError> {
+    let left = BLOCK.saturating_sub(data.len() as u64);
+    (response.take(left).read_to_end(&mut data))
         .map_err(|_| EnvError::Fetch("se interrumpió la lectura de la respuesta".into()))?;
     Ok(data)
 }
@@ -110,7 +154,7 @@ impl Read for Ranges<'_> {
             if response.status() != StatusCode::PARTIAL_CONTENT {
                 return Err(io::Error::other("sin lectura por partes"));
             }
-            self.block = body(response).map_err(|_| io::Error::other("sin datos"))?;
+            self.block = body(Vec::new(), response).map_err(|_| io::Error::other("sin datos"))?;
             self.start = self.at;
         }
         let from = usize::try_from(self.at - self.start).map_err(io::Error::other)?;

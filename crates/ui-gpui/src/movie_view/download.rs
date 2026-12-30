@@ -3,11 +3,11 @@
 
 use super::checks::LinkKey;
 use super::{MovieView, Step as Next, Switch, Watch};
-use crate::input::{self, Spot, actions::GoBack};
+use crate::input::{self, Dir, Spot, actions::GoBack};
 use crate::screens::library::ActiveLibrary;
-use crate::screens::sources::{StreamsState, video_size};
+use crate::screens::sources::{self, StreamsState, video_size};
 use crate::theme;
-use crate::widgets::button::{button, icon_button, plain_button};
+use crate::widgets::button::{button, icon_button, plain_button, tall};
 use crate::widgets::collection_name::{card, scrim};
 use crate::widgets::icon;
 use application::{
@@ -16,8 +16,8 @@ use application::{
 };
 use domain::{Episode, Stream, StreamSource, Title};
 use gpui::{
-    AnyElement, App, Context, Div, FontWeight, Global, Image, PathPromptOptions, Window, div,
-    prelude::*,
+    AnyElement, App, Context, Div, FontWeight, Global, Image, PathPromptOptions, Stateful, Window,
+    div, prelude::*,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -48,6 +48,21 @@ pub(super) fn in_app(title: &Title, cx: &App) -> bool {
             done && (of.title.kind, of.title.id) == (title.kind, title.id)
         })
     })
+}
+
+/// El «Descargar» de una ficha. En Televisión crece y sigue a «Otra versión» (CA-178.2).
+pub(crate) fn on_sheet(
+    button: Stateful<Div>,
+    key: &'static str,
+    television: bool,
+) -> (Stateful<Div>, Spot) {
+    let button = button.debug_selector(|| "sheet-download".into());
+    let spot = Spot::new(key);
+    if television {
+        (tall(button), spot.toward(Dir::Right, sources::TRIGGER))
+    } else {
+        (button, spot)
+    }
 }
 
 /// Tarjeta de los diálogos de descarga: título con su X, texto, avisos y botones.
@@ -151,6 +166,7 @@ impl MovieView {
         cx: &mut Context<Self>,
     ) {
         if self.download.is_none() {
+            self.chose(stream, cx);
             return self.play(stream, window, cx);
         }
         self.waiting = None;

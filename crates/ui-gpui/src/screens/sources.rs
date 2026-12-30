@@ -8,20 +8,22 @@ use crate::input::{self, Spot, nav::Dir};
 use crate::movie_view::MovieView;
 use crate::movie_view::checks::{self, Check, Checks, Link, LinkKey};
 use crate::movie_view::download::Download;
+use crate::movie_view::ficha::subtitles_mark;
 use crate::movie_view::labels::{self, Label};
 use crate::screens::mascot::{self, Mascot, Scene, mascot};
 use crate::theme;
 use crate::torrent_panel::Engine;
-use crate::widgets::button::{self, button, named};
+use crate::widgets::badge::badge;
+use crate::widgets::button::{button, named};
 use crate::widgets::icon::{self, glyph};
-use crate::widgets::side_panel::{SidePanel, fading_list};
-use crate::widgets::{language_flag, skeleton};
+use crate::widgets::language_flag;
+use crate::widgets::side_panel::{Frame, SidePanel, fading_list};
 use application::{
     Connection, HiddenGroups, ReadSource, ReadSources, SourceTab, StreamsReport, TabSources,
     language_rank, vague_spanish,
 };
 use domain::{Language, Stream, StreamSource};
-pub(crate) use filters::{ALL_LANGUAGES, Chip, Draft, Order, PROFILE, order_key, quality_key};
+pub(crate) use filters::{ALL_LANGUAGES, Draft, Order, PROFILE, order_key, quality_key};
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, Element, ElementId, FontWeight,
     GlobalElementId, InspectorElementId, LayoutId, Pixels, Point, ScrollHandle, SharedString,
@@ -45,7 +47,9 @@ pub(crate) const FILTERS: &str = "sources/tab/open";
 /// Los títulos de los grupos que se pueden ocultar.
 const GROUPS: &str = "sources/group/";
 /// Alto de una fila, en rem; van pegadas.
-const ROW: f32 = 2.75;
+const ROW: f32 = 3.;
+/// En Televisión, unos 96 px: la calidad grande y los subtítulos debajo.
+const TV_ROW: f32 = 3.25;
 const ROW_GAP: f32 = 0.;
 /// Filas pintadas de más por arriba y por abajo de lo que se ve: la flecha llega a la contigua, y
 /// absorben los textos que hay entre filas.
@@ -130,6 +134,9 @@ enum Item {
     Row(usize),
     /// Que ninguna es de los idiomas elegidos.
     NoLanguage,
+    /// La cabecera de las que siguen, por el idioma de su audio (CA-176.2); sin él, las que no
+    /// lo dicen.
+    Language(Option<Language>),
     Title(Section),
     /// El título de las que no respondieron.
     Quiet,
@@ -163,8 +170,7 @@ fn language_name(language: Language) -> &'static str {
 }
 
 /// Las filas que se ven, contadas desde `top` píxeles del principio de la lista.
-fn in_view(top: f32, height: f32, rem: f32) -> std::ops::Range<usize> {
-    let pitch = (ROW + ROW_GAP) * rem;
+fn in_view(top: f32, height: f32, pitch: f32) -> std::ops::Range<usize> {
     let top = top.max(0.);
     (top / pitch).floor() as usize..((top + height) / pitch).ceil() as usize
 }
@@ -440,7 +446,7 @@ impl StreamsState {
     /// Cambió algo de lo comprobado: las filas se vuelven a leer.
     pub(crate) fn forget(&mut self) {
         if let Self::Ready(found) = self {
-            found.table = None;
+            found.tables.clear();
         }
     }
 }
@@ -451,7 +457,8 @@ pub(crate) struct Found {
     /// Respuestas de los addons hasta ahora.
     pub(crate) report: StreamsReport,
     read: Option<ReadSources>,
-    table: Option<(TableKey, Rc<Table>)>,
+    /// Las dos últimas: cada fotograma pide la de la lista y la de la propuesta.
+    tables: Vec<(TableKey, Rc<Table>)>,
     /// La fuente propuesta al descargar y los filtros con que se eligió: no cambia al llegar
     /// otras respuestas (CA-160.6).
     kept: Option<(Filters, RowId)>,
@@ -465,7 +472,7 @@ impl From<StreamsReport> for Box<Found> {
         Self::new(Found {
             report,
             read: None,
-            table: None,
+            tables: Vec::new(),
             kept: None,
         })
     }
@@ -504,6 +511,9 @@ pub(crate) struct TableKey {
     pub order: Order,
     /// Falta algún addon por responder.
     pub searching: bool,
+    /// Los addons que respondieron con el panel ya abierto, en ese orden: sus fuentes van al final
+    /// de su grupo (CA-176.4).
+    pub late: Vec<usize>,
 }
 
 /// La huella de una fuente ya usada y de dónde viene (HU-75).
@@ -579,6 +589,17 @@ struct Tested {
 }
 
 impl Table {
+    /// Si la propuesta `id` es del primer nivel preferido (CA-181.1): la recordada o una del
+    /// primer idioma elegido. Con una usada antes que aún puede llegar, las demás esperan.
+    pub(crate) fn first_level(&self, id: RowId, key: &TableKey) -> bool {
+        let at = self.rows.iter().position(|source| source.id == id);
+        at.filter(|&at| at < self.top).is_some_and(|at| {
+            let source = &self.rows[at];
+            source.last.is_some()
+                || (source.first && !matches!(key.last, Some(Remembered::Last(_))))
+        })
+    }
+
     fn count(&self, language: Option<Language>) -> usize {
         match language {
             None => self.total,
@@ -597,6 +618,14 @@ impl Table {
             .collect()
     }
 
+    /// Si hay fuentes y los filtros no dejan ver ninguna (CA-156.7).
+    pub(crate) fn filtered_out(&self, qualities: &[u16], tab: &SourceTab, searching: bool) -> bool {
+        let chosen = !qualities.is_empty() || !tab.languages().is_empty();
+        // Con un grupo oculto siguen los títulos (CA-168.4).
+        let empty = self.rows.is_empty() && self.sections.is_empty();
+        chosen && !searching && self.total > 0 && empty
+    }
+
     /// Si, ya con todas las respuestas, ninguna fuente trae los idiomas elegidos (CA-66.4).
     pub(crate) fn none_in(&self, tab: &SourceTab, searching: bool) -> bool {
         !tab.languages().is_empty() && !searching && self.shown == 0 && self.total > 0
@@ -605,7 +634,18 @@ impl Table {
     /// Los hijos de la lista, en su orden: de aquí salen la posición de cada fila, lo que puede
     /// tener el foco y lo que se pinta.
     fn items(&self, notice: bool) -> Vec<Item> {
-        let mut items: Vec<Item> = (0..self.top).map(Item::Row).collect();
+        let mut items = Vec::new();
+        // Sin ningún idioma que decir no hay grupos.
+        let named = (self.rows.iter().take(self.top)).any(|source| source.spoken().is_some());
+        let mut group = None;
+        for (i, source) in self.rows.iter().enumerate().take(self.top) {
+            let spoken = source.spoken();
+            if named && group != Some(spoken) {
+                group = Some(spoken);
+                items.push(Item::Language(spoken));
+            }
+            items.push(Item::Row(i));
+        }
         items.extend(notice.then_some(Item::NoLanguage));
         let mut next = self.top;
         for &section in &self.sections {
@@ -625,7 +665,7 @@ impl Table {
         match item {
             Item::Row(i) => Some(row_key(self.rows[i].id)),
             Item::Title(section) => Some(section.group.key().to_owned()),
-            Item::NoLanguage | Item::Quiet => None,
+            Item::NoLanguage | Item::Language(_) | Item::Quiet => None,
         }
     }
 
@@ -635,7 +675,7 @@ impl Table {
     }
 
     /// La forma de la lista, para saber qué cambió desde el último pintado.
-    pub(crate) fn shape(&self, notice: bool) -> Shape {
+    pub(crate) fn shape(&self, notice: bool, marked: Option<RowId>) -> Shape {
         let items = self.items(notice);
         let slots = (items.iter().enumerate())
             .filter_map(|(at, item)| matches!(item, Item::Row(_)).then_some(at))
@@ -647,7 +687,7 @@ impl Table {
                 .collect(),
             notice,
             failed: self.failed(),
-            lead: self.lead.map(|(_, id)| id),
+            lead: marked.or(self.lead.map(|(_, id)| id)),
         }
     }
 }
@@ -655,16 +695,14 @@ impl Table {
 impl Found {
     /// Da el informe para añadir respuestas y olvida lo calculado con el anterior.
     pub(crate) fn edit(&mut self) -> &mut StreamsReport {
-        self.table = None;
+        self.tables.clear();
         self.read = None;
         &mut self.report
     }
 
     /// Filas que hay que mostrar para `key`, que se calculan solo si cambió algo.
     pub(crate) fn table(&mut self, key: TableKey, checks: &Checks) -> Rc<Table> {
-        if let Some((of, table)) = &self.table
-            && *of == key
-        {
+        if let Some((_, table)) = self.tables.iter().find(|(of, _)| *of == key) {
             return table.clone();
         }
         let read = &*self.read.get_or_insert_with(|| self.report.read());
@@ -717,7 +755,10 @@ impl Found {
                     ),
                 };
                 let still = key.by_speed && link.is_none() && !waiting(source);
-                (rank(source), still, speed, key.order.rank(source))
+                let arrival = (key.late.iter())
+                    .position(|&addon| addon == source.id.0)
+                    .map_or(0, |at| at + 1);
+                (rank(source), arrival, still, speed, key.order.rank(source))
             });
         }
         let failed = |source: &ReadSource| checks.link(&source.stream).is_some_and(Link::failed);
@@ -776,6 +817,11 @@ impl Found {
             .collect();
         let top = rows.shown.len();
         let quiet_from = top + rows.vague.len() + rows.unknown.len();
+        let wanted = match key.priority.is_empty() {
+            true => key.tab.languages(),
+            false => &key.priority,
+        };
+        let wanted = &wanted[..wanted.len().min(1)];
         let mut sources: Vec<Source> = rows
             .shown
             .into_iter()
@@ -786,6 +832,7 @@ impl Found {
                 link: checks.link(&source.stream),
                 waiting: waiting(source),
                 fastest: fastest.is_some() && checks.link(&source.stream) == fastest,
+                first: language_rank(wanted, &source.languages(known(&source.stream))) == 0,
                 preferred: language_rank(&key.priority, &source.languages(known(&source.stream)))
                     != usize::MAX,
                 // Lo ya probado no se comprueba aparte.
@@ -832,6 +879,15 @@ impl Found {
             sources.insert(start, source);
             (title, id)
         });
+        // Juntas las de cada idioma, en el orden en que aparece el primero.
+        let mut seen = Vec::new();
+        sources[..top].sort_by_cached_key(|source| {
+            let spoken = source.spoken();
+            seen.iter().position(|&of| of == spoken).unwrap_or_else(|| {
+                seen.push(spoken);
+                seen.len() - 1
+            })
+        });
         let table = Rc::new(Table {
             lead,
             present,
@@ -846,7 +902,8 @@ impl Found {
             tested,
             rows: sources,
         });
-        self.table = Some((key, table.clone()));
+        self.tables.truncate(1);
+        self.tables.insert(0, (key, table.clone()));
         table
     }
 
@@ -1036,13 +1093,18 @@ fn featured(
         return None;
     }
     let direct = |source: &Source| matches!(source.stream.source, StreamSource::Url(_));
-    let answered = |source: &Source| matches!(source.link, Some(Link::Alive(_)));
+    // Mientras se leen las pistas que deciden su idioma, un enlace directo aún no se propone
+    // (CA-183.2).
+    let link_of = |source: &Source| match source.link {
+        Some(Link::Alive(_)) if source.checking && direct(source) => {
+            Some(Link::Testing { again: false })
+        }
+        link => link,
+    };
+    let answered = |source: &Source| matches!(link_of(source), Some(Link::Alive(_)));
     // Hasta que responda un enlace directo de los que se comprueban, sigue la espera: así la
     // propuesta no cambia bajo el puntero.
-    let mut links = listed
-        .iter()
-        .filter(|source| direct(source))
-        .map(|source| source.link);
+    let mut links = listed.iter().filter(|source| direct(source)).map(&link_of);
     let pending = links
         .clone()
         .any(|link| matches!(link, Some(Link::Testing { .. })));
@@ -1054,7 +1116,7 @@ fn featured(
     let works = |source: &Source| {
         let answered = answered(source);
         source.seeders != Some(0)
-            && !source.link.is_some_and(Link::failed)
+            && !link_of(source).is_some_and(Link::failed)
             && (answered || !checking || !direct(source))
     };
     // Terminadas las pruebas, una que respondió va antes que una sin probar. Cada grupo ya va por
@@ -1120,6 +1182,8 @@ pub(crate) struct Source {
     link: Option<Link>,
     /// Es la que antes respondió.
     pub(crate) fastest: bool,
+    /// Es del primer idioma elegido; sin ninguno, todas lo son.
+    first: bool,
     /// Es de alguno de los idiomas preferidos; sin ninguno, todas lo son. Se decide con lo que
     /// dicen todos los addons que la dan.
     preferred: bool,
@@ -1129,8 +1193,8 @@ pub(crate) struct Source {
     vague: bool,
     /// Los códigos de los subtítulos.
     codes: Option<String>,
-    /// El audio y los subtítulos con sus nombres enteros, para el pie.
-    in_full: (Option<String>, Option<String>),
+    /// El primer subtítulo, para la insignia de la ficha.
+    subbed: Option<Subbed>,
 }
 
 impl Source {
@@ -1164,8 +1228,8 @@ impl Source {
             let external = (!stream.subtitles.is_empty()).then(|| languages(stream));
             Shown {
                 heard: None,
-                codes: external.clone(),
-                in_full: (None, external),
+                subbed: external.is_some().then_some(Subbed::With(None)),
+                codes: external,
             }
         };
         let subtitles = subtitles.or_else(|| {
@@ -1195,12 +1259,28 @@ impl Source {
             last: None,
             link: None,
             fastest: false,
+            first: false,
             preferred: false,
             vague: matches!(shown.heard, Some((Some(Language::Spanish), _))),
             heard: shown.heard,
+            subbed: shown.subbed,
             codes: shown.codes,
-            in_full: shown.in_full,
             stream: stream.clone(),
+        }
+    }
+
+    /// El idioma de su grupo en la lista; sin él no lleva cabecera.
+    fn spoken(&self) -> Option<Language> {
+        (self.heard.as_ref()).map(|(language, _)| language.unwrap_or(Language::OTHER))
+    }
+
+    /// Lo que la ficha dice de ella antes de reproducirla.
+    pub(crate) fn badges(&self) -> Badges {
+        Badges {
+            quality: self.resolution.clone(),
+            audio: (self.heard.clone())
+                .map(|(language, name)| (language.unwrap_or(Language::OTHER), name)),
+            subtitles: self.subbed,
         }
     }
 
@@ -1244,6 +1324,26 @@ impl Source {
     }
 }
 
+/// Los datos de las insignias de la ficha (HU-175).
+#[derive(Clone)]
+pub(crate) struct Badges {
+    /// La resolución, como «1080p».
+    pub(crate) quality: Option<String>,
+    /// El idioma del audio y su nombre corto.
+    pub(crate) audio: Option<(Language, String)>,
+    /// `None` si no se sabe de ninguno.
+    pub(crate) subtitles: Option<Subbed>,
+}
+
+/// Lo que se sabe de los subtítulos.
+#[derive(Clone, Copy)]
+pub(crate) enum Subbed {
+    /// Se miró el archivo y no trae.
+    Without,
+    /// Trae, con su primer idioma si se sabe.
+    With(Option<Language>),
+}
+
 /// Lo que se dice de un español sin precisar.
 const EITHER_SPANISH: &str = "Puede ser latino o castellano";
 
@@ -1266,7 +1366,7 @@ fn wanted(found: &[Language], key: &TableKey) -> Option<Language> {
 struct Shown {
     heard: Option<(Option<Language>, String)>,
     codes: Option<String>,
-    in_full: (Option<String>, Option<String>),
+    subbed: Option<Subbed>,
 }
 
 impl Shown {
@@ -1288,10 +1388,6 @@ impl Shown {
             }
             None => (!found.is_empty()).then(|| (None, "Otro".to_owned())),
         };
-        let spoken = |languages: &[Language]| {
-            let names: Vec<_> = languages.iter().map(|&of| labels::spoken(of)).collect();
-            names.join(", ")
-        };
         let video = checked.and_then(|found| found.subtitles.as_deref());
         let subtitles = labels::subtitle_languages(video, source, key.subtitles);
         // Se miró el archivo y no trae ninguno completo; sin mirarlo no se dice (CA-159.3).
@@ -1300,20 +1396,14 @@ impl Shown {
             Some(found) => Some(codes(found)),
             None => none.then(|| NO_SUBTITLES.to_owned()),
         };
-        let subtitles = subtitles.map(|found| {
-            if found.is_empty() {
-                "sin indicar el idioma".to_owned()
-            } else {
-                spoken(&found)
-            }
-        });
+        let subbed = match &subtitles {
+            Some(found) => Some(Subbed::With(found.first().copied())),
+            None => none.then_some(Subbed::Without),
+        };
         Self {
             heard,
             codes,
-            in_full: (
-                (!audio.is_empty()).then(|| spoken(&audio)),
-                subtitles.or_else(|| none.then(|| "ninguno en el archivo".to_owned())),
-            ),
+            subbed,
         }
     }
 }
@@ -1370,8 +1460,6 @@ pub(crate) struct Panel<'a> {
     pub window_height: f32,
     /// Idiomas elegidos.
     pub tab: SourceTab,
-    /// Los idiomas son los del perfil.
-    pub follows: bool,
     /// El perfil tiene idiomas que usar.
     pub profile: bool,
     /// Los grupos ocultos.
@@ -1406,10 +1494,17 @@ pub(crate) struct Panel<'a> {
     pub answered: Option<(usize, usize)>,
     /// Las calidades elegidas.
     pub qualities: Vec<u16>,
-    /// El orden elegido.
-    pub order: Order,
     /// La mascota del panel sin fuentes.
     pub mascot: &'a Rc<RefCell<Option<Mascot>>>,
+    /// La fila de la fuente que la ficha enseña, que lleva la marca (CA-176.2).
+    pub marked: Option<RowId>,
+    /// Ancho del panel (rem).
+    pub width: f32,
+    /// Las filas de Televisión: calidad arriba y subtítulos debajo.
+    pub television: bool,
+    /// Pueden llegar o reordenarse filas: la tarjeta va en su alto máximo, con la lista acotada
+    /// para poder mantener en su sitio la que se mira.
+    pub tall: bool,
 }
 
 impl Panel<'_> {
@@ -1421,17 +1516,23 @@ impl Panel<'_> {
             } else {
                 ("Filtros y orden", self.filter_panel(draft, cx))
             };
-            let note = self.progress();
+            let mut content = vec![body];
+            content.extend((!draft.all_languages).then(|| self.totals().into_any_element()));
+            let frame = self.frame(true);
             return SidePanel {
                 dialog: DIALOG,
                 subject: self.title,
                 title,
                 close_key: "sources/close",
-                note,
+                note: None,
+                below: false,
                 inset: true,
                 back: true,
+                width: self.width,
+                frame,
+                tools: None,
             }
-            .render(vec![body], |view, cx| view.dismiss_sources(cx), cx);
+            .render(content, |view, cx| view.dismiss_sources(cx), cx);
         }
         let rows = self.table.found > 0;
         // Con fuentes o a la espera de ellas el panel no cambia de partes: movería las filas.
@@ -1445,7 +1546,8 @@ impl Panel<'_> {
         let note = if starting && fixed && !self.engine_line() {
             Some(SharedString::from(STARTING))
         } else {
-            self.progress()
+            // Las pruebas se leen en «Filtros y orden» (CA-179.5).
+            self.progress().filter(|_| self.searching)
         };
         let mut content = Vec::new();
         content.extend(self.error.map(|error| error_box(error).into_any_element()));
@@ -1454,12 +1556,10 @@ impl Panel<'_> {
                 content.push(self.failure(message, *retryable, cx));
             }
             StreamsState::Loading => {
-                content.push(self.filter_bar(cx).into_any_element());
                 content.push(self.placeholder_list());
             }
             StreamsState::Ready(found) if !fixed => content.push(self.nothing(&found.report, cx)),
             StreamsState::Ready(found) => {
-                content.push(self.filter_bar(cx).into_any_element());
                 content.extend(self.engine_notice(cx).map(IntoElement::into_any_element));
                 content.extend(
                     (self.download).map(|download| self.sizes(download, cx).into_any_element()),
@@ -1469,7 +1569,7 @@ impl Panel<'_> {
                     connection_line(&found.report, self.searching)
                         .map(|line| secondary().child(line).into_any_element()),
                 );
-                let hidden = self.filtered_out();
+                let hidden = (self.table).filtered_out(&self.qualities, &self.tab, self.searching);
                 if hidden {
                     content.push(self.nothing_matches(cx));
                 } else {
@@ -1477,54 +1577,82 @@ impl Panel<'_> {
                 }
             }
         }
-        if fixed {
-            content.push(self.detail(cx).into_any_element());
-        }
+        // Solo una lista deja que la tarjeta se ajuste a lo que mide.
+        let listed = fixed && self.table.found > 0 && !self.nothing_visible();
+        let shown = self.table.rows.len();
+        let noun = if shown == 1 { "fuente" } else { "fuentes" };
+        let subject = match shown {
+            0 => self.title.clone(),
+            shown => format!("{} · {shown} {noun}", self.title),
+        };
+        let frame = self.frame(!listed || self.tall);
+        let body = div().min_h_0().flex().flex_col().gap_2();
+        let body = match frame {
+            Frame::Card { .. } => body.flex_auto(),
+            _ => body.flex_1(),
+        };
+        let tools = fixed.then(|| self.filters_button(cx).into_any_element());
         SidePanel {
+            frame,
+            tools,
             dialog: DIALOG,
-            subject: self.title,
+            subject,
             title: if self.download.is_some() {
                 "Descargar"
             } else {
-                "Elegir fuente"
+                "Otra versión"
             },
             close_key: "sources/close",
             note,
+            below: true,
             inset: true,
             back: false,
+            width: self.width,
         }
         .render(
-            vec![
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .children(content)
-                    .into_any_element(),
-            ],
+            vec![body.children(content).into_any_element()],
             |view, cx| view.dismiss_sources(cx),
             cx,
         )
     }
 
-    /// Si hay fuentes y los filtros no dejan ver ninguna (CA-156.7).
-    fn filtered_out(&self) -> bool {
-        let chosen = !self.qualities.is_empty() || !self.tab.languages().is_empty();
-        // Con un grupo oculto siguen los títulos (CA-168.4).
-        let empty = self.table.rows.is_empty() && self.table.sections.is_empty();
-        chosen && !self.searching && self.table.total > 0 && empty
+    /// Tarjeta en Escritorio y panel lateral en Televisión (AD-239).
+    fn frame(&self, tall: bool) -> Frame {
+        if self.television {
+            Frame::Television
+        } else {
+            Frame::Card { tall }
+        }
     }
 
-    /// La columna antes de la respuesta: las semillas al ordenar por ellas y, con el motor
-    /// apagado, el tipo.
-    fn kind_title(&self) -> Option<&'static str> {
-        if self.order.by_seeds() {
-            Some("Semillas")
-        } else {
-            (self.engine != Engine::On).then_some("Tipo")
-        }
+    /// Los filtros no dejan ninguna fila.
+    fn nothing_visible(&self) -> bool {
+        (self.table).filtered_out(&self.qualities, &self.tab, self.searching)
+    }
+
+    /// Cuántas fuentes quedan y cómo van las pruebas, bajo los filtros (CA-179.5).
+    fn totals(&self) -> Div {
+        let total = self.table.total;
+        let noun = if total == 1 { "fuente" } else { "fuentes" };
+        let count = (total > 0).then(|| format!("{} de {total} {noun}", self.table.rows.len()));
+        secondary()
+            .debug_selector(|| "sources-totals".into())
+            .flex()
+            .flex_wrap()
+            .flex_shrink_0()
+            .justify_between()
+            .gap_3()
+            .px_3()
+            .children(count)
+            .children(self.progress().map(|note| {
+                div()
+                    .debug_selector(|| "sources-progress".into())
+                    .child(note)
+            }))
+    }
+
+    fn row_height(&self) -> f32 {
+        if self.television { TV_ROW } else { ROW }
     }
 
     /// Lo que dice la cabecera mientras faltan addons (CA-149.2) o pruebas (CA-158.9).
@@ -1534,21 +1662,33 @@ impl Panel<'_> {
             return Some(format!("Probando: respondieron {of} de {wanted}").into());
         }
         let (of, total) = self.answered.filter(|_| self.table.found > 0)?;
-        let noun = if total == 1 { "addon" } else { "addons" };
-        Some(format!("Buscando: {of} de {total} {noun}").into())
+        Some(searching_more(total.saturating_sub(of)).into())
+    }
+
+    /// Que aún no hay ninguna fila, sobre las de carga (CA-161.6).
+    fn loading_line(&self) -> Div {
+        let text = match self.answered {
+            Some((of, total)) => searching_more(total.saturating_sub(of)),
+            None => "Buscando fuentes".to_owned(),
+        };
+        secondary()
+            .debug_selector(|| "sources-loading".into())
+            .flex_shrink_0()
+            .px_3()
+            .py_1()
+            .child(text)
     }
 
     /// Los títulos y las filas por venir, antes de que llegue ninguna.
     fn placeholder_list(&self) -> AnyElement {
-        let kind = self.kind_title();
         div()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
             .overflow_hidden()
-            .child(look::heading(kind))
-            .child(look::ghosts(GHOSTS, kind.is_some()))
+            .child(self.loading_line())
+            .child(look::ghosts(GHOSTS, self.row_height()))
             .into_any_element()
     }
 
@@ -1670,8 +1810,70 @@ impl Panel<'_> {
         } else if input::ring_visible(cx) {
             self.focused
         } else {
-            (self.table.lead).map(|(_, lead)| self.focused.unwrap_or(lead))
+            let lead = (self.marked.or(self.table.lead.map(|(_, lead)| lead)))
+                .map(|lead| self.focused.unwrap_or(lead));
+            // En la tarjeta, además, la que está bajo el puntero muestra «Elegir» (CA-179.4).
+            self.pointed.filter(|_| !self.television).or(lead)
         }
+    }
+
+    /// La fila que enseña sus datos: solo la que se enfoca o se apunta (CA-176.5).
+    fn described(&self, cx: &mut App) -> Option<RowId> {
+        if input::ring_visible(cx) {
+            self.focused.or(self.pointed)
+        } else {
+            self.pointed.or(self.focused)
+        }
+    }
+
+    /// Tamaño, semillas, respuesta, addon y archivo, en una línea (CA-176.5).
+    fn about(&self, source: &Source) -> Div {
+        let (addon, n) = source.id;
+        let last = source.last.is_some();
+        // Por qué se propone (CA-161.4) o, sin proponerla, que es la recordada (CA-75.4).
+        let why = (self.table.lead)
+            .filter(|&(title, id)| id == source.id && title != FIRST)
+            .map(|(title, _)| title);
+        let why = source.notice(why);
+        let vague = why == Some(EITHER_SPANISH);
+        let torrent = matches!(source.stream.source, StreamSource::Torrent(_));
+        let data = [
+            (torrent && self.engine != Engine::On).then(|| "Torrent".to_owned()),
+            source.size.clone(),
+            source.seeders.map(seeds_text),
+            source
+                .response()
+                .map(|after| format!("Responde en {after}")),
+            Some(source.stream.addon.clone()),
+            Some(source.version.clone()),
+        ];
+        let data: Vec<_> = data.into_iter().flatten().collect();
+        let text = why.map(str::to_owned).into_iter().chain(data);
+        div()
+            .debug_selector(|| "sources-detail".into())
+            .flex()
+            .min_w_0()
+            .map(|line| match self.television {
+                true => line
+                    .pl(rems(1.5))
+                    .text_size(rems(0.8125))
+                    .line_height(rems(1.)),
+                false => line.text_size(rems(0.75)).line_height(rems(1.)),
+            })
+            .when(last, |line| {
+                line.child(div().debug_selector(move || format!("source-last-{addon}-{n}")))
+            })
+            .when(vague, |line| {
+                line.child(div().debug_selector(move || format!("source-vague-{addon}-{n}")))
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    // La fila no da para una segunda línea.
+                    .truncate()
+                    .child(text.collect::<Vec<_>>().join("  ·  ")),
+            )
     }
 
     /// Lo que hace elegir una fuente al descargar: en una serie falta confirmar los episodios
@@ -1777,113 +1979,6 @@ impl Panel<'_> {
             .children(again)
     }
 
-    /// El pie (CA-157.2): lo que la tabla no dice, que es el archivo, el addon y las semillas. Los
-    /// idiomas enteros y el texto del addon se alcanzan desplazando.
-    fn detail(&self, cx: &mut Context<MovieView>) -> gpui::Stateful<Div> {
-        let lines = self.current(cx).map(|source| {
-            let (audio, subtitles) = &source.in_full;
-            let audio = audio.as_deref().unwrap_or("idioma desconocido");
-            // Cada dato en su renglón, con su nombre: seguidos no se distinguían (CA-157.2).
-            let data = |label: &'static str, value: String| {
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .child(div().flex_none().w(rems(5.)).child(label))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(theme::text())
-                            .child(value),
-                    )
-            };
-            let seeds = source.seeders.map(seeds_text);
-            let (addon, n) = source.id;
-            let last = source.last.is_some();
-            // Por qué se propone (CA-161.4) o, sin proponerla, que es la recordada (CA-75.4).
-            let why = (self.table.lead)
-                .filter(|&(title, id)| id == source.id && title != FIRST)
-                .map(|(title, _)| title);
-            let why = source.notice(why);
-            let vague = why == Some(EITHER_SPANISH);
-            div()
-                .child(
-                    div()
-                        .truncate()
-                        .text_color(theme::text())
-                        .child(source.version.clone()),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .gap_4()
-                        .children(why.map(|why| {
-                            div()
-                                .when(last, |why| {
-                                    why.debug_selector(move || format!("source-last-{addon}-{n}"))
-                                })
-                                .when(vague, |why| {
-                                    why.debug_selector(move || format!("source-vague-{addon}-{n}"))
-                                })
-                                .flex_none()
-                                .child(why)
-                        }))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .child(source.stream.addon.clone()),
-                        )
-                        .children(seeds.map(|seeds| div().flex_none().child(seeds))),
-                )
-                .child(div().pt_2().flex().child(data("Audio", audio.to_owned())))
-                .children(
-                    subtitles
-                        .clone()
-                        .map(|found| div().flex().child(data("Subtítulos", found))),
-                )
-                .child(div().pt_2().child(full_text(&source.stream)))
-        });
-        // Aún sin filas, cuánto falta (CA-161.6).
-        let empty = matches!(self.state, StreamsState::Loading) || self.searching;
-        let lines = lines.or_else(|| {
-            (empty && self.table.found == 0).then(|| {
-                let text = match self.answered {
-                    Some((of, total)) => {
-                        let noun = if total == 1 { "addon" } else { "addons" };
-                        format!("Buscando fuentes, {of} de {total} {noun}")
-                    }
-                    None => "Buscando fuentes".to_owned(),
-                };
-                div()
-                    .debug_selector(|| "sources-loading".into())
-                    .text_color(theme::text())
-                    .child(text)
-            })
-        });
-        div()
-            .id("sources-detail")
-            .debug_selector(|| "sources-detail".into())
-            .flex_shrink_0()
-            .mt_auto()
-            .h(rems(look::DETAIL))
-            .overflow_y_scroll()
-            .border_t_1()
-            // Sin fuente que describir, el hueco se guarda sin la línea.
-            .border_color(if lines.is_some() {
-                theme::hover()
-            } else {
-                gpui::rgba(0)
-            })
-            .px_3()
-            .pt_2()
-            .text_size(rems(0.8125))
-            .line_height(rems(1.21875))
-            .text_color(theme::text_secondary())
-            .children(lines)
-    }
-
     fn list(&self, cx: &mut Context<MovieView>) -> AnyElement {
         let anchored: Rc<Cell<Option<LayoutId>>> = Rc::default();
         // Hueco al final para no mover la fila en listas cortas: una pantalla mientras se recoloca
@@ -1899,8 +1994,9 @@ impl Panel<'_> {
         let painted = self.painted_rows(&items);
         let lit = self.lit(cx);
         let entry = self.table.entry();
-        let proposed = (self.table.lead)
-            .map(|(_, lead)| lead)
+        let proposed = self
+            .marked
+            .or(self.table.lead.map(|(_, lead)| lead))
             .or_else(|| self.table.rows.first().map(|source| source.id));
         let shown: Vec<_> = (items.iter().enumerate())
             .map(|(slot, &item)| {
@@ -1916,18 +2012,25 @@ impl Panel<'_> {
                             let spot = (first, proposed, lit == Some(source.id));
                             self.source_row(spot, slot, source, &anchored, cx)
                         } else {
-                            div().h(rems(ROW)).flex_shrink_0().into_any_element()
+                            div()
+                                .h(rems(self.row_height()))
+                                .flex_shrink_0()
+                                .into_any_element()
                         }
                     }
                     Item::NoLanguage => none_in(&self.tab).into_any_element(),
+                    Item::Language(language) => {
+                        language_header(language, self.television).into_any_element()
+                    }
                     Item::Title(section) => self.group_title(section, slot, first, cx),
-                    Item::Quiet => look::group("No respondieron")
+                    Item::Quiet => look::group("No respondieron", self.television)
                         .debug_selector(|| "sources-quiet".into())
                         .into_any_element(),
                 }
             })
             .collect();
-        let (scroll, rem, len) = (self.scroll.clone(), self.rem, items.len());
+        let pitch = (self.row_height() + ROW_GAP) * self.rem;
+        let (scroll, len) = (self.scroll.clone(), items.len());
         // Al pintar, el foco pudo llevar la lista a otra parte: otro fotograma con esas filas.
         let watch = canvas(
             |_, _, _| {},
@@ -1937,7 +2040,7 @@ impl Panel<'_> {
                     window.request_animation_frame();
                 }
                 let height = f32::from(scroll.bounds().size.height);
-                let seen = in_view(-f32::from(scroll.offset().y), height, rem);
+                let seen = in_view(-f32::from(scroll.offset().y), height, pitch);
                 if seen.start < painted.start.min(len) || seen.end.min(len) > painted.end {
                     window.request_animation_frame();
                 }
@@ -1961,7 +2064,10 @@ impl Panel<'_> {
                 } else {
                     3
                 };
-                look::ghosts(count, self.kind_title().is_some())
+                div()
+                    .flex_shrink_0()
+                    .children(self.table.rows.is_empty().then(|| self.loading_line()))
+                    .child(look::ghosts(count, self.row_height()))
             }))
             .when(self.table.tested.hls > 0, |list| {
                 list.child(self.not_offered(cx))
@@ -1969,7 +2075,15 @@ impl Panel<'_> {
             // Siempre está, aunque mida cero: `held_room` lo busca en este sitio.
             .child(div().h(room).flex_shrink_0())
             .child(watch.absolute().size_0());
-        let list = fading_list(self.scroll, list, cx).flex_1();
+        // En la tarjeta la lista mide lo que sus filas, hasta el alto máximo.
+        let card = !self.television;
+        let fit = |of: gpui::Stateful<Div>| if card { of.flex_auto() } else { of };
+        let list = fading_list(self.scroll, fit(list), cx);
+        let list = if card {
+            list.flex_auto()
+        } else {
+            list.flex_1()
+        };
         let list = match self.anchor {
             Some(anchor) => pinned(
                 list.into_any_element(),
@@ -1980,14 +2094,17 @@ impl Panel<'_> {
             .into_any_element(),
             None => list.into_any_element(),
         };
-        let columns = !self.table.rows.is_empty() || self.searching;
-        let kind = self.kind_title();
         div()
-            .flex_1()
+            .map(|wrapper| {
+                if card {
+                    wrapper.flex_auto()
+                } else {
+                    wrapper.flex_1()
+                }
+            })
             .min_h_0()
             .flex()
             .flex_col()
-            .children(columns.then(|| look::heading(kind)))
             .child(list)
             .into_any_element()
     }
@@ -2013,6 +2130,7 @@ impl Panel<'_> {
     /// Los hijos cuyas filas se pintan enteras. Un título mide casi como una fila.
     fn painted_rows(&self, items: &[Item]) -> std::ops::Range<usize> {
         let bounds = self.scroll.bounds().size;
+        let pitch = (self.row_height() + ROW_GAP) * self.rem;
         // Antes del primer fotograma no hay medidas: caben menos que en toda la ventana.
         let height = if bounds.height > px(0.) {
             f32::from(bounds.height)
@@ -2025,10 +2143,10 @@ impl Panel<'_> {
                 _ => false,
             };
             let at = items.iter().position(row)?;
-            Some(at as f32 * (ROW + ROW_GAP) * self.rem - f32::from(anchor.y))
+            Some(at as f32 * pitch - f32::from(anchor.y))
         });
         let top = anchored.unwrap_or_else(|| -f32::from(self.scroll.offset().y));
-        let seen = in_view(top, height, self.rem);
+        let seen = in_view(top, height, pitch);
         seen.start.saturating_sub(OVERDRAW)..seen.end + OVERDRAW
     }
 
@@ -2046,11 +2164,18 @@ impl Panel<'_> {
             Group::Unknown => self.hidden.unknown,
         };
         let noun = if count == 1 { "fuente" } else { "fuentes" };
-        let title = look::fold(group.key().into(), group.name(), count, open)
-            .debug_selector(move || group.selector().into())
-            .role(gpui::accesskit::Role::Button)
-            .aria_expanded(open)
-            .aria_label(format!("{}, {count} {noun}", group.name()));
+        let title = look::fold(
+            group.key().into(),
+            group.name(),
+            count,
+            open,
+            self.row_height(),
+            self.television,
+        )
+        .debug_selector(move || group.selector().into())
+        .role(gpui::accesskit::Role::Button)
+        .aria_expanded(open)
+        .aria_label(format!("{}, {count} {noun}", group.name()));
         let mut spot = Spot::new(group.key())
             .in_dialog(DIALOG)
             .in_list(self.scroll, slot);
@@ -2091,15 +2216,24 @@ impl Panel<'_> {
             row_spot = row_spot.toward(Dir::Right, check_key(id));
         }
         let chosen = source.stream.clone();
-        let row = look::cells(
-            row(
-                source,
-                self.engine == Engine::On,
-                self.download_action(),
-                lit,
-            ),
-            self.cells(source, lit, &spot, cx),
+        let described = self.described(cx) == Some(id);
+        let row = row(
+            source,
+            self.engine == Engine::On,
+            self.download_action(),
+            lit && self.television,
+            self.row_height(),
         )
+        .when(lit && !self.television, |row| row.bg(theme::hover()))
+        .child(self.cells(source, lit, &spot, cx))
+        .children(described.then(|| {
+            let ink = if lit && self.television {
+                theme::on_ivory()
+            } else {
+                theme::text_secondary()
+            };
+            self.about(source).text_color(ink)
+        }))
         .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
             view.listing.point(id, *hovered);
             cx.notify();
@@ -2177,47 +2311,80 @@ impl Panel<'_> {
         })
     }
 
-    /// Las celdas de la fila de `source`.
+    /// Lo que se ve de la fila de `source`: calidad, subtítulos, su prueba y la marca.
     fn cells(
         &self,
         source: &Source,
         lit: bool,
         spot: &impl Fn(String) -> Spot,
         cx: &mut Context<MovieView>,
-    ) -> look::Cells {
+    ) -> Div {
         let (addon, n) = source.id;
         let engine_on = self.engine == Engine::On;
         let retry = source.retryable(engine_on);
         let check = engine_on && source.checkable && !retry;
         // Sobre el marfil, los datos van en oscuro (CA-161.2).
-        let ink = if lit {
-            theme::on_ivory()
+        let television = self.television;
+        let (ink, strong) = if lit && television {
+            (theme::on_ivory(), theme::on_ivory())
         } else {
-            theme::text_secondary()
-        };
-        let dash = || div().text_color(ink).child("—");
-        let small = |selector: String| {
-            div()
-                .debug_selector(move || selector.clone())
-                .text_sm()
-                .text_color(ink)
-        };
-        let loading = |kind: &'static str, width: f32| {
-            div()
-                .debug_selector(move || format!("source-loading-{kind}-{addon}-{n}"))
-                .child(if lit {
-                    skeleton::on_ivory(width, 0.75)
-                } else {
-                    skeleton::on_panel(width, 0.75)
-                })
+            (theme::text_secondary(), theme::text())
         };
         // Al probar un torrent se leen sus subtítulos; un enlace directo no los dice.
         let torrent = matches!(source.stream.source, StreamSource::Torrent(_));
         let reading = source.codes.is_none() && (source.checking || source.waiting && torrent);
-        let text = |value: &Option<String>, selector: String| match value {
-            Some(value) => small(selector).child(value.clone()),
-            None => dash(),
+        let none = move || format!("source-no-quality-{addon}-{n}");
+        let quality = if television {
+            div()
+                .text_lg()
+                .line_height(rems(1.25))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(match &source.resolution {
+                    Some(resolution) => div().child(SharedString::from(resolution.clone())),
+                    None => div().text_color(ink).debug_selector(none).child("—"),
+                })
+        } else {
+            div()
+                .w(rems(3.625))
+                .flex()
+                .flex_none()
+                .child(match &source.resolution {
+                    Some(resolution) => badge(SharedString::from(resolution.clone())),
+                    // Sin borde, pero en el sitio del texto de las insignias.
+                    None => badge("—")
+                        .border_color(gpui::rgba(0))
+                        .text_color(ink)
+                        .debug_selector(none),
+                })
         };
+        // Marca de que la fila dice su idioma, que está en la cabecera del grupo.
+        let quality = quality.children(
+            (source.heard.is_some())
+                .then(|| div().debug_selector(move || format!("source-audio-{addon}-{n}"))),
+        );
+        let subtitles = if reading {
+            div()
+                .child("Comprobando…")
+                .debug_selector(move || format!("source-loading-subtitles-{addon}-{n}"))
+        } else {
+            match source.subbed.filter(|_| said(source)) {
+                Some(subbed) => subtitles_mark(subbed, strong)
+                    .debug_selector(move || format!("source-subtitles-{addon}-{n}")),
+                None => div()
+                    .child("Sin comprobar")
+                    .debug_selector(move || format!("source-unchecked-{addon}-{n}")),
+            }
+        };
+        let proposal = self.marked == Some(source.id);
+        // En Televisión los subtítulos van bajo la calidad, más tenues; en la tarjeta, a su
+        // lado y en el color del texto si se conocen.
+        let known = !reading && source.subbed.is_some() && said(source);
+        let subtitles = subtitles
+            .text_sm()
+            .text_color(if known && !television { strong } else { ink })
+            .when(proposal && !television, |line| {
+                line.font_weight(FontWeight::SEMIBOLD)
+            });
         let check_button = |cx: &mut Context<MovieView>| {
             let name = if source.note == Some(check_note(&Check::Failed)) {
                 "No se pudo comprobar el idioma"
@@ -2229,56 +2396,51 @@ impl Panel<'_> {
                 self.action_button(source, icon::UNKNOWN, name, (false, ink), spot, cx)
             })
         };
+        let checked = || div().debug_selector(move || format!("source-check-{addon}-{n}"));
         let audio = match &source.heard {
-            Some((language, name)) => div()
-                .debug_selector(move || format!("source-audio-{addon}-{n}"))
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(language_flag(
-                    language.unwrap_or(Language::OTHER),
-                    if lit {
-                        theme::on_ivory()
-                    } else {
-                        theme::text()
-                    },
-                ))
-                .child(div().child(name.clone()))
-                // Una «multi audio» dice su idioma y aun así se comprueba (CA-65.3).
-                .children(check_button(cx).map(|button| {
-                    div()
-                        .when(source.note.is_some(), |cell| {
-                            cell.debug_selector(move || format!("source-check-{addon}-{n}"))
-                        })
-                        .child(button)
-                })),
-            None if source.checking => div()
-                .flex()
-                .items_center()
-                .children(check.then(|| {
-                    let spot = spot(check_key(source.id));
-                    self.action_button(
-                        source,
-                        icon::UNKNOWN,
-                        "Comprobando idioma…",
-                        (false, ink),
-                        spot,
-                        cx,
-                    )
-                }))
-                .child(small(format!("source-check-{addon}-{n}")).child("Comprobando…")),
-            None if source.note.is_some() || check => div()
-                .debug_selector(move || format!("source-check-{addon}-{n}"))
-                .map(|cell| match check_button(cx) {
+            // Una «multi audio» dice su idioma y aun así se comprueba (CA-65.3).
+            Some(_) => check_button(cx).map(|button| {
+                if source.note.is_some() {
+                    checked().child(button)
+                } else {
+                    div().child(button)
+                }
+            }),
+            None if source.checking => Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .children(check.then(|| {
+                        let spot = spot(check_key(source.id));
+                        self.action_button(
+                            source,
+                            icon::UNKNOWN,
+                            "Comprobando idioma…",
+                            (false, ink),
+                            spot,
+                            cx,
+                        )
+                    }))
+                    .child(
+                        // Si los subtítulos ya lo dicen, no se repite.
+                        checked()
+                            .text_sm()
+                            .text_color(ink)
+                            .children((!reading).then_some("Comprobando…")),
+                    ),
+            ),
+            None if source.note.is_some() || check => {
+                Some(checked().map(|cell| match check_button(cx) {
                     Some(button) => cell.child(button),
                     None => cell.child(look::unknown(ink)),
-                }),
-            None => div().child(look::unknown(ink)),
+                }))
+            }
+            None => None,
         };
         let response = if retry {
             let spot = spot(check_key(source.id));
             let note = div().debug_selector(move || format!("source-link-{addon}-{n}"));
-            note.child(self.action_button(
+            Some(note.child(self.action_button(
                 source,
                 icon::ROTATE_CW,
                 "Probar de nuevo",
@@ -2286,113 +2448,81 @@ impl Panel<'_> {
                 (true, theme::text_secondary()),
                 spot,
                 cx,
-            ))
+            )))
         } else {
             match source.link {
-                _ if source.waiting => loading("response", 1.875),
-                Some(_) => text(&source.response(), format!("source-link-{addon}-{n}")),
-                // Sin probar queda vacío: un «—» junto a los bloques de carga parecía un
-                // resultado (CA-158.8).
-                None => div().debug_selector(move || format!("source-untested-{addon}-{n}")),
+                _ if source.waiting => None,
+                // El tiempo se lee en la línea de datos; aquí solo queda su sitio.
+                Some(_) => Some(div().debug_selector(move || format!("source-link-{addon}-{n}"))),
+                None => Some(div().debug_selector(move || format!("source-untested-{addon}-{n}"))),
             }
         };
-        let kind = self.kind_title().map(|_| {
-            if !self.order.by_seeds() {
-                return div().children((torrent && !engine_on).then(|| {
-                    small(format!("source-torrent-{addon}-{n}"))
-                        .text_color(if lit { ink } else { theme::warning() })
-                        .child("Torrent")
-                }));
-            }
-            let selector = format!("source-column-seeds-{addon}-{n}");
-            if !torrent {
-                return small(selector).child("Directo");
-            }
-            text(&source.seeders.map(|count| count.to_string()), selector)
-        });
-        // El triángulo, relleno, pesa más: va más pequeño.
-        let (mark, side) = if self.download.is_some() {
-            (icon::DOWNLOAD, 1.)
-        } else {
-            (button::PLAY, 0.75)
+        // La marca de la propuesta y lo que hace elegir la fila señalada (CA-179.4). En
+        // Televisión van a la izquierda; en la tarjeta, a la derecha.
+        let check_mark = move || {
+            glyph(icon::CHECK, strong)
+                .size_4()
+                .debug_selector(move || format!("source-proposal-{addon}-{n}"))
         };
-        look::Cells {
-            mark: lit.then(|| {
-                glyph(mark, theme::on_ivory())
-                    .size(rems(side))
-                    .debug_selector(|| "sources-lit".into())
-            }),
-            quality: div()
-                .font_weight(FontWeight::SEMIBOLD)
-                .map(|cell| match &source.resolution {
-                    Some(resolution) => cell.child(resolution.clone()),
-                    None => cell.child(dash()),
-                }),
-            audio,
-            subtitles: if reading {
-                loading("subtitles", 2.125)
-            } else if source.codes.is_none() && source.link.is_none() {
-                div()
+        let downloading = self.download.is_some();
+        let left = television.then(|| {
+            let mark = if proposal {
+                Some(check_mark())
             } else {
-                text(&source.codes, format!("source-subtitles-{addon}-{n}"))
-            },
-            size: text(&source.size, format!("source-size-{addon}-{n}")),
-            kind,
-            response,
-        }
+                (lit && downloading).then(|| glyph(icon::DOWNLOAD, strong).size_4())
+            };
+            div()
+                .w(rems(1.))
+                .flex()
+                .flex_none()
+                .justify_center()
+                .when(lit, |of| of.debug_selector(|| "sources-lit".into()))
+                .children(mark)
+        });
+        let choose = self.download_action().unwrap_or("Elegir");
+        let right = (!television).then(|| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_end()
+                .gap_3()
+                // Sitio fijo: al salir «Elegir» no se corre el botón que se iba a pulsar.
+                .w(rems(if self.batch { 7.5 } else { 5. }))
+                .children(lit.then(|| {
+                    div()
+                        .debug_selector(|| "sources-lit".into())
+                        .text_size(rems(0.8125))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(choose)
+                }))
+                .children(proposal.then(check_mark))
+        });
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            // Con los datos debajo cabe en el mismo alto: la fila no crece ni empuja a las demás.
+            .h(rems(if television { 2.25 } else { 1.5 }))
+            .children(left)
+            .map(|cells| {
+                let middle = div().flex_1().min_w_0().flex();
+                if television {
+                    let subtitles = subtitles.line_height(rems(1.));
+                    cells.child(middle.flex_col().child(quality).child(subtitles))
+                } else {
+                    cells.child(quality).child(middle.child(subtitles))
+                }
+            })
+            .children(audio)
+            .children(response)
+            .children(right)
     }
 
     /// Por qué no se pudo preguntar a los addons y qué lo resuelve (HU-151).
     fn failure(&self, message: &str, retryable: bool, cx: &mut Context<MovieView>) -> AnyElement {
-        use crate::messages;
-        // La clave se resuelve en Catálogo; lo demás, reintentando o, si no sirve, cerrando.
-        let (selector, scene, title, text) = match message {
-            messages::NO_KEY => (
-                "sources-no-key",
-                Scene::Waiting,
-                "Falta la clave de TMDB",
-                "Se usa para buscar las fuentes de este título.",
-            ),
-            messages::TMDB => (
-                "sources-rejected",
-                Scene::Refused,
-                "TMDB rechazó la clave",
-                "Cámbiala para buscar las fuentes.",
-            ),
-            messages::VAULT => (
-                "sources-vault",
-                Scene::Refused,
-                "No se pudo leer tu clave de TMDB",
-                "Vuelve a escribirla en Catálogo.",
-            ),
-            messages::OFFLINE => (
-                "sources-offline",
-                Scene::Asleep,
-                "Sin conexión",
-                "Revisa tu conexión y vuelve a intentarlo.",
-            ),
-            messages::NO_IMDB => (
-                "sources-unrecognized",
-                Scene::Refused,
-                "Título no reconocido",
-                "Los addons no pueden buscarlo.\nPrueba con otro.",
-            ),
-            messages::SOURCES => (
-                "sources-failed",
-                Scene::Asleep,
-                "No se pudieron cargar las fuentes",
-                "Inténtalo de nuevo en unos minutos.",
-            ),
-            // Cualquier otro motivo ya dice qué hacer.
-            other => (
-                "sources-failed",
-                Scene::Asleep,
-                "No se pudieron cargar las fuentes",
-                other,
-            ),
-        };
-        let key = matches!(message, messages::NO_KEY | messages::TMDB | messages::VAULT);
-        let action = if key {
+        let (selector, scene, title, text) = failure_texts(message);
+        let action = if needs_key(message) {
             input::clickable(
                 look::action("sources-key", "Ir a Catálogo", true),
                 Spot::new("sources/key").in_dialog(DIALOG).initial(),
@@ -2429,7 +2559,6 @@ impl Panel<'_> {
     /// Sin ninguna fuente (HU-150): por qué y qué se puede hacer. El detalle de cada fallo va al
     /// registro (AD-76).
     fn nothing(&self, report: &StreamsReport, cx: &mut Context<MovieView>) -> AnyElement {
-        let answered = report.addons.iter().filter(|a| a.result.is_ok()).count();
         let go = |main: bool, cx: &mut Context<MovieView>| {
             let spot = Spot::new("sources/addons").in_dialog(DIALOG);
             input::clickable(
@@ -2449,40 +2578,143 @@ impl Panel<'_> {
             )
             .into_any_element()
         };
-        let (selector, scene, title, text, actions) = if report.installed == 0 {
-            (
-                "sources-empty",
-                Scene::Waiting,
-                "Aún no tienes addons",
-                "Las fuentes para ver títulos\nvienen de los addons que instales.".to_owned(),
-                vec![go(true, cx)],
-            )
-        } else if !report.addons.is_empty() && answered == 0 {
-            (
-                "sources-silent",
-                Scene::Asleep,
-                "Los addons no respondieron",
-                "Revisa tu conexión y vuelve a intentarlo.".to_owned(),
-                vec![again(cx)],
-            )
-        } else {
-            let who = match answered {
-                1 => "1 addon respondió.\nNo tiene".to_owned(),
-                _ => format!("{answered} addons respondieron.\nNinguno tiene"),
-            };
-            (
+        let (kind, title, text) = nothing_texts(report, self.subject);
+        let (selector, scene, actions) = match kind {
+            Nothing::NoAddons => ("sources-empty", Scene::Waiting, vec![go(true, cx)]),
+            Nothing::Silent => ("sources-silent", Scene::Asleep, vec![again(cx)]),
+            Nothing::Unavailable => (
                 "sources-unavailable",
                 Scene::Refused,
-                "No hay fuentes",
-                format!("{who} {}.", self.subject),
                 vec![again(cx), go(false, cx)],
-            )
+            ),
         };
         let face = mascot(self.mascot.clone(), scene, mascot::PANEL);
         look::empty(face, title, text, actions)
             .debug_selector(move || selector.into())
             .into_any_element()
     }
+}
+
+/// Si el fallo se resuelve en la clave de TMDB.
+pub(crate) fn needs_key(message: &str) -> bool {
+    use crate::messages;
+    matches!(message, messages::NO_KEY | messages::TMDB | messages::VAULT)
+}
+
+/// Lo que se dice de por qué no se pudo preguntar a los addons: su selector en el panel, la
+/// escena, el título y el texto. La clave se resuelve en Catálogo; lo demás, reintentando o, si no
+/// sirve, cerrando.
+pub(crate) fn failure_texts(message: &str) -> (&'static str, Scene, &'static str, &str) {
+    use crate::messages;
+    match message {
+        messages::NO_KEY => (
+            "sources-no-key",
+            Scene::Waiting,
+            "Falta la clave de TMDB",
+            "Se usa para buscar las fuentes de este título.",
+        ),
+        messages::TMDB => (
+            "sources-rejected",
+            Scene::Refused,
+            "TMDB rechazó la clave",
+            "Cámbiala para buscar las fuentes.",
+        ),
+        messages::VAULT => (
+            "sources-vault",
+            Scene::Refused,
+            "No se pudo leer tu clave de TMDB",
+            "Vuelve a escribirla en Catálogo.",
+        ),
+        messages::OFFLINE => (
+            "sources-offline",
+            Scene::Asleep,
+            "Sin conexión",
+            "Revisa tu conexión y vuelve a intentarlo.",
+        ),
+        messages::NO_IMDB => (
+            "sources-unrecognized",
+            Scene::Refused,
+            "Título no reconocido",
+            "Los addons no pueden buscarlo.\nPrueba con otro.",
+        ),
+        messages::SOURCES => (
+            "sources-failed",
+            Scene::Asleep,
+            "No se pudieron cargar las fuentes",
+            "Inténtalo de nuevo en unos minutos.",
+        ),
+        // Cualquier otro motivo ya dice qué hacer.
+        other => (
+            "sources-failed",
+            Scene::Asleep,
+            "No se pudieron cargar las fuentes",
+            other,
+        ),
+    }
+}
+
+/// Por qué la búsqueda acabó sin ninguna fuente.
+#[derive(Clone, Copy)]
+pub(crate) enum Nothing {
+    /// No hay addons instalados.
+    NoAddons,
+    /// Ninguno respondió.
+    Silent,
+    /// Respondieron y ninguno la tiene.
+    Unavailable,
+}
+
+/// El título y el texto de una búsqueda sin fuentes (HU-150).
+pub(crate) fn nothing_texts(
+    report: &StreamsReport,
+    subject: &str,
+) -> (Nothing, &'static str, String) {
+    let answered = report.addons.iter().filter(|a| a.result.is_ok()).count();
+    if report.installed == 0 {
+        (
+            Nothing::NoAddons,
+            "Aún no tienes addons",
+            "Las fuentes para ver títulos\nvienen de los addons que instales.".to_owned(),
+        )
+    } else if !report.addons.is_empty() && answered == 0 {
+        (
+            Nothing::Silent,
+            "Los addons no respondieron",
+            "Revisa tu conexión y vuelve a intentarlo.".to_owned(),
+        )
+    } else {
+        let who = match answered {
+            1 => "1 addon respondió.\nNo tiene".to_owned(),
+            _ => format!("{answered} addons respondieron.\nNinguno tiene"),
+        };
+        (
+            Nothing::Unavailable,
+            "No hay fuentes",
+            format!("{who} {subject}."),
+        )
+    }
+}
+
+fn searching_more(missing: usize) -> String {
+    match missing {
+        1 => "Buscando en 1 addon más".to_owned(),
+        missing => format!("Buscando en {missing} addons más"),
+    }
+}
+
+/// La cabecera de un grupo de idioma, con su bandera (CA-176.2).
+fn language_header(language: Option<Language>, television: bool) -> Div {
+    let Some(language) = language else {
+        return look::group(Group::Unknown.name(), television)
+            .debug_selector(|| "sources-group-none".into());
+    };
+    look::group("", television)
+        .debug_selector(move || format!("sources-group-{}", language.code()))
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(language_flag(language, theme::text()))
+        .child(look::heading(labels::short(language), television))
 }
 
 fn retry(cx: &mut Context<MovieView>) -> gpui::Stateful<Div> {
@@ -2588,12 +2820,13 @@ fn pinned(
 }
 
 /// La fila de una fuente, sin sus celdas.
-/// `lit`, la señalada, va en marfil.
+/// `lit`, la señalada en Televisión, va en marfil.
 fn row(
     source: &Source,
     engine_on: bool,
     download: Option<&'static str>,
     lit: bool,
+    height: f32,
 ) -> gpui::Stateful<Div> {
     let (addon, n) = source.id;
     let row = div().id(SharedString::from(row_key((addon, n))));
@@ -2609,16 +2842,21 @@ fn row(
         .role(gpui::accesskit::Role::Button)
         .aria_label(accessible_name(source, engine_on, download))
         .flex()
+        .flex_col()
+        .justify_center()
         .flex_shrink_0()
-        .h(rems(ROW))
-        .items_center()
-        .pl_1()
-        .pr_3()
-        .rounded(px(10.))
+        .h(rems(height))
+        .px_3()
+        .rounded(px(8.))
 }
 
 /// La opción que comparten las resoluciones menores de 720 (CA-155.1).
 const SD: u16 = 480;
+
+/// Si sus subtítulos se conocen, por sus códigos o por su prueba.
+fn said(source: &Source) -> bool {
+    source.codes.is_some() || source.link.is_some()
+}
 
 /// Si la fuente es de una calidad elegida; sin ninguna elegida, todas lo son.
 fn chosen_quality(chosen: &[u16], source: &ReadSource) -> bool {
@@ -2716,14 +2954,6 @@ fn languages(stream: &Stream) -> String {
     }
 }
 
-/// El texto tal como lo declara el addon, sin recortar. Primero la descripción, que lleva el
-/// nombre del archivo: el del stream repite el addon y la calidad de la fila.
-fn full_text(stream: &Stream) -> String {
-    let parts = [stream.description.trim(), stream.name.trim()];
-    let parts: Vec<_> = parts.into_iter().filter(|part| !part.is_empty()).collect();
-    parts.join("\n")
-}
-
 /// Un tamaño para leerlo, en unidades de 1000.
 pub(crate) fn video_size(bytes: u64) -> String {
     let mut size = bytes as f64;
@@ -2809,6 +3039,7 @@ mod tests {
             qualities: Vec::new(),
             order: Order::Default,
             searching: false,
+            late: Vec::new(),
         };
         let name = |stream: &Stream, state: Option<&Check>, engine_on| {
             accessible_name(
@@ -2942,6 +3173,7 @@ mod tests {
             qualities: Vec::new(),
             order: Order::Default,
             searching: false,
+            late: Vec::new(),
         }
     }
 
@@ -2963,6 +3195,57 @@ mod tests {
         let tab = SourceTab::language(Language::SpanishLatam);
         let table = found.table(key(tab), &Checks::for_test(vec![next]));
         assert_eq!(table.rows[0].id, (0, 1));
+    }
+
+    fn report(addons: Vec<Vec<Stream>>) -> Box<Found> {
+        StreamsReport {
+            installed: addons.len(),
+            addons: (addons.into_iter())
+                .map(|streams| application::AddonStreams {
+                    addon: "Prueba".into(),
+                    result: Ok(streams),
+                })
+                .collect(),
+            connection: Connection::Stable,
+            mbps: None,
+        }
+        .into()
+    }
+
+    /// CA-176.4: lo que llega tarde queda al final aunque responda antes.
+    #[test]
+    fn a_late_source_stays_last_even_if_it_answers_faster() {
+        let streams = [torrent('a', "👤 9 Latino"), torrent('b', "👤 5 Latino")];
+        let mut checks = Checks::for_test(Vec::new());
+        for (stream, millis) in streams.iter().zip([400, 50]) {
+            let after = Duration::from_millis(millis);
+            checks
+                .links
+                .insert(LinkKey::from(&stream.source), Link::Alive(after));
+        }
+        let mut found = report(streams.into_iter().map(|stream| vec![stream]).collect());
+        let mut key = key(SourceTab::language(Language::SpanishLatam));
+        key.late = vec![1];
+        let table = found.table(key, &checks);
+        assert_eq!(
+            [table.rows[0].id, table.rows[1].id],
+            [(0, 0), (1, 0)],
+            "la tardía, detrás"
+        );
+    }
+
+    /// Cada fotograma alterna la tabla de la lista y la de la propuesta sin rehacerlas.
+    #[test]
+    fn two_alternating_keys_reuse_their_tables() {
+        let mut found = report(vec![vec![torrent('a', "👤 9 Latino")]]);
+        let checks = Checks::for_test(Vec::new());
+        let list = key(SourceTab::All);
+        let mut proposal = list.clone();
+        proposal.searching = true;
+        let first = found.table(list.clone(), &checks);
+        let second = found.table(proposal.clone(), &checks);
+        assert!(Rc::ptr_eq(&first, &found.table(list, &checks)));
+        assert!(Rc::ptr_eq(&second, &found.table(proposal, &checks)));
     }
 
     /// CA-168.1: en su grupo dice «Español» aunque traiga otro idioma elegido.

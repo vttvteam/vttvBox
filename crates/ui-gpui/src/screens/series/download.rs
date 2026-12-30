@@ -4,8 +4,9 @@
 use super::{Load, SeriesView, error_box, season_label};
 use crate::input::{self, Spot};
 use crate::movie_view::download::Downloads;
+use crate::movie_view::download::on_sheet;
 use crate::theme;
-use crate::widgets::button::{confirm_button, round_icon_button};
+use crate::widgets::button::{confirm_button, glass_icon_button, sheet_icon};
 use crate::widgets::icon;
 use crate::widgets::selectable::selectable;
 use crate::widgets::side_panel::{SidePanel, fading_list};
@@ -21,7 +22,7 @@ use std::collections::HashSet;
 /// Diálogo de las temporadas que se descargan.
 const DIALOG: &str = "download-seasons";
 /// Botón que lo abre, al que vuelve el foco.
-const TRIGGER: &str = "series/download";
+pub(crate) const TRIGGER: &str = "series/download";
 
 /// Lo marcado mientras el panel está abierto.
 pub(super) struct Choice {
@@ -39,13 +40,16 @@ impl SeriesView {
     pub(super) fn download_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let some = matches!(&self.seasons, Load::Ready(seasons) if !seasons.is_empty());
         some.then(|| {
-            input::clickable(
-                round_icon_button("series-download", icon::DOWNLOAD, "Descargar", TRIGGER),
-                Spot::new(TRIGGER),
-                cx,
-                |view, _, _, cx| view.choose_download(cx),
-            )
-            .into_any_element()
+            let television = self.television();
+            // En Televisión dice qué hace.
+            let button = if television {
+                glass_icon_button("series-download", icon::DOWNLOAD, "Descargar")
+            } else {
+                sheet_icon("series-download", icon::DOWNLOAD, "Descargar", TRIGGER)
+            };
+            let (button, spot) = on_sheet(button, TRIGGER, television);
+            input::clickable(button, spot, cx, |view, _, _, cx| view.choose_download(cx))
+                .into_any_element()
         })
     }
 
@@ -194,13 +198,17 @@ impl SeriesView {
         }));
         body.push(next.into_any_element());
         let panel = SidePanel {
+            width: crate::widgets::side_panel::WIDTH,
             dialog: DIALOG,
             subject: self.series.name.clone(),
             title: "Descargar",
             close_key: "series/download/close",
             note: None,
+            below: false,
             inset: false,
             back: false,
+            frame: crate::widgets::side_panel::Frame::Side,
+            tools: None,
         };
         Some(panel.render(body, Self::close_download, cx))
     }

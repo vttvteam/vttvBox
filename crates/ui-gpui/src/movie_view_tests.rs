@@ -233,8 +233,10 @@ fn each_failed_search_says_why_and_offers_one_action(cx: &mut TestAppContext) {
         ),
     ] {
         let message = message.to_owned();
-        // Como en la aplicación: se abre, se busca y el fallo llega.
-        click(sources::TRIGGER, cx);
+        // Como al descargar o desde la biblioteca: se abre, se busca y el fallo llega.
+        let movie = page.read_with(cx, |page, _| page.movie.clone());
+        movie.update(cx, MovieView::open_sources);
+        cx.run_until_parked();
         update_sources(&page, StreamsState::Loading, cx);
         update_sources(&page, StreamsState::Failed { message, retryable }, cx);
         assert!(cx.debug_bounds(screen).is_some(), "{screen}");
@@ -308,7 +310,7 @@ fn loading_empty_and_failed_render_inside_the_modal(cx: &mut TestAppContext) {
 #[gpui::test]
 fn enter_while_loading_closes_without_requesting_consent(cx: &mut TestAppContext) {
     let (page, cx, player) = movie_page(cx);
-    cx.simulate_keystrokes("enter");
+    click(sources::TRIGGER, cx);
     update_sources(&page, StreamsState::Loading, cx);
     cx.simulate_keystrokes("enter");
     focus_is(sources::TRIGGER, cx);
@@ -321,7 +323,7 @@ fn enter_while_loading_closes_without_requesting_consent(cx: &mut TestAppContext
 #[gpui::test]
 fn arrows_enter_and_replay_use_the_player_and_escape_restores_the_trigger(cx: &mut TestAppContext) {
     let (page, cx, player) = movie_page(cx);
-    cx.simulate_keystrokes("enter");
+    click(sources::TRIGGER, cx);
     let mut declared = http();
     declared.size_bytes = Some(1000);
     declared.subtitles.push(Subtitle {
@@ -331,9 +333,7 @@ fn arrows_enter_and_replay_use_the_player_and_escape_restores_the_trigger(cx: &m
     update_sources(&page, ready(vec![http(), declared]), cx);
     focus_is("sources/row/0-0", cx);
     assert!(cx.debug_bounds("source-subtitles-0-0").is_none());
-    assert!(cx.debug_bounds("source-size-0-0").is_none());
     assert!(cx.debug_bounds("source-subtitles-0-1").is_some());
-    assert!(cx.debug_bounds("source-size-0-1").is_some());
     cx.simulate_keystrokes("down");
     focus_is("sources/row/0-1", cx);
     cx.simulate_keystrokes("enter");
@@ -406,13 +406,14 @@ fn activating_from_the_card_asks_for_the_consent(cx: &mut TestAppContext) {
 #[gpui::test]
 fn reopening_sources_starts_the_list_at_the_top(cx: &mut TestAppContext) {
     let (page, cx, _) = movie_page(cx);
-    cx.simulate_keystrokes("enter");
+    click(sources::TRIGGER, cx);
     update_sources(&page, ready(vec![http(); 30]), cx);
     let scroll = page.read_with(cx, |page, cx| page.movie.read(cx).streams_scroll.clone());
     let offset = point(px(0.), -scroll.max_offset().y);
     assert!(offset.y < px(0.));
     scroll.set_offset(offset);
-    cx.simulate_keystrokes("escape enter");
+    cx.simulate_keystrokes("escape");
+    click(sources::TRIGGER, cx);
     update_sources(&page, ready(vec![http(); 30]), cx);
     page.read_with(cx, |page, cx| {
         assert_eq!(
@@ -427,7 +428,7 @@ fn reopening_sources_starts_the_list_at_the_top(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_list_cannot_be_scrolled_past_its_last_row(cx: &mut TestAppContext) {
     let (page, cx, _) = movie_page(cx);
-    cx.simulate_keystrokes("enter");
+    click(sources::TRIGGER, cx);
     update_sources(&page, ready(vec![http(); 20]), cx);
     let list = cx.debug_bounds("sources-list").unwrap();
     // Los fotogramas que la lista pide al pintar: las pruebas no tienen bucle.
@@ -470,7 +471,7 @@ fn lit(cx: &mut VisualTestContext) -> Option<usize> {
 #[gpui::test]
 fn the_lit_row_is_the_one_enter_plays(cx: &mut TestAppContext) {
     let (page, cx, _) = movie_page(cx);
-    cx.simulate_keystrokes("enter");
+    click(sources::TRIGGER, cx);
     update_sources(&page, ready(copies(torrent_stream(), 3)), cx);
     focus_is("sources/row/0-0", cx);
     assert_eq!(lit(cx), Some(0));
@@ -507,16 +508,8 @@ fn the_engine_can_be_turned_on_above_the_table(cx: &mut TestAppContext) {
 fn six_rows_fit_at_1280_by_720(cx: &mut TestAppContext) {
     let (page, cx, _) = movie_page(cx);
     cx.simulate_resize(gpui::size(px(1280.), px(720.)));
-    cx.simulate_keystrokes("enter");
-    update_sources(&page, ready(copies(torrent_stream(), 9)), cx);
-    // La página de prueba tiene encima su botón: la ventana crece lo que él ocupa.
-    let panel = cx.debug_bounds("sources-panel").unwrap();
-    cx.simulate_resize(gpui::size(px(1280.), px(1440.) - panel.size.height));
-    cx.run_until_parked();
-    assert_eq!(
-        cx.debug_bounds("sources-panel").unwrap().size.height,
-        px(720.)
-    );
+    click(sources::TRIGGER, cx);
+    update_sources(&page, ready(copies(torrent_stream(), 30)), cx);
     let list = cx.debug_bounds("sources-list").unwrap();
     for n in 0..6 {
         let row = cx.debug_bounds(format!("source-0-{n}").leak()).unwrap();
@@ -543,6 +536,13 @@ fn rows_with_a_language(
     let (page, cx, _) = movie_page_with(cx, engine);
     cx.simulate_resize(gpui::size(px(width), px(height)));
     cx.update(|window, _| window.set_rem_size(px(rem)));
+    let television = rem > theme::BASE_REM;
+    if television {
+        let movie = page.read_with(cx, |page, _| page.movie.clone());
+        movie.update(cx, |movie, cx| {
+            movie.set_mode(application::DisplayMode::Television, cx);
+        });
+    }
     speaks(Some(Language::SpanishLatam), cx);
     if engine_on {
         let torrents = page.read_with(cx, |page, cx| page.movie.read(cx).torrents.clone());
@@ -552,14 +552,15 @@ fn rows_with_a_language(
         });
         cx.run_until_parked();
     }
-    cx.simulate_keystrokes("enter");
-    update_sources(&page, ready(copies(torrent_stream(), 9)), cx);
-    // La página de prueba tiene encima su botón: la ventana crece lo que él ocupa.
-    let panel = cx.debug_bounds("sources-panel").unwrap();
-    cx.simulate_resize(gpui::size(px(width), px(2. * height) - panel.size.height));
+    // En una ventana tan baja el enlace puede quedar fuera: se abre sin él.
+    let movie = page.read_with(cx, |page, _| page.movie.clone());
+    movie.update(cx, MovieView::open_sources);
     cx.run_until_parked();
+    update_sources(&page, ready(copies(torrent_stream(), 9)), cx);
+    // La tarjeta no pasa del 70 % del alto (CA-179.4); el panel de Televisión es entero.
     let panel = cx.debug_bounds("sources-panel").unwrap();
-    assert_eq!(panel.size.height, px(height));
+    let most = if television { 1. } else { 0.7 };
+    assert!(panel.size.height <= px(height * most + 40.), "{panel:?}");
     assert!(cx.debug_bounds("sources-no-language").is_some());
     let list = cx.debug_bounds("sources-list").unwrap();
     (0..9)
@@ -568,24 +569,25 @@ fn rows_with_a_language(
         .count()
 }
 
-/// CA-64.3: tres filas en Televisión a 1600 × 900 y escala de 125 % con el motor apagado.
+/// CA-64.3 y CA-179.6: tres filas en Televisión, con el motor apagado.
 #[gpui::test]
 fn three_sources_fit_on_television_with_a_language(cx: &mut TestAppContext) {
-    let rows = rows_with_a_language(cx, (1266., 682., 20.), false);
+    let rows = rows_with_a_language(cx, (1920., 1080., 20.), false);
     assert!(rows >= 3, "{rows}");
 }
 
 #[gpui::test]
 fn three_sources_fit_on_television_with_the_engine_on(cx: &mut TestAppContext) {
-    let rows = rows_with_a_language(cx, (1266., 682., 20.), true);
+    let rows = rows_with_a_language(cx, (1920., 1080., 20.), true);
     assert!(rows >= 3, "{rows}");
 }
 
-/// CA-147.6, también con idioma y el pie del mando.
+/// CA-147.6 en la tarjeta, que no pasa del 70 % del alto (CA-179.4): con idioma, el aviso y el
+/// pie del mando caben cuatro.
 #[gpui::test]
 fn five_sources_fit_on_desktop_with_a_language(cx: &mut TestAppContext) {
     let rows = rows_with_a_language(cx, (1280., 720., 16.), false);
-    assert!(rows >= 5, "{rows}");
+    assert!(rows >= 4, "{rows}");
 }
 
 fn torrent_stream() -> Stream {
@@ -623,9 +625,9 @@ fn accepting_the_consent_starts_the_chosen_torrent(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn closing_the_dialog_drops_the_lookup_in_flight(cx: &mut TestAppContext) {
+fn closing_the_panel_keeps_the_lookup_and_leaving_drops_it(cx: &mut TestAppContext) {
     let (page, cx, _) = movie_page(cx);
-    cx.simulate_keystrokes("enter");
+    click(sources::TRIGGER, cx);
     let movie = page.read_with(cx, |page, _| page.movie.clone());
     movie.update(cx, |movie, cx| {
         movie.streams = StreamsState::Loading;
@@ -642,18 +644,20 @@ fn closing_the_dialog_drops_the_lookup_in_flight(cx: &mut TestAppContext) {
         .advance_clock(std::time::Duration::from_secs(2));
     cx.run_until_parked();
     movie.read_with(cx, |movie, _| {
-        assert!(movie.lookup.is_empty());
-        assert!(matches!(movie.streams, StreamsState::Loading));
+        assert!(matches!(movie.streams, StreamsState::Ready(_)));
         assert!(!movie.sources_open);
     });
     cx.update(|_, cx| assert_eq!(input::top_dialog(cx), None));
-    focus_is(sources::TRIGGER, cx);
+    movie.update(cx, |movie, _| {
+        movie.stop_search();
+        assert!(movie.lookup.is_empty());
+    });
 }
 
 #[gpui::test]
 fn a_double_enter_on_a_source_starts_one_playback(cx: &mut TestAppContext) {
     let (page, cx, player) = movie_page(cx);
-    cx.simulate_keystrokes("enter");
+    click(sources::TRIGGER, cx);
     update_sources(&page, ready(vec![http()]), cx);
     cx.simulate_keystrokes("enter enter");
     assert_eq!(*player.calls.lock().unwrap(), [Call::Load]);
@@ -665,7 +669,7 @@ fn gamepad_chooses_a_source_and_backs_out_of_the_player(cx: &mut TestAppContext)
     use crate::input::gamepad::{Command as Pad, connect_for_test};
     let (page, cx, player) = movie_page(cx);
     let mut send = connect_for_test(cx);
-    send(Pad::Activate, cx);
+    click(sources::TRIGGER, cx);
     update_sources(&page, ready(vec![http(), http()]), cx);
     focus_is("sources/row/0-0", cx);
     send(Pad::Down, cx);
@@ -709,6 +713,7 @@ pub(crate) fn sample_details(cast: usize, more: u64) -> domain::TitleDetails {
                 portrait: None,
             })
             .collect(),
+        recommendation_backdrops: Vec::new(),
         recommendations: (10..10 + more).map(title).collect(),
         season_count: None,
         seasons: Vec::new(),
@@ -775,8 +780,12 @@ fn play_opens_the_sources_dialog_and_a_recommendation_asks_for_its_own_page(
 }
 
 #[gpui::test]
-fn a_long_synopsis_is_cut_and_read_more_shows_it_whole(cx: &mut TestAppContext) {
+fn on_television_a_long_synopsis_is_cut_and_read_more_shows_it_whole(cx: &mut TestAppContext) {
     let (page, cx, _) = movie_page(cx);
+    let movie = page.read_with(cx, |page, _| page.movie.clone());
+    movie.update(cx, |movie, cx| movie.set_mode(DisplayMode::Television, cx));
+    // Alta: entera, la sinopsis no saca «Leer menos» de la ventana.
+    cx.simulate_resize(gpui::size(px(1920.), px(3000.)));
     cx.run_until_parked();
     let painted = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| input::is_painted_for_test("sheet/synopsis-more", cx))
@@ -892,7 +901,7 @@ fn nothing_moves_when_the_sheet_arrives(cx: &mut TestAppContext) {
                 cx.update(|window, cx| window.draw(cx).clear(cx));
             }
             assert!(cx.debug_bounds("skeleton").is_some());
-            let before = tops(["sheet-title", "sheet-actions", "cast-member-loading"], cx);
+            let before = tops(["sheet-title", "sheet-actions", "related-loading"], cx);
 
             cx.run_until_parked();
             movie.update(cx, |movie, cx| {
@@ -906,7 +915,7 @@ fn nothing_moves_when_the_sheet_arrives(cx: &mut TestAppContext) {
             });
             cx.run_until_parked();
             assert!(cx.debug_bounds("skeleton").is_none());
-            let after = tops(["sheet-title", "sheet-actions", "cast-member"], cx);
+            let after = tops(["sheet-title", "sheet-actions", "movie-more"], cx);
             for (before, after) in before.iter().zip(after) {
                 let sizes = (known.len(), arrived.len(), height);
                 assert!(
@@ -1278,7 +1287,8 @@ fn the_profile_tab_shows_with_nothing_and_says_so_once_all_answered(cx: &mut Tes
     assert!(cx.debug_bounds("sources-no-language").is_none());
     assert!(cx.debug_bounds("source-0-0").is_none(), "en inglés");
     assert!(cx.debug_bounds("source-audio-0-1").is_none(), "subtítulos");
-    assert!(cx.debug_bounds("sources-more").unwrap().bottom() <= px(200.));
+    let top = cx.debug_bounds("sources-panel").unwrap().top();
+    assert!(cx.debug_bounds("sources-more").unwrap().bottom() <= top + px(100.));
     cx.simulate_keystrokes("down");
     focus_is("sources/row/0-2", cx);
     let row = cx.debug_bounds("source-0-2").unwrap();
@@ -1351,7 +1361,8 @@ fn the_fullest_row_fits(cx: &mut TestAppContext, engine_on: bool) {
         cx.run_until_parked();
     }
     let movie = page.read_with(cx, |page, _| page.movie.clone());
-    cx.simulate_keystrokes("enter");
+    movie.update(cx, MovieView::open_sources);
+    cx.run_until_parked();
     movie.update(cx, |movie, _| {
         movie.title_language = Some(Language::English)
     });
@@ -1364,15 +1375,14 @@ fn the_fullest_row_fits(cx: &mut TestAppContext, engine_on: bool) {
     });
     update_sources(&page, ready(copies(full, 2)), cx);
     let row = cx.debug_bounds("source-0-1").unwrap();
-    assert_eq!(row.size.height, px(55.));
     assert_eq!(cx.debug_bounds("sources/check/0-1").is_some(), engine_on);
     let audio = cx.debug_bounds("source-audio-0-1").unwrap();
     let subtitles = cx.debug_bounds("source-subtitles-0-1").unwrap();
-    let size = cx.debug_bounds("source-size-0-1").unwrap();
     assert!(audio.right() <= subtitles.left(), "{audio:?} {subtitles:?}");
-    assert!(subtitles.right() <= size.left(), "{subtitles:?} {size:?}");
-    assert!(size.right() <= row.right(), "{size:?} {row:?}");
-    assert_eq!(cx.debug_bounds("source-torrent-0-1").is_some(), !engine_on);
+    assert!(subtitles.right() <= row.right(), "{subtitles:?} {row:?}");
+    // La línea de datos de la enfocada se trunca y no ensancha la fila.
+    let line = cx.debug_bounds("sources-detail").unwrap();
+    assert!(line.right() <= row.right(), "{line:?} {row:?}");
 }
 
 #[gpui::test]
@@ -1606,7 +1616,7 @@ fn the_last_source_used_comes_first_and_focused(cx: &mut TestAppContext) {
         entries.first().and_then(|entry| entry.source.clone())
     };
 
-    cx.simulate_keystrokes("enter");
+    click(sources::TRIGGER, cx);
     update_sources(&page, ready(list()), cx);
     focus_is("sources/row/0-0", cx);
     assert!(cx.debug_bounds("source-last-0-2").is_none());
@@ -1626,7 +1636,8 @@ fn the_last_source_used_comes_first_and_focused(cx: &mut TestAppContext) {
     // Al volver del reproductor nada cambia de sitio.
     above("source-0-0", "source-0-2", cx);
 
-    cx.simulate_keystrokes("escape enter");
+    cx.simulate_keystrokes("escape");
+    click(sources::TRIGGER, cx);
     update_sources(&page, addons(vec![named("Una")], vec![]), cx);
     focus_is("sources/row/0-0", cx);
     update_sources(&page, addons(vec![named("Una")], vec![named("Tres")]), cx);
@@ -1661,9 +1672,12 @@ fn the_footer_explains_a_plain_spanish(cx: &mut TestAppContext) {
     if let StreamSource::Torrent(file) = &mut plain.source {
         file.info_hash = "b".repeat(40);
     }
-    // Al abrir se vuelve a leer cuál fue la última: se fija después.
-    cx.simulate_keystrokes("escape enter");
+    // Al abrir se vuelve a leer cuál fue la última: se fija después. Sin la propuesta anterior,
+    // que se quedaría con el foco.
+    cx.simulate_keystrokes("escape");
+    click(sources::TRIGGER, cx);
     movie.update(cx, |movie, _| {
+        movie.revealed = None;
         movie.last_source = ReadSource::new((0, 0), &plain)
             .fingerprint()
             .map(sources::Remembered::Last);
@@ -1680,7 +1694,7 @@ fn the_footer_explains_a_plain_spanish(cx: &mut TestAppContext) {
 fn the_last_source_used_respects_the_languages_and_the_dead_torrents(cx: &mut TestAppContext) {
     let (page, cx, _) = movie_page(cx);
     speaks(Some(Language::SpanishLatam), cx);
-    cx.simulate_keystrokes("enter");
+    click(sources::TRIGGER, cx);
     let movie = page.read_with(cx, |page, _| page.movie.clone());
     for (last, marked, first) in [
         ("👤 5 Sin decir", true, "source-0-1"),
@@ -1751,7 +1765,7 @@ fn the_next_episode_offers_the_same_pack(cx: &mut TestAppContext) {
     let pack = file("b", 4, "👤 5 Paquete");
     let list = || ready(vec![other.clone(), pack.clone()]);
 
-    cx.simulate_keystrokes("enter");
+    click(sources::TRIGGER, cx);
     update_sources(&page, list(), cx);
     focus_is("sources/row/0-1", cx);
     above("source-0-1", "source-0-0", cx);
@@ -1781,7 +1795,9 @@ fn the_next_episode_offers_the_same_pack(cx: &mut TestAppContext) {
         source: print(&other),
     };
     progress.save(profile, &entry).unwrap();
-    cx.simulate_keystrokes("escape enter");
+    cx.simulate_keystrokes("escape");
+    click(sources::TRIGGER, cx);
+    movie.update(cx, |movie, _| movie.revealed = None);
     update_sources(&page, list(), cx);
     focus_is("sources/row/0-0", cx);
     assert!(cx.debug_bounds("source-last-0-0").is_some());
@@ -1843,61 +1859,20 @@ fn sources_can_be_ordered_by_seeds_or_size(cx: &mut TestAppContext) {
         rows.into_iter().map(|(_, n)| n).collect::<Vec<_>>()
     };
     let classic = order(cx);
-    assert!(cx.debug_bounds("source-column-seeds-0-0").is_none());
     pick(&["sources/filters/order/seeds"], cx);
     assert_eq!(order(cx), [1, 2, 0, 3]);
-    assert!(cx.debug_bounds("source-column-seeds-0-0").is_some());
     click(sources::FILTERS, cx);
     click(sources::order_key(sources::Order::FewestSeeds), cx);
     click(APPLY, cx);
     assert_eq!(order(cx), [0, 2, 1, 3]);
     pick(&["sources/filters/order/size"], cx);
     assert_eq!(order(cx), [0, 2, 1, 3]);
-    assert!(cx.debug_bounds("source-column-seeds-0-0").is_none());
     click(sources::FILTERS, cx);
     click(sources::order_key(sources::Order::Smallest), cx);
     click(APPLY, cx);
     assert_eq!(order(cx), [1, 2, 0, 3]);
     pick(&[sources::order_key(sources::Order::Default)], cx);
     assert_eq!(order(cx), classic);
-}
-
-/// CA-156.1 y AD-210: hay una etiqueta por cada cosa puesta y su ✕ la quita al momento.
-#[gpui::test]
-fn a_chip_removes_its_filter(cx: &mut TestAppContext) {
-    let (page, cx, _) = movie_page(cx);
-    speaks(Some(Language::SpanishLatam), cx);
-    click(sources::TRIGGER, cx);
-    let streams = vec![seeded("👤 9 1080p Latino"), seeded("👤 8 720p English")];
-    update_sources(&page, ready(streams), cx);
-    let shown =
-        |cx: &mut VisualTestContext, selector: &'static str| cx.debug_bounds(selector).is_some();
-    // Solo el idioma del perfil está puesto.
-    assert!(shown(cx, "sources-tabs"));
-    assert!(!shown(cx, "sources-chip-quality"));
-    assert!(!shown(cx, "sources-chip-order"));
-
-    let saved = |cx: &mut VisualTestContext| cx.update(|_, cx| ActiveLibrary::source_prefs(cx).tab);
-    let before = saved(cx);
-    click("sources/filters/chip/languages", cx);
-    focus_is(sources::FILTERS, cx);
-    chosen(&page, &[], cx);
-    assert!(!shown(cx, "sources-tabs"));
-    assert!(shown(cx, "source-0-1"));
-    assert_eq!(saved(cx), before);
-
-    pick(
-        &[
-            sources::quality_key(1080).leak(),
-            "sources/filters/order/size",
-        ],
-        cx,
-    );
-    assert!(!shown(cx, "source-0-1"));
-    click("sources/filters/chip/quality", cx);
-    assert!(shown(cx, "source-0-1"));
-    click("sources/filters/chip/order", cx);
-    assert!(!shown(cx, "sources-chip-order"));
 }
 
 /// CA-156.6, CA-156.7 y AD-208: quitar los filtros o ver todas no borra los idiomas guardados.

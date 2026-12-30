@@ -189,11 +189,9 @@ async fn a_silent_addon_is_abandoned_after_ten_seconds() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn network_errors_do_not_reveal_the_address() {
-    // Puerto cerrado: un servidor que se arrancó y se apagó.
-    let uri = {
-        let server = MockServer::start().await;
-        server.uri()
-    };
+    // Puerto cerrado. No sirve soltar un `MockServer`: vuelve a la reserva sin cerrarse y la
+    // petición acaba en el servidor de otra prueba.
+    let uri = "http://127.0.0.1:9";
     let result = fetch(format!("{uri}{MANIFEST}")).await;
     let message = result.unwrap_err().to_string();
     assert!(!message.contains("secreto-del-usuario"), "{message}");
@@ -767,4 +765,77 @@ async fn the_tracks_of_a_direct_link_are_read_by_ranges() {
     assert!(asked <= 7, "{asked} peticiones");
     assert!(tracks("/entero", false).await.is_err());
     assert!(tracks("/mkv", true).await.is_err());
+}
+
+/// CA-183.1 y CA-183.3: un enlace recibe una sola petición por su principio, se lean o no sus
+/// pistas, y leerlas sigue con la misma respuesta.
+#[tokio::test]
+async fn a_direct_link_is_asked_for_its_start_once() {
+    let file = infra_media::fixtures::mkv(&vec![0; 8 << 20]);
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(move |request: &wiremock::Request| {
+            let range = request.headers["range"].to_str().unwrap();
+            let (from, to) = range["bytes=".len()..].split_once('-').unwrap();
+            let from: usize = from.parse().unwrap();
+            let to = to.parse::<usize>().unwrap().min(file.len() - 1);
+            ResponseTemplate::new(206)
+                .insert_header("content-range", format!("bytes {from}-{to}/{}", file.len()))
+                .set_body_bytes(&file[from..=to])
+        })
+        .mount(&server)
+        .await;
+    let url = format!("{}/mkv", server.uri());
+    let starts = async || {
+        let asked = server.received_requests().await.unwrap();
+        let start = |r: &&wiremock::Request| r.headers["range"] == "bytes=0-65535";
+        (asked.iter().filter(start).count(), asked.len())
+    };
+    for (read, links) in [(false, 1), (true, 2)] {
+        let url = url.clone();
+        tokio::task::spawn_blocking(move || {
+            let wait = Duration::from_secs(5);
+            let (probe, tracks) = StremioAddons.open(&url, wait, wait).unwrap();
+            assert!(!probe.hls);
+            if read {
+                assert_eq!(tracks(&false.into()).unwrap().audio.len(), 2);
+            }
+        })
+        .await
+        .unwrap();
+        let (start, all) = starts().await;
+        assert_eq!(start, links);
+        if !read {
+            assert_eq!(all, 1);
+        }
+    }
+}
+
+/// CA-183.3: con la respuesta reutilizada, las pistas conservan su plazo de 10 s aunque la primera
+/// petición tenga 30. `wiremock` no puede parar un cuerpo a medias: aquí hace de servidor un socket.
+#[test]
+fn a_stalled_first_block_is_cut_at_the_tracks_wait() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/mkv", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let _ = socket.read(&mut [0; 4096]).unwrap();
+        socket
+            .write_all(
+                b"HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\n\
+                  Content-Range: bytes 0-65535/1000000\r\nContent-Length: 65536\r\n\r\n",
+            )
+            .unwrap();
+        socket.write_all(&[0; 64]).unwrap();
+        // El resto no llega; la conexión sigue abierta hasta que el cliente la suelta.
+        let _ = socket.read(&mut [0; 1]);
+    });
+    let (first, tracks_wait) = (Duration::from_secs(30), Duration::from_secs(10));
+    let (_, tracks) = StremioAddons.open(&url, first, tracks_wait).unwrap();
+    let start = std::time::Instant::now();
+    assert_eq!(tracks(&false.into()), Err(StreamError::TimedOut));
+    let after = start.elapsed();
+    assert!((9..15).contains(&after.as_secs()), "{after:?}");
+    drop(server);
 }

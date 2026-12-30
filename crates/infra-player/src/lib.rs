@@ -373,6 +373,7 @@ impl MpvPlayer {
             info.subtitle_tracks.clear();
             info.subtitle_shown = false;
             info.buffering = None;
+            info.loaded_at = None;
         }
         self.shared.send(|s| s.commands.push_back(command));
     }
@@ -1025,6 +1026,7 @@ fn publish_loaded(shared: &Shared, get: impl Fn(&str) -> Option<String>) {
     let mut info = lock(&shared.info);
     info.audio_tracks = audio_tracks;
     info.subtitle_tracks = subtitle_tracks;
+    info.loaded_at = Some(Instant::now());
     info.state = if paused {
         PlaybackState::Paused
     } else {

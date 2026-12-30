@@ -1,119 +1,11 @@
-//! El aspecto de «Elegir fuente» (HU-147 a HU-150, HU-156, HU-157 y HU-161): la rejilla de la tabla, la
-//! fila señalada, los filtros, la espera y el panel sin fuentes. No decide qué se muestra.
+//! El aspecto de «Otra versión» (HU-147 a HU-150, HU-156, HU-161 y HU-176): los grupos, los filtros,
+//! la espera y el panel sin fuentes. No decide qué se muestra.
 
 use crate::theme;
+use crate::widgets::badge::badge_ghost;
 use crate::widgets::icon::{self, glyph};
 use crate::widgets::skeleton;
 use gpui::{Div, FontWeight, SharedString, Stateful, div, prelude::*, px, rems};
-
-/// Columnas de ancho fijo, en rem; la del audio ocupa lo que queda.
-const QUALITY: f32 = 3.;
-/// Sitio del icono de la fila señalada, y lo que lo separa de la calidad.
-const MARK: f32 = 1.;
-const MARK_GAP: f32 = 0.25;
-const SUBTITLES: f32 = 4.25;
-const SIZE: f32 = 3.625;
-const KIND: f32 = 3.5;
-const RESPONSE: f32 = 4.125;
-const COLUMN_GAP: f32 = 0.5;
-/// Alto de la zona del pie.
-pub(super) const DETAIL: f32 = 3.25;
-/// El contenido de cada columna de una fila, ya centrado.
-pub(super) struct Cells {
-    /// El icono de la fila señalada; en las demás, el hueco.
-    pub mark: Option<gpui::Svg>,
-    pub quality: Div,
-    pub audio: Div,
-    pub subtitles: Div,
-    pub size: Div,
-    /// Sin ella, con el motor de torrents encendido, no hay columna.
-    pub kind: Option<Div>,
-    pub response: Div,
-}
-
-/// Una columna de ancho fijo, con su contenido centrado.
-fn column(width: f32) -> Div {
-    div()
-        .w(rems(width))
-        .flex_none()
-        .flex()
-        .justify_center()
-        .items_center()
-        .whitespace_nowrap()
-}
-
-fn grid(row: Div, cells: Cells) -> Div {
-    let mark = div()
-        .w(rems(MARK))
-        .flex()
-        .flex_none()
-        .justify_center()
-        .children(cells.mark);
-    let quality = div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(rems(MARK_GAP))
-        .child(mark)
-        .child(column(QUALITY).child(cells.quality));
-    row.child(quality)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .justify_center()
-                .items_center()
-                .whitespace_nowrap()
-                .child(cells.audio),
-        )
-        .child(column(SUBTITLES).child(cells.subtitles))
-        .child(column(SIZE).child(cells.size))
-        .children(cells.kind.map(|kind| column(KIND).child(kind)))
-        .child(column(RESPONSE).child(cells.response))
-}
-
-/// Las celdas de una fila de la tabla, dentro de `row`.
-pub(super) fn cells(row: Stateful<Div>, cells: Cells) -> Stateful<Div> {
-    let inner = div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .items_center()
-        .gap(rems(COLUMN_GAP));
-    row.child(grid(inner, cells))
-}
-
-/// Los títulos de las columnas, con la línea que los separa de las filas.
-pub(super) fn heading(kind: Option<&'static str>) -> Div {
-    let title = |text: &'static str| div().child(text);
-    let row = div()
-        .flex()
-        .items_center()
-        .gap(rems(COLUMN_GAP))
-        .flex_shrink_0()
-        .pl_1()
-        .pr_3()
-        .pb_1()
-        // La fila señalada no toca la línea.
-        .mb_1()
-        .border_b_1()
-        .border_color(theme::hover())
-        .text_size(rems(0.8125))
-        .text_color(theme::text_secondary());
-    grid(
-        row,
-        Cells {
-            mark: None,
-            quality: title("Calidad"),
-            audio: title("Audio"),
-            subtitles: title("Subtítulos"),
-            size: title("Tamaño"),
-            kind: kind.map(|kind| title(kind).debug_selector(|| "sources-kind".into())),
-            response: title("Respuesta"),
-        },
-    )
-}
 
 /// Botón redondo pequeño de una celda, con el icono en `tint`.
 pub(super) fn round(
@@ -226,50 +118,51 @@ pub(super) fn play(id: SharedString) -> Stateful<Div> {
 }
 
 /// Filas por venir, cada una más tenue que la anterior.
-pub(super) fn ghosts(count: usize, kind: bool) -> Div {
-    const WIDTHS: [f32; 6] = [4., 5.5, 3.25, 4.75, 3.75, 4.375];
-    let bar = |width: f32| skeleton::on_panel(width, 0.75);
+pub(super) fn ghosts(count: usize, height: f32) -> Div {
     let rows = (0..count).map(|i| {
-        let row = div()
+        div()
             .flex()
             .items_center()
-            .gap(rems(COLUMN_GAP))
-            .h(rems(super::ROW))
-            .pl_1()
-            .pr_3()
-            .opacity(1. - i as f32 * 0.8 / count as f32);
-        grid(
-            row,
-            Cells {
-                mark: None,
-                quality: bar(2.375),
-                audio: div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(skeleton::on_panel(1.5, 1.125))
-                    .child(bar(WIDTHS[i % WIDTHS.len()])),
-                subtitles: bar(2.125),
-                size: bar(2.875),
-                kind: kind.then(|| bar(2.75)),
-                response: bar(1.875),
-            },
-        )
+            .gap_3()
+            .h(rems(height))
+            .pl_3()
+            .opacity(1. - i as f32 * 0.8 / count as f32)
+            .child(badge_ghost(3.5))
+            .child(skeleton::on_panel(4.5, 0.75))
     });
     div().flex().flex_col().flex_shrink_0().children(rows)
 }
 
+/// El nombre de un grupo como va en su título: en la tarjeta, en mayúsculas.
+pub(super) fn heading(text: &str, television: bool) -> SharedString {
+    if television {
+        text.to_owned().into()
+    } else {
+        text.to_uppercase().into()
+    }
+}
+
 /// Título de un grupo de filas.
-pub(super) fn group(text: &'static str) -> Div {
+pub(super) fn group(text: &'static str, television: bool) -> Div {
     div()
         .flex_shrink_0()
         .px_3()
-        .pt_4()
+        .pt_3p5()
         .pb_1p5()
-        .text_sm()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(theme::text())
-        .child(text)
+        .map(|title| {
+            if television {
+                title
+                    .text_size(rems(0.8125))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme::text_secondary())
+            } else {
+                title
+                    .text_xs()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(gpui::rgb(0x9E9E9E))
+            }
+        })
+        .child(heading(text, television))
 }
 
 /// El título de un grupo que se puede ocultar (CA-168.4), con cuántas fuentes tiene.
@@ -278,15 +171,17 @@ pub(super) fn fold(
     text: &'static str,
     count: usize,
     open: bool,
+    height: f32,
+    television: bool,
 ) -> Stateful<Div> {
     let chevron = if open {
         icon::CHEVRON_DOWN
     } else {
         icon::CHEVRON_RIGHT
     };
-    theme::pointer(group(text).id(id))
+    theme::pointer(group(text, television).id(id))
         // Alto como una fila, con el texto centrado en su fondo.
-        .h(rems(super::ROW))
+        .h(rems(height))
         .py_0()
         .flex()
         .items_center()

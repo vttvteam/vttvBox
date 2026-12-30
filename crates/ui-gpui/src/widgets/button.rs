@@ -5,9 +5,11 @@ use crate::widgets::icon::glyph;
 use crate::widgets::skeleton;
 use crate::{input, theme};
 use gpui::{
-    AnyView, App, AvailableSpace, Context, Div, ElementId, FontWeight, Rgba, SharedString,
-    Stateful, Svg, Window, accesskit::Role, canvas, div, point, prelude::*, px, rems, svg,
+    Animation, AnimationExt, AnyView, App, AvailableSpace, Context, Div, ElementId, FontWeight,
+    Rgba, SharedString, Stateful, Svg, Window, accesskit::Role, canvas, div, ease_out_quint, point,
+    prelude::*, px, rems, svg,
 };
+use std::time::Duration;
 
 /// Aire transparente alrededor de un botón en píldora: el anillo de foco de `input` se pinta por
 /// dentro del elemento y en color de texto, así que sin él caería sobre el marfil y no se vería
@@ -15,7 +17,23 @@ use gpui::{
 /// compensa con un margen negativo de este tamaño.
 pub(crate) const RING_ROOM: f32 = 5.;
 
+/// Alto de un botón en píldora, aire incluido, que en Televisión deja 64 px a la vista (rem).
+const TALL: f32 = 3.7;
+
+/// El botón de la ficha en Televisión (CA-178.1).
+pub(crate) fn tall(button: Stateful<Div>) -> Stateful<Div> {
+    button.min_h(rems(TALL))
+}
+
+/// `tall` para un botón redondo: crece también a lo ancho y sigue siendo redondo.
+pub(crate) fn tall_round(button: Stateful<Div>) -> Stateful<Div> {
+    tall(button).min_w(rems(TALL))
+}
+
 const GROUP: &str = "pill";
+
+/// Lo que tarda el botón pulsado en cambiar el texto por el anillo.
+const FADE: Duration = Duration::from_millis(150);
 
 /// Triángulo de reproducir, pintado como máscara con el color del texto.
 pub(crate) const PLAY: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="white"><path d="M6 3l15 9-15 9z"/></svg>"#;
@@ -25,6 +43,16 @@ pub(crate) const PLAY: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewB
 pub(crate) fn primary_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
+) -> Stateful<Div> {
+    let play = svg().data(PLAY).size_5().text_color(theme::on_ivory());
+    primary_with(id, label, play)
+}
+
+/// Como `primary_button`, con otro dibujo delante.
+pub(crate) fn primary_with(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    icon: impl IntoElement,
 ) -> Stateful<Div> {
     let label = label.into();
     ringed(
@@ -36,9 +64,72 @@ pub(crate) fn primary_button(
             .bg(theme::ivory())
             .text_color(theme::on_ivory())
             .group_hover(GROUP, |style| style.bg(theme::ivory_hover()))
-            .child(svg().data(PLAY).size_5().text_color(theme::on_ivory()))
+            .child(icon)
             .child(label),
     )
+}
+
+/// El botón principal ya pulsado: mide como antes, porque su dibujo y su texto siguen dentro sin
+/// verse, y `ring` queda en el centro. Con `still`, sin fundido.
+pub(crate) fn primary_pressed(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    icon: impl IntoElement,
+    ring: impl IntoElement,
+    television: bool,
+    still: bool,
+) -> Stateful<Div> {
+    let label = label.into();
+    let content = div().flex().items_center().child(icon).child(label.clone());
+    let center = div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .debug_selector(|| "sheet-ring".into())
+                .flex()
+                .child(ring),
+        );
+    let face = if television { face().px_8() } else { compact() };
+    let content = if television {
+        content.gap_3()
+    } else {
+        content.gap(rems(0.5625))
+    };
+    let (content, center) = if still {
+        (
+            content.opacity(0.).into_any_element(),
+            center.into_any_element(),
+        )
+    } else {
+        let fade = || Animation::new(FADE).with_easing(ease_out_quint());
+        (
+            content
+                .with_animation("pressed-label", fade(), |content, t| {
+                    content.opacity(1. - t)
+                })
+                .into_any_element(),
+            center
+                .with_animation("pressed-ring", fade(), |center, t| center.opacity(t))
+                .into_any_element(),
+        )
+    };
+    let face = face
+        .relative()
+        .bg(theme::ivory())
+        .text_color(theme::on_ivory())
+        .group_hover(GROUP, |style| style.bg(theme::ivory_hover()))
+        .child(content)
+        .child(center);
+    let button = ringed(id, label, face);
+    if television {
+        button
+    } else {
+        button.rounded(px(SHEET_RADIUS + RING_ROOM))
+    }
 }
 
 /// El hueco de `primary_button` mientras no se sabe qué reproducirá, con su mismo ancho.
@@ -46,6 +137,8 @@ pub(crate) fn primary_blocks(label: impl Into<SharedString>) -> Div {
     div()
         .relative()
         .flex_none()
+        .flex()
+        .flex_col()
         .p(px(RING_ROOM))
         .child(
             face()
@@ -92,6 +185,36 @@ pub(crate) fn glass_button(
     ringed(id, label.clone(), glass().px_6().child(label))
 }
 
+/// `glass_button` con otro alto y tamaño de texto (rem).
+pub(crate) fn glass_button_sized(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    (height, text): (f32, f32),
+) -> Stateful<Div> {
+    let label = label.into();
+    let face = glass()
+        .h(rems(height))
+        .text_size(rems(text))
+        .px_6()
+        .child(label.clone());
+    ringed(id, label, face)
+}
+
+/// Acción secundaria de cristal con su dibujo.
+pub(crate) fn glass_icon_button(
+    id: impl Into<ElementId>,
+    data: &'static [u8],
+    label: impl Into<SharedString>,
+) -> Stateful<Div> {
+    let label = label.into();
+    let face = glass()
+        .px_6()
+        .gap_3()
+        .child(glyph(data, theme::text()))
+        .child(label.clone());
+    ringed(id, label, face)
+}
+
 /// Acción secundaria sin texto junto a las píldoras: redonda y sin caja hasta el puntero.
 pub(crate) fn round_icon_button(
     id: impl Into<ElementId>,
@@ -100,7 +223,7 @@ pub(crate) fn round_icon_button(
     spot: &str,
 ) -> Stateful<Div> {
     let face = face()
-        .w_12()
+        .min_w_12()
         .group_hover(GROUP, |style| style.bg(theme::hover()))
         .child(glyph(data, theme::text()).size_6());
     let name = name.into();
@@ -228,7 +351,10 @@ impl Render for Hint {
             return div();
         }
         let selector = self.name.clone();
-        hint(self.name.clone()).debug_selector(move || format!("tooltip-{selector}"))
+        hint(self.name.clone())
+            // Un texto largo, como una sinopsis, se parte en líneas.
+            .max_w(rems(30.))
+            .debug_selector(move || format!("tooltip-{selector}"))
     }
 }
 
@@ -317,10 +443,115 @@ pub(crate) fn hint_while<F: Fn(&mut Window, &mut App) -> bool + 'static>(
     .size_full()
 }
 
+/// El botón principal de la ficha en Escritorio (maqueta pc-02b): 44 px de alto, esquinas de 12,
+/// letra de 15 e iconos de 19.
+pub(crate) fn sheet_primary(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    icon: impl IntoElement,
+) -> Stateful<Div> {
+    let label = label.into();
+    let face = compact()
+        .bg(theme::ivory())
+        .text_color(theme::on_ivory())
+        .group_hover(GROUP, |style| style.bg(theme::ivory_hover()))
+        .child(icon)
+        .child(label.clone());
+    ringed(id, label, face).rounded(px(SHEET_RADIUS + RING_ROOM))
+}
+
+/// Su acción secundaria, de cristal.
+pub(crate) fn sheet_glass(
+    id: impl Into<ElementId>,
+    data: &'static [u8],
+    label: impl Into<SharedString>,
+) -> Stateful<Div> {
+    let label = label.into();
+    let face = compact()
+        .bg(theme::video_glass())
+        .border_1()
+        .border_color(theme::glass_border())
+        .text_color(theme::text())
+        .group_hover(GROUP, |style| style.bg(theme::hover()))
+        .child(sheet_glyph(data, theme::text()))
+        .child(label.clone());
+    ringed(id, label, face).rounded(px(SHEET_RADIUS + RING_ROOM))
+}
+
+/// Su acción sin texto («+»): 44 × 44, sin caja hasta el puntero.
+pub(crate) fn sheet_icon(
+    id: impl Into<ElementId>,
+    data: &'static [u8],
+    name: impl Into<SharedString>,
+    spot: &str,
+) -> Stateful<Div> {
+    let face = compact()
+        .w(rems(SHEET_HEIGHT))
+        .px_0()
+        .group_hover(GROUP, |style| style.bg(theme::hover()))
+        .child(sheet_glyph(data, theme::text()));
+    let name = name.into();
+    let button = ringed(id, name.clone(), face).rounded(px(SHEET_RADIUS + RING_ROOM));
+    named(button, name, Some(spot))
+}
+
+/// El hueco de `sheet_primary`, con su mismo ancho.
+pub(crate) fn sheet_blocks(label: impl Into<SharedString>) -> Div {
+    div()
+        .relative()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .p(px(RING_ROOM))
+        .child(
+            compact()
+                .invisible()
+                .child(div().size(rems(SHEET_ICON)).flex_none())
+                .child(label.into()),
+        )
+        .child(
+            skeleton::block()
+                .rounded(px(SHEET_RADIUS))
+                .absolute()
+                .top(px(RING_ROOM))
+                .bottom(px(RING_ROOM))
+                .left(px(RING_ROOM))
+                .right(px(RING_ROOM)),
+        )
+}
+
+/// Un icono del tamaño de los botones de la ficha en Escritorio.
+pub(crate) fn sheet_glyph(data: &'static [u8], tint: Rgba) -> Svg {
+    glyph(data, tint).size(rems(SHEET_ICON))
+}
+
+/// Alto de los botones de la ficha en Escritorio (rem).
+pub(crate) const SHEET_HEIGHT: f32 = 2.75;
+/// Lado de sus iconos (rem).
+pub(crate) const SHEET_ICON: f32 = 1.1875;
+/// Sus esquinas (px).
+pub(crate) const SHEET_RADIUS: f32 = 12.;
+
+fn compact() -> Div {
+    div()
+        .h(rems(SHEET_HEIGHT))
+        .flex_grow(1.)
+        .pl(rems(1.125))
+        .pr(rems(1.375))
+        .gap(rems(0.5625))
+        .text_size(rems(0.9375))
+        .font_weight(FontWeight::SEMIBOLD)
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(SHEET_RADIUS))
+}
+
 /// Lo que se ve de un botón en píldora, de 48 px de alto (en rem: crece en televisión).
 fn face() -> Div {
     div()
         .h_12()
+        .flex_grow(1.)
         .text_lg()
         .flex()
         .items_center()
@@ -332,11 +563,15 @@ fn face() -> Div {
 /// Elemento enfocable de un botón en píldora: `face` más el aire del anillo. `name` es lo que oye
 /// un lector de pantalla.
 fn ringed(id: impl Into<ElementId>, name: SharedString, face: Div) -> Stateful<Div> {
+    let selector = name.clone();
+    let face = face.debug_selector(move || format!("face-{selector}"));
     div()
         .id(id)
         .role(Role::Button)
         .aria_label(name)
         .flex_none()
+        .flex()
+        .flex_col()
         .p(px(RING_ROOM))
         .rounded_full()
         .cursor_pointer()

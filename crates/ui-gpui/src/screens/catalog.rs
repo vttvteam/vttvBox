@@ -336,6 +336,12 @@ impl CatalogView {
     /// Aplica el modo al instante y lo guarda; si no se puede guardar, rige esta sesión.
     fn set_mode(&mut self, mode: DisplayMode, cx: &mut Context<Self>) {
         self.mode = mode;
+        for opened in self.trail.iter().chain(&self.opened) {
+            match opened {
+                Opened::Movie(movie) => movie.update(cx, |view, cx| view.set_mode(mode, cx)),
+                Opened::Series(series) => series.update(cx, |view, cx| view.set_mode(mode, cx)),
+            }
+        }
         if let Err(error) = self
             .settings
             .as_ref()
@@ -496,7 +502,11 @@ impl CatalogView {
         let (streams, player) = (self.streams.clone(), self.player.clone());
         let torrents = self.torrents.clone();
         let opened = match title.kind {
-            TitleKind::Movie => Opened::Movie(self.movie(Watch::Movie(title), window, cx)),
+            TitleKind::Movie => {
+                let movie = self.movie(Watch::Movie(title), window, cx);
+                movie.update(cx, MovieView::search);
+                Opened::Movie(movie)
+            }
             TitleKind::Series => {
                 // Las series solo se listan si hay catálogo, así que siempre hay servicio.
                 let Some(catalog) = self.service.clone() else {
@@ -504,6 +514,7 @@ impl CatalogView {
                 };
                 let series = cx.new(|cx| {
                     let mut series = SeriesView::new(title, catalog, streams, player, torrents, cx);
+                    series.set_mode(self.mode, cx);
                     series.track_progress(self.library.progress());
                     series
                 });
@@ -542,6 +553,7 @@ impl CatalogView {
                 cx,
             );
             movie.track_progress(self.library.progress());
+            movie.set_mode(self.mode, cx);
             movie
         });
         cx.subscribe(&movie, |this, _, _: &OpenAddons, cx| this.open_addons(cx))
@@ -687,6 +699,11 @@ impl CatalogView {
     fn close(&mut self, cx: &mut Context<Self>) {
         input::close_screen(cx);
         self.opened = self.trail.pop();
+        match &self.opened {
+            Some(Opened::Movie(movie)) => movie.update(cx, MovieView::come_back),
+            Some(Opened::Series(series)) => series.update(cx, SeriesView::come_back),
+            None => {}
+        }
         self.library.reload_home();
         if self.opened.is_none() && self.destination == Destination::Library {
             self.library.reload();
@@ -815,7 +832,13 @@ impl Render for CatalogView {
             Some(Opened::Series(series)) => series.read(cx).playback(cx),
             None => None,
         };
-        if let Some(player) = playback {
+        let curtain = match &self.opened {
+            Some(Opened::Movie(movie)) => movie.read(cx).curtain(cx),
+            Some(Opened::Series(series)) => series.read(cx).curtain(cx),
+            None => Default::default(),
+        };
+        // El reproductor espera a que la ficha termine de despejarse (CA-184.1).
+        if let Some(player) = playback.filter(|_| !curtain.cleared || curtain.done) {
             return div().size_full().child(player.clone());
         }
 
@@ -944,6 +967,10 @@ impl Render for CatalogView {
             None => (self.destination == Destination::Home).then(|| self.home_scroll.offset().y),
         };
         let header = self.header(cx);
+        let header = match curtain.cleared || curtain.returning {
+            true => div().child(crate::screens::movie::veil(header, "nav-veil", curtain)),
+            false => header,
+        };
         let on_top = theme::nav(cx) == NavPlace::Top;
         let root = div()
             .size_full()
@@ -1080,6 +1107,24 @@ mod tests {
     fn focused(key: &str, cx: &mut gpui::VisualTestContext) {
         cx.update(|window, cx| {
             assert!(input::is_focused(key, window, cx), "foco esperado: {key}");
+        });
+    }
+
+    /// HU-178: el modo llega a la ficha abierta y a la que quedó debajo.
+    #[gpui::test]
+    fn changing_the_mode_reaches_the_open_sheets(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(catalog(2));
+        view.update_in(cx, |view, window, cx| {
+            view.open(title(0), window, cx);
+            view.open(title(1), window, cx);
+            view.television_for_test(cx);
+            let sheets: Vec<_> = (view.trail.iter().chain(&view.opened))
+                .map(|opened| match opened {
+                    Opened::Movie(movie) => movie.read(cx).television(),
+                    Opened::Series(_) => false,
+                })
+                .collect();
+            assert_eq!(sheets, [true, true]);
         });
     }
 
@@ -1364,7 +1409,10 @@ mod tests {
         });
         cx.run_until_parked();
 
-        click("movie/more/11", cx);
+        // La fila asoma al pie: el centro de su tarjeta queda bajo la ventana.
+        cx.update(|window, cx| input::focus_for_test("movie/more/11", window, cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter enter");
 
         let Some(Opened::Movie(second)) = catalog.read_with(cx, |view, _| view.opened.clone())
         else {
@@ -1516,7 +1564,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn an_empty_sources_panel_opens_addons_with_mouse_and_keyboard(cx: &mut TestAppContext) {
+    fn a_sheet_without_addons_leads_to_them_with_mouse_and_keyboard(cx: &mut TestAppContext) {
         cx.update(|cx| cx.bind_keys(input::actions::bindings()));
         let database =
             Arc::new(infra_store::SqliteStore::open(std::path::Path::new(":memory:")).unwrap());
@@ -1524,15 +1572,13 @@ mod tests {
 
         for keyboard in [false, true] {
             catalog.update_in(cx, |catalog, window, cx| catalog.open(title(1), window, cx));
-            click(crate::screens::sources::TRIGGER, cx);
             cx.run_until_parked();
-            assert!(cx.debug_bounds("sources-empty").is_some());
+            assert!(cx.debug_bounds("sheet-nothing").is_some());
+            focused(crate::movie_view::ficha::START, cx);
             if keyboard {
-                cx.simulate_keystrokes("down");
-                focused("sources/addons", cx);
                 cx.simulate_keystrokes("enter");
             } else {
-                click("sources/addons", cx);
+                click(crate::movie_view::ficha::START, cx);
             }
             assert_eq!(section(&catalog, cx), Section::Sources);
             catalog.read_with(cx, |view, _| {
@@ -1965,7 +2011,7 @@ mod tests {
         cx.update(|cx| cx.bind_keys(input::actions::bindings()));
         let (catalog, cx) = cx.add_window_view(catalog(1));
         cx.simulate_keystrokes("enter");
-        click(sources::TRIGGER, cx);
+        cx.run_until_parked();
         let torrents = catalog.read_with(cx, |view, _| view.torrents.clone());
 
         // Lo que hace una fuente torrent con el motor apagado (CA-08.2).
@@ -1977,7 +2023,7 @@ mod tests {
         assert!(!painted("torrents/engine", cx));
         focused("torrents/reject", cx);
         cx.simulate_keystrokes("escape");
-        cx.update(|_, cx| assert_eq!(input::top_dialog(cx), Some(sources::DIALOG)));
+        cx.update(|_, cx| assert_eq!(input::top_dialog(cx), None));
         assert_eq!(
             torrents.read_with(cx, |p, _| p.engine().clone()),
             Engine::Off
@@ -2020,6 +2066,7 @@ mod tests {
                 runtime_minutes: Some(108),
                 directors: Vec::new(),
                 cast: Vec::new(),
+                recommendation_backdrops: Vec::new(),
                 recommendations: Vec::new(),
                 season_count: None,
                 seasons: Vec::new(),
@@ -2234,6 +2281,7 @@ mod tests {
                         character: None,
                         portrait: None,
                     }],
+                    recommendation_backdrops: Vec::new(),
                     recommendations: Vec::new(),
                     season_count: None,
                     seasons: Vec::new(),

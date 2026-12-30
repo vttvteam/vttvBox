@@ -141,6 +141,7 @@ fn art(row: ArtRow) -> TitleDetails {
         runtime_minutes: row.runtime_minutes,
         directors: Vec::new(),
         cast: Vec::new(),
+        recommendation_backdrops: Vec::new(),
         recommendations: Vec::new(),
         season_count: None,
         seasons: Vec::new(),

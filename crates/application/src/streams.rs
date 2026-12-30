@@ -65,6 +65,9 @@ pub enum StreamTarget {
     },
 }
 
+/// Lo que queda por leer de una fuente abierta: sus pistas, con la misma respuesta (AD-243).
+pub type Rest<'a, T> = Box<dyn FnOnce(&AtomicBool) -> Result<T, StreamError> + 'a>;
+
 /// Puerto del protocolo de addons para el recurso `stream` (AD-23).
 pub trait StreamProvider: Send + Sync {
     /// Streams reproducibles de `target` en `addon`. Espera como máximo `wait`.
@@ -108,6 +111,23 @@ pub trait StreamProvider: Send + Sync {
     /// que no sabe probar devuelve siempre [`StreamError::Unavailable`].
     fn answers(&self, _url: &str, _wait: Duration) -> Result<SourceProbe, StreamError> {
         Err(StreamError::Unavailable("no se puede probar".into()))
+    }
+
+    /// Como [`StreamProvider::answers`], y deja leer después las pistas, con `tracks_wait` de
+    /// espera, sin volver a pedir el principio (HU-183). Sin redefinirlo, se piden aparte.
+    ///
+    /// # Errors
+    ///
+    /// Los de [`StreamProvider::answers`].
+    fn open<'a>(
+        &'a self,
+        url: &'a str,
+        wait: Duration,
+        tracks_wait: Duration,
+    ) -> Result<(SourceProbe, Rest<'a, Tracks>), StreamError> {
+        let probe = self.answers(url, wait)?;
+        let rest = move |cancelled: &AtomicBool| self.tracks(url, tracks_wait, cancelled);
+        Ok((probe, Box::new(rest)))
     }
 
     /// Las pistas que declara el vídeo de una dirección directa, leyendo solo sus cabeceras
@@ -709,6 +729,17 @@ impl ReadSources {
     }
 }
 
+/// Un archivo mucho menor que lo anunciado es un aviso y no el video (CA-152.4).
+fn whole(probe: SourceProbe, declared: Option<u64>) -> Result<(), StreamError> {
+    if let (Some(size), Some(declared)) = (probe.size, declared)
+        && size < declared / 10
+    {
+        let why = "pesa mucho menos de lo anunciado";
+        return Err(StreamError::InvalidResponse(why.into()));
+    }
+    Ok(())
+}
+
 /// Lugar de un stream en la lista; el orden es estable.
 fn rank(stream: &Stream) -> (u8, Reverse<u32>, Reverse<u16>) {
     if matches!(stream.source, StreamSource::Url(_)) {
@@ -757,6 +788,10 @@ pub struct StreamsQuery {
     /// `None` solo si no hay ningún addon al que preguntar.
     target: Option<StreamTarget>,
     installed: usize,
+    /// Cuándo terminó la medición de la conexión (HU-180).
+    pub measured_at: Instant,
+    /// Cuándo se supo el id de IMDb; `None` si no hizo falta.
+    pub identified_at: Option<Instant>,
     connection: Connection,
     mbps: Option<f64>,
 }
@@ -1052,31 +1087,31 @@ impl ListStreams {
     ) -> Result<(Duration, SourceProbe), StreamError> {
         let start = Instant::now();
         let probe = self.provider.answers(url, ANSWER_WAIT)?;
-        // Un archivo mucho menor que lo anunciado es un aviso y no el video (CA-152.4).
-        if let (Some(size), Some(declared)) = (probe.size, declared)
-            && size < declared / 10
-        {
-            let why = "pesa mucho menos de lo anunciado";
-            return Err(StreamError::InvalidResponse(why.into()));
-        }
+        whole(probe, declared)?;
         Ok((start.elapsed(), probe))
     }
 
-    /// Los idiomas de una fuente directa según sus pistas (HU-165). No se guardan. Bloquea.
+    /// Como [`ListStreams::answers`], y deja leer después los idiomas con la misma respuesta
+    /// (HU-183). Bloquea.
     ///
     /// # Errors
     ///
-    /// Los de [`StreamProvider::tracks`].
-    pub fn check_languages(
-        &self,
-        url: &str,
-        cancelled: &AtomicBool,
-    ) -> Result<SourceLanguages, StreamError> {
-        let tracks = self.provider.tracks(url, TRACKS_WAIT, cancelled)?;
-        Ok(SourceLanguages::from(&source_codes(&tracks)))
+    /// Los de [`StreamProvider::open`].
+    pub fn open<'a>(
+        &'a self,
+        url: &'a str,
+        declared: Option<u64>,
+    ) -> Result<(Duration, SourceProbe, Rest<'a, SourceLanguages>), StreamError> {
+        let start = Instant::now();
+        let (probe, tracks) = self.provider.open(url, ANSWER_WAIT, TRACKS_WAIT)?;
+        whole(probe, declared)?;
+        let languages = move |cancelled: &AtomicBool| {
+            tracks(cancelled).map(|tracks| SourceLanguages::from(&source_codes(&tracks)))
+        };
+        Ok((start.elapsed(), probe, Box::new(languages)))
     }
 
-    /// Mide la conexión y consulta después a todos los addons a la vez, para que uno lento
+    /// Consulta a todos los addons a la vez, para que uno lento
     /// no sume su espera a la de los demás, sin dejar que el fallo de uno oculte los
     /// streams de otro.
     ///
@@ -1100,7 +1135,7 @@ impl ListStreams {
         self.query(series, Some(episode))
     }
 
-    /// Mide la conexión, elige a quién preguntar y busca el id de IMDb. `episode` es `None`
+    /// Lanza aparte la medición de la conexión (HU-182), elige a quién preguntar y busca el id de IMDb. `episode` es `None`
     /// para una película. Junto a `ask` y `record`, permite mostrar cada respuesta según
     /// llega (AD-80).
     ///
@@ -1113,7 +1148,12 @@ impl ListStreams {
         title: &Title,
         episode: Option<&Episode>,
     ) -> Result<StreamsQuery, StreamsError> {
-        let (connection, mbps) = self.monitor.refresh(title.poster.as_deref());
+        // Vale la última medición; la nueva es para la próxima vez (AD-242).
+        let (connection, mbps) = self.monitor.current();
+        if let Some(poster) = title.poster.clone() {
+            self.monitor.refresh_apart(poster);
+        }
+        let measured_at = Instant::now();
         let mut addons = self.addons.list()?;
         let installed = addons.len();
         addons.retain(|addon| offers_streams(addon, title.kind));
@@ -1133,7 +1173,10 @@ impl ListStreams {
                 },
             })
         };
+        let identified_at = target.is_some().then(Instant::now);
         Ok(StreamsQuery {
+            measured_at,
+            identified_at,
             addons,
             target,
             installed,
@@ -1628,6 +1671,7 @@ mod tests {
             replies(&["A", "B"], ok),
             SLOW,
         );
+        service.measure_connection(Some("poster"));
         let report = service.for_movie(&movie()).unwrap();
         assert_eq!(report.connection, Connection::Slow);
         assert!(report.mbps.unwrap() < 15.0);
@@ -1675,6 +1719,7 @@ mod tests {
     #[test]
     fn a_fast_connection_waits_45_seconds_for_each_addon() {
         let (service, provider) = service(Some("tt1"), &["A"], replies(&["A"], Ok(vec![])));
+        service.measure_connection(Some("poster"));
         let report = service.for_movie(&movie()).unwrap();
         assert_eq!(report.connection, Connection::Stable);
         assert!(report.mbps.unwrap() > 15.0);
@@ -1686,8 +1731,57 @@ mod tests {
         let (service, _, probe) =
             service_with_speed(Some("tt1"), &[], FakeProvider::default(), FAST);
         service.for_movie(&movie()).unwrap();
+        wait_until(|| *probe.calls.lock().unwrap() == 1);
+        // La primera tarda un instante en soltar su turno.
+        wait_until(|| {
+            service.for_movie(&movie()).unwrap();
+            *probe.calls.lock().unwrap() >= 2
+        });
+    }
+
+    /// La medición va en su propio hilo.
+    fn wait_until(done: impl Fn() -> bool) {
+        for _ in 0..3000 {
+            if done() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!("no llegó a tiempo");
+    }
+
+    /// CA-182.1 y CA-182.2: con una medición que no termina, los addons ya se preguntan con el
+    /// valor por defecto; lo que mida queda para la siguiente.
+    #[test]
+    fn addons_do_not_wait_for_the_measurement() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        struct Gate(Mutex<std::sync::mpsc::Receiver<()>>, Arc<AtomicUsize>);
+        impl LinkProbe for Gate {
+            fn sample(&self, _: &str) -> Result<SpeedSample, MetadataError> {
+                self.1.fetch_add(1, Ordering::SeqCst);
+                self.0.lock().unwrap().recv().ok();
+                Ok(SpeedSample {
+                    bytes: SAMPLE_BYTES,
+                    elapsed: Duration::from_millis(SLOW),
+                })
+            }
+        }
+        let (release, gate) = std::sync::mpsc::channel();
+        let (mut service, provider) = service(Some("tt1"), &["A"], replies(&["A"], Ok(vec![])));
+        let samples = Arc::new(AtomicUsize::new(0));
+        let probe = Gate(Mutex::new(gate), samples.clone());
+        let monitor = Arc::new(ConnectionMonitor::new(Arc::new(probe)));
+        service.monitor = monitor.clone();
+        let report = service.for_movie(&movie()).unwrap();
+        assert_eq!((report.connection, report.mbps), (Connection::Stable, None));
+        assert_eq!(provider.asked.lock().unwrap().len(), 1);
+        // Con una medición en curso, la siguiente búsqueda no lanza otra.
         service.for_movie(&movie()).unwrap();
-        assert_eq!(*probe.calls.lock().unwrap(), 2);
+        wait_until(|| samples.load(Ordering::SeqCst) > 0);
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(samples.load(Ordering::SeqCst), 1);
+        release.send(()).unwrap();
+        wait_until(|| monitor.current().0 == Connection::Slow);
     }
 
     #[test]

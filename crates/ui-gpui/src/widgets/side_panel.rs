@@ -1,4 +1,5 @@
-//! Panel lateral para elegir (AD-90, AD-96): «Elegir fuente», «Temporadas» y «Agregar a».
+//! Panel para elegir (AD-90, AD-96): «Otra versión», «Temporadas» y «Agregar a». Va al lado
+//! derecho o, en «Otra versión» de Escritorio, como tarjeta centrada (AD-239).
 
 use crate::input::{self, Spot, actions::GoBack};
 use crate::theme;
@@ -6,8 +7,9 @@ use crate::widgets::button::icon_button;
 use crate::widgets::help::{Button, help};
 use crate::widgets::icon;
 use gpui::{
-    AnyElement, App, Context, Div, FontWeight, ScrollHandle, SharedString, Stateful, Window,
-    anchored, canvas, div, linear_color_stop, linear_gradient, point, prelude::*, px, rems,
+    AnyElement, App, Bounds, Context, Div, Element, ElementId, FontWeight, GlobalElementId,
+    InspectorElementId, LayoutId, Pixels, ScrollHandle, SharedString, Stateful, Window, anchored,
+    canvas, div, linear_color_stop, linear_gradient, point, prelude::*, px, relative, rems, rgba,
 };
 
 /// Panel lateral con título, botón de cerrar y contenido.
@@ -22,11 +24,47 @@ pub(crate) struct SidePanel {
     pub close_key: &'static str,
     /// Aviso detrás del nombre de la obra, en su línea: no mueve nada.
     pub note: Option<SharedString>,
+    /// La obra va debajo del título, y el aviso en una línea propia que se reserva (CA-176.1).
+    pub below: bool,
     /// Los textos de la cabecera se alinean con filas que tienen su propio margen.
     pub inset: bool,
     /// Es una vista dentro de otra: en lugar de la X, una flecha para volver, antes del título.
     pub back: bool,
+    /// Ancho (rem).
+    pub width: f32,
+    /// Cómo se presenta.
+    pub frame: Frame,
+    /// Botones de la cabecera, antes del de cerrar.
+    pub tools: Option<AnyElement>,
 }
+
+/// La forma del panel.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Frame {
+    /// Panel lateral derecho.
+    Side,
+    /// Panel lateral con los márgenes de Televisión (CA-179.6).
+    Television,
+    /// Tarjeta centrada a lo ancho. Su borde de arriba no se mueve: al llegar filas crece hacia
+    /// abajo. `tall` la deja en su alto máximo, para los estados que no tienen alto propio.
+    Card {
+        /// En su alto máximo.
+        tall: bool,
+    },
+}
+
+/// Alto máximo de la tarjeta, como parte del de la ventana.
+const CARD_HEIGHT: f32 = 0.7;
+/// Y lo que deja encima: con su alto máximo queda centrada.
+const CARD_TOP: f32 = (1. - CARD_HEIGHT) / 2.;
+
+/// Un botón de la cabecera de la tarjeta: redondo sobre un fondo tenue.
+pub(crate) fn header_button(button: Stateful<Div>) -> Stateful<Div> {
+    button.size(rems(2.25)).rounded_full().bg(rgba(0xFFFFFF14))
+}
+
+/// El ancho de un panel (rem).
+pub(crate) const WIDTH: f32 = 32.5;
 
 impl SidePanel {
     /// `close` atiende el botón, Esc o el mando y el clic en el velo.
@@ -37,20 +75,17 @@ impl SidePanel {
         cx: &mut Context<V>,
     ) -> AnyElement {
         let dialog = self.dialog;
+        let card = matches!(self.frame, Frame::Card { .. });
         // Sin nombre al enfocarla: bajo la X parecería un segundo botón de cerrar. El foco de
         // partida lo pone el cuerpo; si no hay nada que enfocar, cae aquí.
+        let (glyph, name) = if self.back {
+            (icon::ARROW_LEFT, "Volver")
+        } else {
+            (icon::CLOSE, "Cerrar")
+        };
+        let button = icon_button(self.close_key, glyph, name, None, theme::text());
         let button = input::clickable(
-            if self.back {
-                icon_button(
-                    self.close_key,
-                    icon::ARROW_LEFT,
-                    "Volver",
-                    None,
-                    theme::text(),
-                )
-            } else {
-                icon_button(self.close_key, icon::CLOSE, "Cerrar", None, theme::text())
-            },
+            if card { header_button(button) } else { button },
             Spot::new(self.close_key).in_dialog(dialog),
             cx,
             move |view, _, _, cx| close(view, cx),
@@ -71,38 +106,59 @@ impl SidePanel {
         } else {
             (None, Some(button))
         };
+        let small = || {
+            div()
+                .text_sm()
+                .when(card, |line| line.text_size(rems(0.8125)))
+                .text_color(theme::text_secondary())
+        };
+        let note = self.note.map(|note| {
+            div()
+                .debug_selector(move || format!("{dialog}-more"))
+                .flex_none()
+                .child(note)
+        });
+        let subject =
+            (!self.subject.is_empty()).then(|| div().min_w_0().truncate().child(self.subject));
+        let title = div()
+            .map(|title| {
+                if card {
+                    title.text_xl()
+                } else {
+                    title.text_2xl()
+                }
+            })
+            .font_weight(FontWeight::BOLD)
+            .child(self.title);
+        let lines = div().flex_1().min_w_0();
+        let lines = if self.below {
+            lines
+                .child(title)
+                .children(subject.map(|subject| small().child(subject)))
+                .child(
+                    small()
+                        .h(rems(1.25))
+                        .line_height(rems(1.25))
+                        .flex()
+                        .children(note),
+                )
+        } else {
+            lines
+                .children(
+                    subject.map(|subject| small().flex().gap_3().child(subject).children(note)),
+                )
+                .child(title)
+        };
         let header = div()
             .flex()
             .flex_shrink_0()
             .items_start()
-            .gap_3()
+            .gap_2()
             .when(self.inset && back.is_none(), |header| header.pl_3())
+            .when(card, |header| header.pr_3())
             .children(back)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .children((!self.subject.is_empty()).then(|| {
-                        div()
-                            .flex()
-                            .gap_3()
-                            .text_sm()
-                            .text_color(theme::text_secondary())
-                            .child(div().min_w_0().truncate().child(self.subject))
-                            .children(self.note.map(|note| {
-                                div()
-                                    .debug_selector(move || format!("{dialog}-more"))
-                                    .flex_none()
-                                    .child(note)
-                            }))
-                    }))
-                    .child(
-                        div()
-                            .text_2xl()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.title),
-                    ),
-            )
+            .child(lines)
+            .children(self.tools)
             .children(close_button);
         // Con el ratón no hay pie ni hueco: la lista crece por abajo y ninguna fila se mueve.
         let footer = input::help_state(cx).1.then(|| {
@@ -126,17 +182,40 @@ impl SidePanel {
             .debug_selector(move || format!("{dialog}-panel"))
             // Un clic dentro no llega al velo.
             .occlude()
-            .w(rems(32.5))
+            .w(rems(self.width))
             .max_w_full()
-            .h_full()
             .flex()
             .flex_col()
-            .gap_3()
-            .p_4()
             .bg(theme::surface_color())
             .text_color(theme::text())
-            .border_l_1()
-            .border_color(theme::border())
+            .map(|panel| match self.frame {
+                Frame::Side => panel.h_full().gap_3().p_4(),
+                Frame::Television => panel
+                    .h_full()
+                    .gap_3()
+                    .pt(rems(1.85))
+                    .pb(rems(1.85))
+                    .pl(rems(1.9))
+                    .pr(rems(2.7)),
+                Frame::Card { tall } => panel
+                    .max_h(relative(CARD_HEIGHT / (1. - CARD_TOP)))
+                    .when(tall, |panel| {
+                        panel.h(relative(CARD_HEIGHT / (1. - CARD_TOP)))
+                    })
+                    .gap_2()
+                    .pt(rems(1.375))
+                    .pb_3()
+                    .px_2()
+                    .rounded(px(14.))
+                    .shadow_lg(),
+            })
+            .map(|panel| {
+                if card {
+                    panel.border_1().border_color(rgba(0xFFFFFF12))
+                } else {
+                    panel.border_l_1().border_color(theme::border())
+                }
+            })
             .child(header)
             .children(body)
             .children(footer);
@@ -146,11 +225,24 @@ impl SidePanel {
                 .absolute()
                 .inset_0()
                 .flex()
-                .justify_end()
+                .map(|layer| if card { layer } else { layer.justify_end() })
                 .bg(theme::scrim())
                 .on_action(on_back)
                 .child(outside)
-                .child(panel),
+                .child(if card {
+                    div()
+                        .absolute()
+                        .top(relative(CARD_TOP))
+                        .h(relative(1. - CARD_TOP))
+                        .w_full()
+                        .flex()
+                        .items_start()
+                        .justify_center()
+                        .child(panel)
+                        .into_any_element()
+                } else {
+                    panel.into_any_element()
+                }),
             cx,
         )
     }
@@ -223,4 +315,65 @@ pub(crate) fn over_window(view: Div, window: &Window) -> Div {
                 .child(view),
         ),
     )
+}
+
+/// `child` con otro tamaño de rem: todo lo que mide en rem crece junto (la ficha de Televisión).
+pub(crate) struct Zoomed {
+    /// El rem de `child`.
+    pub rem: Pixels,
+    /// Lo que crece.
+    pub child: AnyElement,
+}
+
+impl Element for Zoomed {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let layout = window.with_rem_size(Some(self.rem), |window| {
+            self.child.request_layout(window, cx)
+        });
+        (layout, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.with_rem_size(Some(self.rem), |window| {
+            self.child.prepaint(window, cx);
+        });
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.with_rem_size(Some(self.rem), |window| self.child.paint(window, cx));
+    }
 }

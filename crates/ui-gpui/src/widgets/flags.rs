@@ -93,6 +93,19 @@ fn mark(language: domain::Language) -> Mark {
 /// un globo, todos del mismo ancho (CA-159.1). Lo que no es bandera va en `ink`, el color del
 /// texto de al lado.
 pub(crate) fn language_flag(language: domain::Language, ink: Rgba) -> impl IntoElement {
+    sized_flag(language, ink, (24., 18., 0.))
+}
+
+/// La de una insignia de la ficha en Escritorio: 16 × 12 con esquinas de 2.
+pub(crate) fn badge_flag(language: domain::Language, ink: Rgba) -> impl IntoElement {
+    sized_flag(language, ink, (16., 12., 2.))
+}
+
+fn sized_flag(
+    language: domain::Language,
+    ink: Rgba,
+    (width, height, radius): (f32, f32, f32),
+) -> impl IntoElement {
     let space = div()
         .w(px(24.))
         .h(px(18.))
@@ -102,8 +115,9 @@ pub(crate) fn language_flag(language: domain::Language, ink: Rgba) -> impl IntoE
         .justify_center();
     match mark(language) {
         Mark::Flag(image) => img(image)
-            .w(px(24.))
-            .h(px(18.))
+            .w(px(width))
+            .h(px(height))
+            .rounded(px(radius))
             .flex_none()
             .into_any_element(),
         Mark::Letters(letters) => space

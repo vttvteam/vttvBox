@@ -1,10 +1,11 @@
 //! Diálogo para guardar la ficha actual en las listas y colecciones del perfil (HU-24, HU-26).
 
-use crate::input::{self, Spot};
+use crate::input::{self, Dir, Spot};
 use crate::screens::library::{ActiveLibrary, SavedList};
+use crate::screens::sources;
 use crate::theme;
 use crate::widgets::{
-    button::round_icon_button,
+    button::{round_icon_button, sheet_icon, tall_round},
     collection_name::CollectionName,
     icon::{self, glyph},
     side_panel::{SidePanel, fading_list},
@@ -130,18 +131,33 @@ impl DestinationKind {
 
 impl AddToPanel {
     /// Dibuja el botón y, si está abierto, el panel. `state` da este panel dentro de la vista que
-    /// lo contiene.
+    /// lo contiene. `on_tv_sheet` es el de la ficha en Televisión: grande y con vuelta a «Otra
+    /// versión» (CA-178.2).
     pub(crate) fn render<V: 'static>(
         &self,
         title: &Title,
+        on_tv_sheet: bool,
         cx: &mut Context<V>,
         state: fn(&mut V) -> &mut Self,
     ) -> (Stateful<Div>, Option<AnyElement>) {
         let opened = title.clone();
-        let trigger = input::clickable(
+        let button = if on_tv_sheet {
             round_icon_button("add-to", icon::PLUS, "Agregar a", TRIGGER)
-                .aria_expanded(self.panel.is_some()),
-            Spot::new(TRIGGER),
+        } else {
+            sheet_icon("add-to", icon::PLUS, "Agregar a", TRIGGER)
+        }
+        .aria_expanded(self.panel.is_some());
+        let mut spot = Spot::new(TRIGGER);
+        if on_tv_sheet {
+            spot = spot.toward(Dir::Left, sources::TRIGGER);
+        }
+        let trigger = input::clickable(
+            if on_tv_sheet {
+                tall_round(button)
+            } else {
+                button
+            },
+            spot,
             cx,
             move |view, _, _, cx| {
                 state(view).panel = Some(Panel::load(&opened, cx));
@@ -347,13 +363,17 @@ impl Panel {
                 .into_any_element()
         }));
         let dialog = SidePanel {
+            width: crate::widgets::side_panel::WIDTH,
             dialog: DIALOG,
             subject: title.name.clone(),
             title: "Agregar a",
             close_key: "add-to/close",
             note: None,
+            below: false,
             inset: false,
             back: false,
+            frame: crate::widgets::side_panel::Frame::Side,
+            tools: None,
         }
         .render(content, move |view, cx| state(view).close(cx), cx);
         div()

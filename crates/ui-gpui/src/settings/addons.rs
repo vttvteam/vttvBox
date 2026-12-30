@@ -555,13 +555,17 @@ impl AddonsPanel {
                     .child(import.text_center()),
             );
         let panel = SidePanel {
+            width: crate::widgets::side_panel::WIDTH,
             dialog: ADD,
             subject: String::new(),
             title: "Agregar addon",
             close_key: "addons/close",
             note: None,
+            below: false,
             inset: false,
             back: false,
+            frame: crate::widgets::side_panel::Frame::Side,
+            tools: None,
         }
         .render(vec![body.into_any_element()], Self::close_add, cx);
         over_window(div().absolute().inset_0().child(panel), window)
@@ -698,7 +702,7 @@ impl Render for AddonsPanel {
             name,
             label(
                 name,
-                "Al abrir «Elegir fuente», prueba las primeras y aparta las que no \
+                "Al abrir una ficha, prueba las primeras y aparta las que no \
                  responden. Se conecta a ellas aunque no las elijas. Los torrents solo se prueban \
                  con su motor activo. Los enlaces directos se comprueban siempre.",
             ),

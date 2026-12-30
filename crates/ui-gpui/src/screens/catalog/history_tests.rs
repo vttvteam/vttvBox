@@ -269,6 +269,8 @@ fn the_intro_is_asked_once_and_neither_a_failure_nor_the_switch_stops_the_video(
         let title = movie(id);
         cx.update(|window, cx| catalog.update(cx, |view, cx| view.open(title, window, cx)));
         cx.run_until_parked();
+        // El enlace de las fuentes se mueve al acabar la búsqueda.
+        checked(cx);
         click("movie/play", cx);
         checked(cx);
         click("sources/row/0-0", cx);
@@ -323,6 +325,8 @@ fn fallback_subtitles_are_added_only_when_the_media_has_none(cx: &mut TestAppCon
         cx.executor().advance_clock(Duration::from_secs(2));
         cx.run_until_parked();
     };
+    // El enlace de las fuentes se mueve al acabar la búsqueda.
+    checked(cx);
     click("movie/play", cx);
     checked(cx);
     click("sources/row/0-0", cx);
@@ -370,6 +374,8 @@ fn exit_saves_latest_position_and_resume_waits_for_a_fresh_source(cx: &mut TestA
     let title = movie(1);
     cx.update(|window, cx| catalog.update(cx, |view, cx| view.open(title, window, cx)));
     cx.run_until_parked();
+    // El enlace de las fuentes se mueve al acabar la búsqueda.
+    checked(cx);
     click("movie/play", cx);
     checked(cx);
     click("sources/row/0-0", cx);
@@ -421,6 +427,8 @@ fn exit_saves_latest_position_and_resume_waits_for_a_fresh_source(cx: &mut TestA
         view.opened_movie().unwrap().read(cx).resume_for_test()
     });
     assert_eq!(resume, Some(303.));
+    // El enlace de las fuentes se mueve al acabar la búsqueda.
+    checked(cx);
     click("movie/play", cx);
     checked(cx);
     player.calls.lock().unwrap().clear();
@@ -454,6 +462,8 @@ fn a_position_still_waiting_for_data_is_not_saved(cx: &mut TestAppContext) {
     let title = movie(1);
     cx.update(|window, cx| catalog.update(cx, |view, cx| view.open(title, window, cx)));
     cx.run_until_parked();
+    // El enlace de las fuentes se mueve al acabar la búsqueda.
+    checked(cx);
     click("movie/play", cx);
     checked(cx);
     click("sources/row/0-0", cx);
@@ -493,6 +503,8 @@ fn switching_profile_releases_playback_and_saves_for_the_original_profile(cx: &m
         catalog.update(cx, |view, cx| view.open(movie(1), window, cx));
     });
     cx.run_until_parked();
+    // El enlace de las fuentes se mueve al acabar la búsqueda.
+    checked(cx);
     click("movie/play", cx);
     checked(cx);
     click("sources/row/0-0", cx);
@@ -534,6 +546,8 @@ fn history_retains_watched_on_rewatch_and_both_tabs_confirm_removal(cx: &mut Tes
     let title = movie(2);
     cx.update(|window, cx| catalog.update(cx, |view, cx| view.open(title, window, cx)));
     cx.run_until_parked();
+    // El enlace de las fuentes se mueve al acabar la búsqueda.
+    checked(cx);
     click("movie/play", cx);
     checked(cx);
     click("sources/row/0-0", cx);
@@ -779,6 +793,8 @@ fn the_fallback_is_asked_when_no_subtitle_is_in_the_wanted_language(cx: &mut Tes
     let title = movie(1);
     cx.update(|window, cx| catalog.update(cx, |view, cx| view.open(title, window, cx)));
     cx.run_until_parked();
+    // El enlace de las fuentes se mueve al acabar la búsqueda.
+    checked(cx);
     click("movie/play", cx);
     checked(cx);
     // Se sale antes de que cargue: esa búsqueda ya no añade nada.
@@ -811,6 +827,8 @@ fn the_fallback_is_asked_when_no_subtitle_is_in_the_wanted_language(cx: &mut Tes
     wants(domain::Language::English, cx);
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
+    // El enlace de las fuentes se mueve al acabar la búsqueda.
+    checked(cx);
     click("movie/play", cx);
     checked(cx);
     click("sources/row/0-0", cx);
@@ -854,5 +872,5 @@ fn without_its_last_source_a_card_opens_the_list_or_the_sheet(cx: &mut TestAppCo
 
     click("continue/1", cx);
     assert!(!visible("sources/row/0-0", cx));
-    cx.update(|window, cx| assert!(input::is_focused("movie/play", window, cx)));
+    cx.update(|window, cx| assert!(input::is_focused("movie/start", window, cx)));
 }

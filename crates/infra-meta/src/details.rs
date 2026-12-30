@@ -75,6 +75,19 @@ impl TmdbClient {
                 .flatten()
                 .find(|&minutes| minutes > 0),
         };
+        let mut recommendation_backdrops = Vec::new();
+        let recommendations = details
+            .recommendations
+            .and_then(|page| page.results)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|recommended| {
+                let title = self.title(kind, recommended.item.into());
+                let art = self.sized_image_url(recommended.backdrop_path, BACKDROP_SIZE);
+                recommendation_backdrops.extend(art.map(|url| (title.id, url)));
+                title
+            })
+            .collect();
         Ok(TitleDetails {
             title: self.title(kind, details.item.into()),
             backdrop: self.sized_image_url(details.backdrop_path, BACKDROP_SIZE),
@@ -105,13 +118,8 @@ impl TmdbClient {
                     })
                 })
                 .collect(),
-            recommendations: details
-                .recommendations
-                .and_then(|page| page.results)
-                .unwrap_or_default()
-                .into_iter()
-                .map(|item| self.title(kind, item.into()))
-                .collect(),
+            recommendation_backdrops,
+            recommendations,
             season_count: details.number_of_seasons,
             seasons: details.season_list.into_seasons(),
         })
@@ -243,7 +251,14 @@ struct CrewItem {
 
 #[derive(Deserialize)]
 struct Recommendations<T> {
-    results: Option<Vec<T>>,
+    results: Option<Vec<Recommended<T>>>,
+}
+
+#[derive(Deserialize)]
+struct Recommended<T> {
+    #[serde(flatten)]
+    item: T,
+    backdrop_path: Option<String>,
 }
 
 #[derive(Deserialize)]

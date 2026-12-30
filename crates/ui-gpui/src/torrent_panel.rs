@@ -222,7 +222,7 @@ impl TorrentPanel {
                 name,
                 label(
                     name,
-                    "Al abrir «Elegir fuente», analiza hasta 20 torrents sin idioma o variante de español indicados.",
+                    "Al abrir una ficha, analiza hasta 20 torrents sin idioma o variante de español indicados.",
                 ),
                 automatic,
                 cx,

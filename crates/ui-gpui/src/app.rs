@@ -364,12 +364,13 @@ mod tests {
 
             cx.update(|window, cx| input::focus_for_test("catalog/movie/0", window, cx));
             send(Activate, cx);
-            focused(crate::screens::sources::TRIGGER, cx);
+            focused(crate::movie_view::ficha::START, cx);
+            send(Back, cx);
+            focused("catalog/movie/0", cx);
+            // Los addons no reconocen el título: el botón principal es «Ir a Catálogo» (CA-177.2).
             send(Activate, cx);
-            focused("sources/close", cx);
-            send(Back, cx);
-            focused(crate::screens::sources::TRIGGER, cx);
-            send(Back, cx);
+            focused(crate::movie_view::ficha::START, cx);
+            send(Activate, cx);
             focused("catalog/movie/0", cx);
 
             send(Down, cx);

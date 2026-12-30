@@ -8,6 +8,7 @@ use super::tracks::{self, Tracks};
 use crate::input::{self, Dir, Spot, actions::*};
 use crate::screens::sources;
 use crate::theme;
+use crate::timing::Timing;
 use crate::widgets::button::{button, ivory_button};
 use application::{
     PlaybackInfo, PlaybackState, Player, PreferredAudio, Received, SubtitlePreference,
@@ -15,10 +16,10 @@ use application::{
 };
 use futures::{StreamExt, channel::mpsc};
 use gpui::{
-    Animation, AnimationExt, Bounds, ClickEvent, Context, DispatchPhase, Div, EventEmitter,
-    FocusHandle, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels,
-    RenderImage, ScrollEvent, SharedString, Task, Window, WindowBackgroundAppearance,
-    accesskit::Role, canvas, deferred, div, img, prelude::*, px,
+    Animation, AnimationExt, AnyWeakView, Bounds, ClickEvent, Context, DispatchPhase, Div,
+    EventEmitter, FocusHandle, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ObjectFit, Pixels, RenderImage, ScrollEvent, SharedString, Task, Window,
+    WindowBackgroundAppearance, accesskit::Role, canvas, deferred, div, img, prelude::*, px,
 };
 use image::{Frame, RgbaImage};
 use smallvec::smallvec;
@@ -27,6 +28,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Lo que tarda la ficha en fundirse con el primer fotograma (CA-184.4).
+const SHEET_FADE: Duration = Duration::from_millis(120);
 const HIDE_AFTER: Duration = Duration::from_secs(4);
 const NOTICE_TIME: Duration = Duration::from_secs(6);
 /// Segundos que se dejan entre un salto y lo último recibido.
@@ -138,11 +141,18 @@ pub(crate) struct PlayerView {
     waiting_for_source: bool,
     /// Ya llegó el primer fotograma del medio en curso.
     pub(super) started: bool,
+    /// Los relojes del intento, hasta el primer fotograma (HU-180).
+    timing: Option<Timing>,
+    /// Ya se anotó la apertura.
+    open_timed: bool,
     pub(super) cover: Cover,
     download: Download,
     stall: Stall,
     /// La pantalla de apertura se está fundiendo con el vídeo.
     fading: Option<Task<()>>,
+    /// La ficha que espera delante hasta el primer fotograma, en vez de la pantalla de apertura
+    /// (AD-240).
+    sheet: Option<AnyWeakView>,
     /// «Elegir otra fuente», cuando la apertura tarda.
     retry_focus: FocusHandle,
     /// Ya se le dio el foco a «Elegir otra fuente» de este fallo (CA-44.1).
@@ -243,9 +253,12 @@ impl PlayerView {
             progress: None,
             waiting_for_source: false,
             started: false,
+            timing: None,
+            open_timed: false,
             download: Download::new(cx.background_executor().now()),
             stall: Stall::default(),
             fading: None,
+            sheet: None,
             retry_focus: cx.focus_handle(),
             failure_offered: false,
             player,
@@ -308,6 +321,10 @@ impl PlayerView {
                 PlaybackState::Playing | PlaybackState::Paused
             );
         if !self.started && opened {
+            self.note_opened();
+            if let Some(timing) = self.timing.take() {
+                timing.line("primer_fotograma", cx.background_executor().now());
+            }
             let covered = self.loading();
             self.started = true;
             if covered {
@@ -322,9 +339,47 @@ impl PlayerView {
         cx.notify();
     }
 
+    /// Lo que se va a ver se anota con estos relojes (HU-180).
+    pub(crate) fn time(&mut self, timing: Option<Timing>) {
+        (self.timing, self.open_timed) = (timing, false);
+    }
+
+    fn note_opened(&mut self) {
+        if let Some(timing) = self.timing
+            && !self.open_timed
+            && !self.waiting_for_source
+            && let Some(at) = self.player.info().loaded_at
+            && timing.click.is_some_and(|click| at >= click)
+        {
+            self.open_timed = true;
+            timing.line("apertura", at);
+        }
+    }
+
+    /// Espera tras `sheet` y no tras la pantalla de apertura.
+    pub(crate) fn wait_on(&mut self, sheet: AnyWeakView) {
+        self.sheet = Some(sheet);
+    }
+
+    /// Desde la ficha, un fallo antes del primer fotograma vuelve a ella (CA-184.5).
+    fn back_to_sheet(&mut self, cx: &mut Context<Self>) {
+        if self.sheet.is_some() && !self.started && self.failed() {
+            cx.emit(PlayerAction::Back);
+        }
+    }
+
+    /// Las teclas son de los botones de la pantalla y no del vídeo.
+    fn keys_to_buttons(&self) -> bool {
+        self.ending() || self.failed() || (self.sheet.is_some() && self.loading())
+    }
+
     pub(super) fn fade(&mut self, cx: &mut Context<Self>) {
+        let time = match self.sheet {
+            Some(_) => SHEET_FADE,
+            None => loading::FADE,
+        };
         self.fading = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(loading::FADE).await;
+            cx.background_executor().timer(time).await;
             this.update(cx, |view, cx| {
                 view.fading = None;
                 cx.notify();
@@ -358,7 +413,7 @@ impl PlayerView {
     }
 
     /// Se ve la pantalla de apertura: aún no hay fotograma ni nada que lo impida (CA-63.5).
-    pub(super) fn loading(&self) -> bool {
+    pub(crate) fn loading(&self) -> bool {
         !self.started
             && self.message.is_none()
             && !matches!(
@@ -394,6 +449,7 @@ impl PlayerView {
         if self.waiting_for_source {
             return;
         }
+        self.note_opened();
         let mut info = self.player.info();
         if info.state == PlaybackState::Ended {
             // El backend libera el medio; la barra conserva la duración del que terminó.
@@ -441,6 +497,7 @@ impl PlayerView {
         if self.tracks.open && self.tracks.refresh_due(cx.background_executor().now()) {
             cx.notify();
         }
+        self.back_to_sheet(cx);
         self.settle_audio(cx);
         self.settle_subtitles(cx);
         self.read_notice(cx);
@@ -593,6 +650,7 @@ impl PlayerView {
         self.download = Download::new(cx.background_executor().now());
         self.stall = Stall::default();
         self.fading = None;
+        self.sheet = None;
         if self.upnext.restart() {
             // Los botones del final se van: el foco vuelve al reproductor.
             window.focus(&self.focus, cx);
@@ -645,6 +703,7 @@ impl PlayerView {
             Err(message) => {
                 self.info.state = PlaybackState::Failed(String::new());
                 self.set_message(Some(message), cx);
+                self.back_to_sheet(cx);
             }
         }
     }
@@ -711,7 +770,8 @@ impl PlayerView {
         cx.emit(PlayerAction::ChooseSource);
     }
 
-    fn failed(&self) -> bool {
+    /// Si la fuente no se pudo reproducir.
+    pub(crate) fn failed(&self) -> bool {
         matches!(self.info.state, PlaybackState::Failed(_))
     }
 
@@ -1215,7 +1275,7 @@ impl Render for PlayerView {
                 // principal del mando pausa siempre.
                 let from_pad = input::help_state(cx).0.is_some();
                 // En la pantalla del final y en la de fallo pulsa el botón enfocado.
-                if this.ending() || this.failed() {
+                if this.keys_to_buttons() {
                     return cx.propagate();
                 }
                 // Con el aviso de tardanza, el botón principal y Enter lo pulsan.
@@ -1239,14 +1299,14 @@ impl Render for PlayerView {
                 this.perform(command, w, cx)
             }))
             .on_action(cx.listener(|this, _: &controls::TogglePause, w, cx| {
-                if this.ending() || this.failed() {
+                if this.keys_to_buttons() {
                     return cx.propagate();
                 }
                 this.perform(Command::Pause, w, cx)
             }))
             // En la pantalla del final y en la de fallo las flechas recorren los botones.
             .on_action(cx.listener(|this, _: &MoveLeft, w, cx| {
-                if this.ending() || this.failed() {
+                if this.keys_to_buttons() {
                     return cx.propagate();
                 }
                 if !this.pad_move(Dir::Left, w, cx) {
@@ -1254,7 +1314,7 @@ impl Render for PlayerView {
                 }
             }))
             .on_action(cx.listener(|this, _: &MoveRight, w, cx| {
-                if this.ending() || this.failed() {
+                if this.keys_to_buttons() {
                     return cx.propagate();
                 }
                 if !this.pad_move(Dir::Right, w, cx) {
@@ -1262,7 +1322,7 @@ impl Render for PlayerView {
                 }
             }))
             .on_action(cx.listener(|this, _: &MoveUp, w, cx| {
-                if this.ending() || this.failed() {
+                if this.keys_to_buttons() {
                     return cx.propagate();
                 }
                 if !this.pad_move(Dir::Up, w, cx) {
@@ -1270,7 +1330,7 @@ impl Render for PlayerView {
                 }
             }))
             .on_action(cx.listener(|this, _: &MoveDown, w, cx| {
-                if this.ending() || this.failed() {
+                if this.keys_to_buttons() {
                     return cx.propagate();
                 }
                 if !this.pad_move(Dir::Down, w, cx) {
@@ -1330,18 +1390,30 @@ impl Render for PlayerView {
         let now = cx.background_executor().now();
         let status = self.loading().then(|| self.loading_status(now));
         // El botón toma el foco solo si nadie lo tiene, y lo devuelve al irse.
-        let late = status.as_ref().is_some_and(|status| status.late);
+        // Sobre la ficha, «Elegir otra fuente» lo pone ella (CA-184.3).
+        let late = self.sheet.is_none() && status.as_ref().is_some_and(|status| status.late);
         if late && self.focus.is_focused(window) {
             window.focus(&self.retry_focus, cx);
         } else if !late && self.retry_focus.is_focused(window) {
             window.focus(&self.focus, cx);
         }
         let growing = self.growing(window);
+        let sheet = self.sheet.as_ref().and_then(AnyWeakView::upgrade);
+        let sheet = sheet.map(|sheet| {
+            div()
+                .absolute()
+                .inset_0()
+                .bg(theme::bg())
+                .debug_selector(|| "player-sheet".into())
+                .child(sheet)
+        });
         if !self.ending() {
             self.upnext.end_shown = false;
         }
         if let Some(layers) = growing {
             player = player.children(layers).child(controls::loading_back(cx));
+        } else if status.is_some() && sheet.is_some() {
+            player = player.child(div().absolute().inset_0().occlude().children(sheet));
         } else if let Some(status) = &status {
             let retry = late.then(|| {
                 let name = "Elegir otra fuente";
@@ -1359,7 +1431,13 @@ impl Render for PlayerView {
                 .children(self.entering(screen))
                 .child(controls::loading_back(cx));
         } else {
-            if self.fading.is_some() && self.upnext.bare_fade {
+            if let Some(sheet) = sheet.filter(|_| self.fading.is_some()) {
+                player = player.child(sheet.with_animation(
+                    "player-sheet-out",
+                    Animation::new(SHEET_FADE),
+                    |sheet, gone| sheet.opacity(1. - gone),
+                ));
+            } else if self.fading.is_some() && self.upnext.bare_fade {
                 player = player.child(self.leaving_photo());
             } else if self.fading.is_some() {
                 let last = self.loading_status(now);

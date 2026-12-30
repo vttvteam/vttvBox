@@ -169,6 +169,8 @@ struct Nav {
     meanwhile: usize,
     /// Veces que la persona movió el foco con las flechas o el mando.
     moves: u64,
+    /// En este fotograma solo se alcanzan los elementos `awake`: el resto se está despejando.
+    sealed: bool,
     /// Lo último que se usó fue el teclado o el mando: el anillo de foco se ve (CA-50.8).
     keyboard: bool,
     /// Mando que fue lo último usado aparte del ratón; `None` si fue el teclado.
@@ -194,6 +196,7 @@ impl Default for Nav {
             origins: Vec::new(),
             meanwhile: 0,
             moves: 0,
+            sealed: false,
             keyboard: true,
             pad: None,
             from_pad: None,
@@ -232,6 +235,7 @@ impl Nav {
         let dialog = self.active_dialog();
         (0..self.items.len())
             .filter(|&i| self.items[i].spot.dialog == dialog)
+            .filter(|&i| !self.sealed || dialog.is_some() || self.items[i].spot.awake)
             .collect()
     }
 
@@ -252,8 +256,7 @@ impl Nav {
         window: Size<Pixels>,
     ) -> Option<usize> {
         let item = |p: usize| &self.items[pool[p]];
-        if let Some((toward, key)) = &item(at).spot.toward
-            && *toward == dir
+        if let Some((_, key)) = item(at).spot.toward.iter().find(|(of, _)| *of == dir)
             && let Some(to) = (0..pool.len()).find(|&p| item(p).spot.key == *key)
         {
             return Some(to);
@@ -433,7 +436,9 @@ pub struct Spot {
     /// El lado de la ventana en el que está esa barra, si es vertical.
     side: Option<Dir>,
     /// Adónde lleva una flecha cuando no vale el vecino por posición.
-    toward: Option<(Dir, SharedString)>,
+    toward: Vec<(Dir, SharedString)>,
+    /// Se alcanza también con la pantalla sellada (`seal`).
+    awake: bool,
 }
 
 impl Spot {
@@ -448,8 +453,15 @@ impl Spot {
             menu: None,
             bar: false,
             side: None,
-            toward: None,
+            toward: Vec::new(),
+            awake: false,
         }
+    }
+
+    /// Se alcanza también con la pantalla sellada (`seal`).
+    pub fn awake(mut self) -> Self {
+        self.awake = true;
+        self
     }
 
     /// De la barra de navegación: desde el contenido se llega subiendo, no de lado. Si está en un
@@ -486,7 +498,7 @@ impl Spot {
 
     /// En `dir` se va a `key`, si se está pintando.
     pub fn toward(mut self, dir: Dir, key: impl Into<SharedString>) -> Self {
-        self.toward = Some((dir, key.into()));
+        self.toward.push((dir, key.into()));
         self
     }
 
@@ -745,11 +757,12 @@ pub fn clickable<V: 'static>(
     let handle = handle_for(&spot.key, cx);
     let listener: Listener = Rc::new(cx.listener(f));
     let on_click = listener.clone();
-    let dialog = spot.dialog;
+    let (dialog, awake) = (spot.dialog, spot.awake);
     let ring_shown = ring_now(cx);
     register(
         el.on_click(move |event, window, cx| {
-            if cx.default_global::<Nav>().active_dialog() == dialog {
+            let nav = cx.default_global::<Nav>();
+            if nav.active_dialog() == dialog && (awake || dialog.is_some() || !nav.sealed) {
                 on_click(event, window, cx);
             }
         }),
@@ -803,6 +816,7 @@ pub fn root(el: Div, cx: &mut App) -> Div {
     let nav = cx.default_global::<Nav>();
     nav.items.clear();
     nav.pages.clear();
+    nav.sealed = false;
     // Capa transparente que absorbe los clics; los diálogos se pintan encima (`dialog`).
     let backdrop = nav
         .modal()
@@ -912,6 +926,12 @@ pub fn refocus(key: impl Into<SharedString>, cx: &mut App) {
         key: key.into(),
         previous: Vec::new(),
     });
+}
+
+/// Hasta el próximo fotograma, fuera de un diálogo solo valen los elementos `awake` (CA-184.1):
+/// lo que se desvanece sigue pintado, pero ya no recibe foco ni clics.
+pub fn seal(cx: &mut App) {
+    cx.default_global::<Nav>().sealed = true;
 }
 
 /// Cuántas veces se ha movido el foco a mano: si cambió, la persona ya tocó la pantalla.

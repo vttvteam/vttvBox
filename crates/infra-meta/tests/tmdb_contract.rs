@@ -551,7 +551,8 @@ async fn movie_details_include_credits_and_recommendations_in_one_request() {
             },
             "recommendations": {
                 "results": [{"id": 9, "title": "Similar", "release_date": "2020-01-01",
-                             "poster_path": "/similar.jpg", "overview": "Otra sinopsis"}]
+                             "poster_path": "/similar.jpg", "overview": "Otra sinopsis",
+                             "backdrop_path": "/apaisada.jpg"}]
             }
         })))
         .expect(1)
@@ -581,6 +582,7 @@ async fn movie_details_include_credits_and_recommendations_in_one_request() {
                 character: Some("Papel".into()),
                 portrait: Some(format!("{images}/w185/foto.jpg")),
             }],
+            recommendation_backdrops: vec![(9, format!("{images}/w1280/apaisada.jpg"))],
             recommendations: vec![Title {
                 original_language: None,
                 id: 9,

@@ -1,6 +1,7 @@
 //! Puerto del reproductor (HU-03, HU-18). Sin dependencias de interfaz ni de libmpv.
 
 use domain::{AudioPreference, Language, Preferences, is_commentary, is_forced, is_sdh};
+use std::time::Instant;
 
 /// Error del reproductor, sin detalles del backend concreto.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -326,6 +327,8 @@ pub struct PlaybackInfo {
     /// `Some` mientras el reproductor espera datos, a mitad de la reproducción o tras un salto:
     /// porcentaje (0 a 100) del búfer que necesita para seguir. `state` no cambia.
     pub buffering: Option<u8>,
+    /// Cuándo se abrió el medio actual (HU-180).
+    pub loaded_at: Option<Instant>,
 }
 
 /// Cómo se está mostrando el vídeo, para el monitor de recursos (HU-119).

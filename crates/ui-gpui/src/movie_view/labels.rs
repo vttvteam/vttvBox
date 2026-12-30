@@ -119,7 +119,7 @@ pub(crate) fn ordered(found: &[Language], wanted: Option<Language>) -> Vec<Langu
 pub(crate) fn short(language: Language) -> &'static str {
     match language {
         Language::SpanishLatam => "Latino",
-        Language::SpanishSpain => "España",
+        Language::SpanishSpain => "Castellano",
         other => other.name().unwrap_or("Otro"),
     }
 }

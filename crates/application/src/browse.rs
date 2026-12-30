@@ -579,6 +579,7 @@ mod tests {
                 character: None,
                 portrait: None,
             }],
+            recommendation_backdrops: Vec::new(),
             recommendations: vec![
                 title("Sin póster", "Sinopsis", None),
                 recommendation.clone(),
@@ -593,6 +594,7 @@ mod tests {
         assert_eq!(
             service.details(TitleKind::Series, 7).unwrap(),
             TitleDetails {
+                recommendation_backdrops: Vec::new(),
                 recommendations: vec![recommendation],
                 seasons: vec![season(1, 8), season(0, 3)],
                 ..details

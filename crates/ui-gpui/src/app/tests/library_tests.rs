@@ -325,6 +325,8 @@ fn gamepad_stays_in_add_to_and_returns_to_the_trigger(cx: &mut TestAppContext) {
     let cx = open(cx);
     click("catalog/movie/0", cx);
     let mut send = connect_for_test(cx);
+    // Entre el botón principal y «+» está «Descargar».
+    send(Right, cx);
     send(Right, cx);
     focused("add-to/open", cx);
     send(Activate, cx);
