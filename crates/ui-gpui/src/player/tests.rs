@@ -17,6 +17,7 @@ pub(crate) enum Call {
     Subtitle(Option<u32>),
     /// Idioma y título.
     AddSubtitle(Option<String>, Option<String>),
+    StartAt(f64),
     Stop,
 }
 
@@ -75,6 +76,10 @@ impl Player for FakePlayer {
 
     fn load_source(&self, _: Box<dyn MediaSource>) -> Result<(), PlayerError> {
         self.load("")
+    }
+
+    fn start_next_at(&self, secs: f64) {
+        self.record(Call::StartAt(secs));
     }
 
     fn add_subtitle(&self, subtitle: ExternalSubtitle) {
@@ -645,8 +650,8 @@ fn track_panel_lists_marks_switches_and_closes_without_pausing(cx: &mut TestAppC
     assert_eq!(marked(cx), (vec![1], vec![11]));
     assert!(player.calls.lock().unwrap().is_empty());
     cx.simulate_keystrokes("enter");
-    cx.simulate_keystrokes("down enter up up enter"); // «Desactivados»
-    cx.simulate_keystrokes("enter down enter");
+    cx.simulate_keystrokes("down enter up enter"); // «Desactivados»
+    cx.simulate_keystrokes("enter down enter enter"); // La primera de «Más idiomas».
     assert_eq!(
         *player.calls.lock().unwrap(),
         [
@@ -656,7 +661,8 @@ fn track_panel_lists_marks_switches_and_closes_without_pausing(cx: &mut TestAppC
         ]
     );
     assert_eq!(marked(cx), (vec![2], vec![10]));
-    cx.simulate_keystrokes("escape");
+    // De «Subtítulos» a los ajustes, y fuera.
+    cx.simulate_keystrokes("escape escape");
     assert!(!view.read_with(cx, |v, _| v.tracks.open));
     // El foco volvió al reproductor: espacio pausa.
     cx.simulate_keystrokes("space");
@@ -1066,6 +1072,71 @@ fn the_active_track_is_highlighted_without_a_check_mark(cx: &mut TestAppContext)
     cx.simulate_keystrokes("t down enter");
     assert!(cx.debug_bounds("selected-label").is_some());
     assert!(cx.debug_bounds("check").is_none());
+}
+
+/// HU-191: a mano quedan «Desactivados» y los idiomas del perfil; el resto y el estilo, dentro.
+#[gpui::test]
+fn the_subtitle_menu_keeps_the_profile_languages_at_hand(cx: &mut TestAppContext) {
+    let (_, player, cx) = open_with_subtitles(cx, LATINO);
+    have(
+        &player,
+        vec![
+            subtitle(1, "es-419", false, false),
+            subtitle(2, "fre", false, false),
+        ],
+        cx,
+    );
+    let painted = |key: &str, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| input::is_painted_for_test(key, cx))
+    };
+    let click = |key: &str, cx: &mut VisualTestContext| {
+        let at = cx.update(|_, cx| input::center_for_test(key, cx));
+        cx.simulate_click(at, Modifiers::default());
+        cx.run_until_parked();
+    };
+    cx.simulate_keystrokes("t");
+    click("player/menu/Subtítulos", cx);
+    assert!(painted("player/sub/off", cx) && painted("player/sub/1", cx));
+    assert!(!painted("player/sub/2", cx) && !painted("player/menu/Tamaño", cx));
+    click("player/menu/Más idiomas", cx);
+    assert!(painted("player/sub/2", cx) && !painted("player/sub/1", cx));
+    cx.simulate_keystrokes("escape");
+    click("player/menu/Estilo", cx);
+    assert!(painted("player/menu/Tamaño", cx));
+    assert!(painted("player/menu/Sincronización", cx));
+}
+
+/// CA-190.5: en Televisión el panel ocupa el lado derecho a toda la altura y se maneja con flechas.
+#[gpui::test]
+fn on_television_the_menu_is_a_full_height_side_panel(cx: &mut TestAppContext) {
+    let (view, player, cx) = open(cx);
+    with_tracks(&player);
+    view.update(cx, |view, _| view.television = true);
+    cx.simulate_resize(size(px(1920.), px(1080.)));
+    cx.update(|window, _| window.set_rem_size(px(20.)));
+    cx.executor().advance_clock(REFRESH_INFO);
+    cx.simulate_keystrokes("t down enter");
+    cx.run_until_parked();
+    let panel = cx.debug_bounds("player-tracks-panel").unwrap();
+    assert_eq!(
+        (panel.top(), panel.bottom(), panel.right(), panel.size.width),
+        (px(0.), px(1080.), px(1920.), px(700.))
+    );
+    cx.simulate_keystrokes("down enter");
+    assert!(
+        player.calls.lock().unwrap().contains(&Call::Audio(2)),
+        "{:?} {:?} {}",
+        player.calls.lock().unwrap(),
+        cx.update(|window, cx| (
+            input::is_focused("player/audio/1", window, cx),
+            input::is_focused("player/audio/2", window, cx),
+            input::is_focused("player/tracks/close", window, cx),
+            input::top_dialog(cx)
+        )),
+        view.read_with(cx, |v, _| v.tracks.open)
+    );
+    cx.simulate_keystrokes("escape");
+    assert!(!view.read_with(cx, |view, _| view.tracks.open));
 }
 
 /// CA-18.12: el centro pausa con un clic y cada lado salta con dos.

@@ -10,6 +10,7 @@ use crate::movie_view::checks::{self, Check, Checks, Link, LinkKey};
 use crate::movie_view::download::Download;
 use crate::movie_view::ficha::subtitles_mark;
 use crate::movie_view::labels::{self, Label};
+use crate::player::dubs::Dub;
 use crate::screens::mascot::{self, Mascot, Scene, mascot};
 use crate::theme;
 use crate::torrent_panel::Engine;
@@ -907,6 +908,46 @@ impl Found {
         self.tables.truncate(1);
         self.tables.insert(0, (key, table.clone()));
         table
+    }
+
+    /// Un idioma y la mejor fuente de cada uno entre las que no son `playing`, en el orden de la
+    /// tabla (CA-190.1). Las que no respondieron o no tienen semillas no se ofrecen.
+    pub(crate) fn dubs(&mut self, key: TableKey, checks: &Checks, playing: &Stream) -> Vec<Dub> {
+        let table = self.table(key, checks);
+        let Some(read) = &self.read else {
+            return Vec::new();
+        };
+        let read: std::collections::HashMap<_, _> = (read.in_tab(&SourceTab::All, &|_| None).shown)
+            .into_iter()
+            .map(|source| (source.id, source))
+            .collect();
+        let mut dubs: Vec<Dub> = Vec::new();
+        for row in &table.rows {
+            if row.stream.source == playing.source
+                || row.seeders == Some(0)
+                || row.link.is_some_and(Link::failed)
+            {
+                continue;
+            }
+            let Some(source) = read.get(&row.id) else {
+                continue;
+            };
+            let spoken = source.languages(checks::known(&checks.states, &source.stream));
+            for language in spoken {
+                if language.name().is_some() && !dubs.iter().any(|dub| dub.language == language) {
+                    dubs.push(Dub {
+                        language,
+                        quality: row.resolution.clone(),
+                        stream: row.stream.clone(),
+                    });
+                }
+            }
+        }
+        // Un «español» sin precisar sobra si ya se sabe de alguno cuál es.
+        if (dubs.iter()).any(|dub| Language::SPANISH_VARIANTS.contains(&dub.language)) {
+            dubs.retain(|dub| dub.language != Language::Spanish);
+        }
+        dubs
     }
 
     /// Las que se ven, en el orden en que conviene probarlas (CA-158.3 y CA-158.4): la recordada,

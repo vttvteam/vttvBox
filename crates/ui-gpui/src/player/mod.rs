@@ -1,5 +1,7 @@
 /// Barra de controles y teclas.
 pub(crate) mod controls;
+/// Cambiar de idioma con otra fuente.
+pub(crate) mod dubs;
 pub(crate) mod intro;
 pub(crate) mod loading;
 /// Monitor de recursos.

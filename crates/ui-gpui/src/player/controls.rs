@@ -510,7 +510,8 @@ pub(super) fn band(view: &PlayerView, window: &Window, cx: &mut Context<PlayerVi
         .flex()
         .flex_col()
         .gap(px(12.))
-        .when(view.tracks.open, |dock| {
+        // En Televisión el panel va al lado, a toda la altura.
+        .when(view.tracks.open && !view.television, |dock| {
             dock.child(super::tracks::tracks_panel(view, window, cx))
         })
         .child(deferred(body.occlude()))

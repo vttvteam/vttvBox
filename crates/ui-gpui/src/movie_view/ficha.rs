@@ -983,7 +983,12 @@ impl MovieView {
 }
 
 /// El anillo de espera; quieto con «Reducir movimiento».
-fn waiting_ring(id: &'static str, size: f32, ink: gpui::Rgba, still: bool) -> AnyElement {
+pub(crate) fn waiting_ring(
+    id: &'static str,
+    size: f32,
+    ink: gpui::Rgba,
+    still: bool,
+) -> AnyElement {
     let ring = svg()
         .data(icon::RING)
         .size(rems(size))

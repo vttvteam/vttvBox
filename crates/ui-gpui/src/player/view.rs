@@ -1,4 +1,5 @@
 use super::controls::{self, Command, Slider, Step};
+use super::dubs::{Changing, Dub};
 use super::intro::IntroSkip;
 use super::loading::{self, Cover, Download, Stall, Status};
 use super::monitor::{self, Monitor, Readings};
@@ -56,6 +57,12 @@ pub(crate) enum PlayerAction {
     Replay,
     /// Volver a «Elegir fuente» porque esta no trae el idioma (CA-64.7).
     ChooseSource,
+    /// Pasar a la fuente de ese idioma del menú Audio (HU-190).
+    Dub(usize),
+    /// La fuente a la que se cambiaba no respondió.
+    ChangeFailed,
+    /// El cambio de fuente terminó.
+    Changed,
     /// Ya se sabe cuántos segundos dura el medio (HU-101).
     Measured(f64),
     /// Ya se conocen las pistas de audio del medio (CA-65.6).
@@ -141,6 +148,14 @@ pub(crate) struct PlayerView {
     pub(crate) info: PlaybackInfo,
     pub(super) progress: Option<PlaybackProgress>,
     waiting_for_source: bool,
+    /// Los idiomas que ofrecen otras fuentes ya encontradas (HU-190).
+    pub(super) dubs: Vec<Dub>,
+    /// El idioma original del título.
+    pub(super) original: Option<domain::Language>,
+    /// Se está pasando a otra fuente.
+    pub(super) changing: Option<Changing>,
+    /// Los menús van en el panel lateral de Televisión (CA-190.5).
+    pub(crate) television: bool,
     /// Ya llegó el primer fotograma del medio en curso.
     pub(super) started: bool,
     /// Los relojes del intento, hasta el primer fotograma (HU-180).
@@ -273,6 +288,10 @@ impl PlayerView {
             info: player.info(),
             progress: None,
             waiting_for_source: false,
+            dubs: Vec::new(),
+            original: None,
+            changing: None,
+            television: false,
             started: false,
             timing: None,
             open_timed: false,
@@ -436,6 +455,7 @@ impl PlayerView {
     /// Se ve la pantalla de apertura: aún no hay fotograma ni nada que lo impida (CA-63.5).
     pub(crate) fn loading(&self) -> bool {
         !self.started
+            && self.changing.is_none()
             && self.message.is_none()
             && !matches!(
                 self.info.state,
@@ -468,6 +488,7 @@ impl PlayerView {
             cx.notify();
         }
         if self.waiting_for_source {
+            self.settle_change(None, cx);
             return;
         }
         self.note_opened();
@@ -479,6 +500,9 @@ impl PlayerView {
                 .duration_secs
                 .or(info.position_secs)
                 .or(self.info.position_secs);
+        }
+        if self.settle_change(Some(&info), cx) {
+            return;
         }
         if info.duration_secs.is_some() && self.received.is_some() {
             self.info.duration_secs = info.duration_secs;
@@ -560,6 +584,10 @@ impl PlayerView {
     pub(crate) fn prefer_tracks(&mut self, preferences: TrackPreferences) {
         self.subtitles = preferences.select(&[]).1;
         self.track_preferences = preferences;
+    }
+
+    pub(super) fn subtitle_languages(&self) -> Vec<domain::Language> {
+        self.track_preferences.subtitle_languages()
     }
 
     /// Ya no van a llegar más subtítulos de este medio (CA-60.4).
@@ -652,7 +680,10 @@ impl PlayerView {
 
     /// Vuelve a empezar con el medio que se acaba de cargar.
     pub(crate) fn restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.drop_frame(window);
+        // Al cambiar de fuente el último fotograma se queda detrás del aviso.
+        if self.changing.is_none() {
+            self.drop_frame(window);
+        }
         self.waiting_for_source = false;
         self.info = self.player.info();
         if let Some(progress) = &mut self.progress {
@@ -722,6 +753,15 @@ impl PlayerView {
                 self.set_message(None, cx);
             }
             Err(message) => {
+                let failed = PlaybackInfo {
+                    state: PlaybackState::Failed(String::new()),
+                    ..PlaybackInfo::default()
+                };
+                self.waiting_for_source = false;
+                if self.settle_change(Some(&failed), cx) {
+                    return;
+                }
+                self.waiting_for_source = true;
                 self.info.state = PlaybackState::Failed(String::new());
                 self.set_message(Some(message), cx);
                 self.back_to_sheet(cx);
@@ -941,7 +981,12 @@ impl PlayerView {
             }
             Command::Mute => self.set_mute(!self.muted()),
             Command::Fullscreen => window.toggle_fullscreen(),
-            Command::Tracks if self.has_tracks() && !self.loading() && !self.ending() => {
+            Command::Tracks
+                if self.has_tracks()
+                    && self.changing.is_none()
+                    && !self.loading()
+                    && !self.ending() =>
+            {
                 self.tracks_from_button = self.tracks_focus.is_focused(window);
                 self.tracks.open = true;
                 self.tracks.reset();
@@ -1047,7 +1092,8 @@ impl PlayerView {
         }
     }
 
-    pub(super) fn close_tracks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Cierra el panel de pistas y devuelve el foco a donde estaba.
+    pub(crate) fn close_tracks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.tracks.open {
             self.tracks.open = false;
             self.player.watch_menu(false);
@@ -1501,6 +1547,12 @@ impl Render for PlayerView {
                     .children(self.intro_button(window, cx))
                     .children(self.notice_guard());
             }
+        }
+        player = player.children(self.changing_notice(cx).map(deferred));
+        if self.television && self.tracks.open {
+            let panel = tracks::tracks_panel(self, window, cx);
+            let side = div().absolute().inset_0().flex().justify_end();
+            player = player.child(side.child(panel));
         }
         if !self.notices.is_empty() {
             // Bajo la cabecera, y sin tapar los clics: no hay nada que pulsar.

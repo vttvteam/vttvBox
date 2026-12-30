@@ -313,6 +313,32 @@ fn plays_a_source_read_inside_the_process() {
     player.stop();
 }
 
+/// CA-190.2: la carga siguiente empieza donde se pide y la de después, desde el principio.
+/// Requiere `VTTVBOX_TEST_MEDIA_FILE` de al menos 20 s.
+#[test]
+#[ignore = "necesita libmpv y VTTVBOX_TEST_MEDIA_FILE"]
+fn the_next_load_starts_where_asked_and_only_that_one() {
+    let path = std::env::var("VTTVBOX_TEST_MEDIA_FILE").unwrap();
+    let player = MpvPlayer::open_default().unwrap();
+    let open = || Box::new(FileSource(std::fs::File::open(&path).unwrap()));
+    player.start_next_at(10.0);
+    player.load_source(open()).unwrap();
+    let playing = |i: &PlaybackInfo| {
+        i.state == PlaybackState::Playing && i.position_secs.is_some_and(|at| at > 0.0)
+    };
+    let first = wait_for(&player, "empieza en 10 s", playing);
+    assert!(
+        (first.position_secs.unwrap() - 10.0).abs() <= 2.0,
+        "{first:?}"
+    );
+    player.load_source(open()).unwrap();
+    // Hasta la primera lectura del medio nuevo, la posición aún es la del anterior.
+    wait_for(&player, "desde el principio", |i| {
+        playing(i) && i.position_secs.is_some_and(|at| at < 5.0)
+    });
+    player.stop();
+}
+
 /// HU-64 y CA-66.9 contra la libmpv real. Requiere `VTTVBOX_TEST_LANG_FILE`, un MKV con el audio
 /// `eng` marcado por defecto, `spa` «Castellano» y `spa` «Latino», en ese orden. Se genera con:
 /// `ffmpeg -f lavfi -i testsrc=d=3 -f lavfi -i sine=d=3 -map 0 -map 1 -map 1 -map 1 -c:a aac

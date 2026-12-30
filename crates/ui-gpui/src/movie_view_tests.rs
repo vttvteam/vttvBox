@@ -64,7 +64,8 @@ impl Render for MoviePage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let movie = self.movie.read(cx);
         if let Some(playback) = movie.playback() {
-            return div().size_full().child(playback.clone());
+            let torrents = movie.torrents.clone();
+            return div().size_full().child(playback.clone()).child(torrents);
         }
         let torrents = movie.torrents.clone();
         let activate = input::clickable(
@@ -2103,4 +2104,142 @@ fn filter_footer_counts_sources_that_answered(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert_progress("Status Respondieron: 1 de 1", cx);
+}
+
+fn dubbed(description: &str) -> Stream {
+    let mut stream = http();
+    stream.description = description.into();
+    stream.source = StreamSource::Url(format!("http://127.0.0.1/{}.mp4", description.len()));
+    stream
+}
+
+/// Reproduce la primera de `streams` con el perfil en inglés y abre el menú Audio.
+fn audio_menu(
+    cx: &mut TestAppContext,
+    streams: Vec<Stream>,
+) -> (
+    Entity<MoviePage>,
+    Entity<PlayerView>,
+    &mut VisualTestContext,
+    Arc<FakePlayer>,
+) {
+    let (page, cx, player) = movie_page(cx);
+    speaks(Some(Language::English), cx);
+    click(sources::TRIGGER, cx);
+    update_sources(&page, ready(streams), cx);
+    cx.simulate_keystrokes("enter");
+    playing(&player, vec![audio_track(1, "eng", true)], cx);
+    let movie = page.read_with(cx, |page, _| page.movie.clone());
+    let view = movie.read_with(cx, |movie, _| movie.playback().unwrap().clone());
+    frame(&view, &player, cx);
+    cx.simulate_keystrokes("t down enter");
+    cx.run_until_parked();
+    player.calls.lock().unwrap().clear();
+    (page, view, cx, player)
+}
+
+fn versions() -> Vec<Stream> {
+    vec![
+        dubbed("1080p English"),
+        dubbed("1080p Audio Latino"),
+        dubbed("720p Audio Castellano."),
+    ]
+}
+
+fn painted(key: &str, cx: &mut VisualTestContext) -> bool {
+    cx.update(|_, cx| input::is_painted_for_test(key, cx))
+}
+
+/// CA-190.1: las pistas del archivo y, debajo, los idiomas que solo están en otras fuentes.
+#[gpui::test]
+fn the_audio_menu_lists_the_tracks_and_then_other_sources(cx: &mut TestAppContext) {
+    let (_, view, cx, _) = audio_menu(cx, versions());
+    let dubs = view.read_with(cx, |view, _| {
+        (0..)
+            .map_while(|i| view.dub(i).map(|d| (d.language, d.quality.clone())))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(
+        dubs,
+        [
+            (Language::SpanishLatam, Some("1080p".to_owned())),
+            (Language::SpanishSpain, Some("720p".to_owned())),
+        ]
+    );
+    let top = |key: &str, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| input::center_for_test(key, cx)).y
+    };
+    let (track, first) = (top("player/audio/1", cx), top("player/dub/0", cx));
+    assert!(track < first && first < top("player/dub/1", cx));
+}
+
+/// CA-190.2: la otra fuente se carga donde iba, con su aviso y sin la pantalla de apertura.
+#[gpui::test]
+fn choosing_a_dub_loads_that_source_at_the_same_minute(cx: &mut TestAppContext) {
+    let (_, view, cx, player) = audio_menu(cx, versions());
+    click("player/dub/0", cx);
+    cx.run_until_parked();
+    assert_eq!(
+        *player.calls.lock().unwrap(),
+        [Call::StartAt(20.), Call::Load]
+    );
+    assert_eq!(
+        player.preferred.lock().unwrap().last().unwrap().0,
+        Some(Language::SpanishLatam)
+    );
+    assert!(cx.debug_bounds("player-changing").is_some());
+    assert!(cx.debug_bounds("player-tracks-panel").is_none());
+    assert!(!view.read_with(cx, |view, _| view.loading()));
+    playing(&player, vec![audio_track(1, "es-419", true)], cx);
+    assert!(cx.debug_bounds("player-changing").is_none());
+    assert!(!view.read_with(cx, |view, _| view.loading()));
+}
+
+/// CA-190.3: si no responde, vuelve la anterior en el mismo minuto y lo dice.
+#[gpui::test]
+fn a_dub_that_fails_goes_back_to_the_previous_source(cx: &mut TestAppContext) {
+    let (page, view, cx, player) = audio_menu(cx, versions());
+    let movie = page.read_with(cx, |page, _| page.movie.clone());
+    let before = movie.read_with(cx, |movie, _| movie.current.clone());
+    click("player/dub/0", cx);
+    cx.run_until_parked();
+    player.calls.lock().unwrap().clear();
+    player.info.lock().unwrap().state = PlaybackState::Failed("caída".into());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+    assert_eq!(
+        *player.calls.lock().unwrap(),
+        [Call::StartAt(20.), Call::Load]
+    );
+    assert!(movie.read_with(cx, |movie, _| movie.current == before));
+    assert!(cx.debug_bounds("player-notice").is_some());
+    assert!(cx.debug_bounds("player-changing").is_none());
+    assert!(!view.read_with(cx, |view, _| view.failed()));
+}
+
+/// CA-190.2: un torrent con el motor apagado pide antes el consentimiento y no corta lo que se ve.
+#[gpui::test]
+fn a_torrent_dub_asks_for_consent_and_rejecting_keeps_playing(cx: &mut TestAppContext) {
+    let torrent = seeded("1080p Audio Latino 👤 5");
+    let (page, _, cx, player) = audio_menu(cx, vec![dubbed("1080p English"), torrent]);
+    click("player/dub/0", cx);
+    cx.run_until_parked();
+    cx.update(|_, cx| assert_eq!(input::top_dialog(cx), Some(torrent_panel::DIALOG)));
+    assert!(player.calls.lock().unwrap().is_empty());
+    let torrents = page.read_with(cx, |page, cx| page.movie.read(cx).torrents.clone());
+    torrents.update(cx, TorrentPanel::reject);
+    cx.run_until_parked();
+    assert!(player.calls.lock().unwrap().is_empty());
+    page.read_with(cx, |page, cx| {
+        assert!(page.movie.read(cx).playback().is_some() && !page.went_back);
+    });
+}
+
+/// CA-190.4: sin otras fuentes, solo las pistas.
+#[gpui::test]
+fn without_other_sources_the_audio_menu_shows_only_the_tracks(cx: &mut TestAppContext) {
+    let (_, _, cx, _) = audio_menu(cx, vec![dubbed("1080p English")]);
+    assert!(painted("player/audio/1", cx));
+    assert!(!painted("player/dub/0", cx));
 }

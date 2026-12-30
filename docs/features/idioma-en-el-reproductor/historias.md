@@ -18,7 +18,7 @@ Cubre: RF-36.3.
 4. CA-190.4: Si no hay otras fuentes ya encontradas (por ejemplo, al reproducir una descarga sin conexión), solo se ven las pistas del archivo.
 5. CA-190.5: Se maneja con ratón, teclado y mando. En TV es el panel lateral de opciones grandes.
 
-**Estado.** pendiente.
+**Estado.** en progreso: implementada (Lucas, 2026-12-30); criterios en `docs/04-calidad.md`.
 
 ## HU-191: El menú Subtítulos como en la maqueta
 
@@ -31,4 +31,4 @@ Cubre: RF-36.3.
 1. CA-191.1: El menú Subtítulos muestra «Desactivados», los idiomas del perfil que trae el archivo o el servicio de subtítulos, «Más idiomas ›» con el resto, y «Estilo ›» con el estilo actual debajo («Predeterminado»). Un punto marca el elegido.
 2. CA-191.2: Las funciones que ya existen (buscar subtítulos, retraso, estilo) siguen accesibles dentro de «Más idiomas ›» y «Estilo ›».
 
-**Estado.** pendiente.
+**Estado.** en progreso: implementada (Lucas, 2026-12-30); criterios en `docs/04-calidad.md`.

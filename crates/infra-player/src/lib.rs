@@ -153,6 +153,8 @@ enum Command {
     Load(String),
     /// Medio leído dentro del proceso (AD-34).
     LoadSource(Box<dyn MediaSource>),
+    /// La siguiente carga empieza en ese segundo (HU-190).
+    StartAt(f64),
     /// Añade un subtítulo sin mostrarlo.
     AddSubtitle(ExternalSubtitle),
     /// Cambia el idioma de audio de los medios siguientes.
@@ -405,6 +407,13 @@ impl Player for MpvPlayer {
     fn prefer_tracks(&self, preferences: TrackPreferences) {
         self.shared
             .send(|s| s.commands.push_back(Command::PreferTracks(preferences)));
+    }
+
+    fn start_next_at(&self, secs: f64) {
+        if secs.is_finite() && secs >= 0.0 {
+            self.shared
+                .send(|s| s.commands.push_back(Command::StartAt(secs)));
+        }
     }
 
     fn add_subtitle(&self, subtitle: ExternalSubtitle) {
@@ -701,6 +710,9 @@ fn run(
     // Las prioridades de la siguiente carga no modifican la que ya empezó.
     let mut preferred = TrackPreferences::default();
     let mut opening = TrackPreferences::default();
+    // Dónde empieza la siguiente carga, y si mpv aún tiene puesto el de la última.
+    let mut start = None;
+    let mut started_at = false;
     loop {
         let (commands, render, events) = {
             let mut signal = lock(&shared.signal);
@@ -727,6 +739,7 @@ fn run(
                     return;
                 }
                 Command::PreferTracks(preferences) => preferred = preferences,
+                Command::StartAt(secs) => start = Some(secs),
                 Command::Resize => {
                     // mpv sigue por su cuenta el tamaño de una ventana.
                     if surface.as_ref().is_some_and(|s| s.window.is_none()) {
@@ -753,6 +766,15 @@ fn run(
                     if let (Command::Stop, Some(surface)) = (&command, &mut surface) {
                         surface.release(&core);
                     }
+                    // Después de `prepare`: la vía compatible estrena núcleo.
+                    if opens {
+                        let at: Option<f64> = start.take();
+                        started_at = at.is_some();
+                        let at = at.map_or_else(|| "none".to_owned(), |secs| secs.to_string());
+                        warn_control_error(core.set_property("start", &at));
+                    } else if matches!(command, Command::Stop) {
+                        start = None;
+                    }
                     apply(&core, &shared, command, &mut subtitles);
                 }
             }
@@ -760,6 +782,10 @@ fn run(
         if events {
             let seen = drain_events(&core, &shared, &opening);
             if seen.loaded {
+                // Cambiar de calidad vuelve a abrir el medio: no debe saltar atrás.
+                if std::mem::take(&mut started_at) {
+                    warn_control_error(core.set_property("start", "none"));
+                }
                 subtitles.media_loaded(&core);
                 if shared.apply_defaults.swap(false, Ordering::AcqRel) {
                     use application::Adjustment::*;
@@ -926,8 +952,8 @@ fn apply(core: &Core, shared: &Shared, command: Command, subtitles: &mut Subtitl
             subtitles.reset();
             core.command(&["stop"])
         }
-        // El hilo atiende estas tres antes de llegar aquí.
-        Command::PreferTracks(_) | Command::Resize | Command::Quit => Ok(()),
+        // El hilo atiende estas antes de llegar aquí.
+        Command::PreferTracks(_) | Command::StartAt(_) | Command::Resize | Command::Quit => Ok(()),
     };
     if let Err(why) = result {
         tracing::warn!(%why, "mpv rechazó una orden");

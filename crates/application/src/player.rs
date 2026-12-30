@@ -237,6 +237,19 @@ impl TrackPreferences {
         }
     }
 
+    /// Los idiomas de subtítulos del perfil, en orden y sin repetir.
+    pub fn subtitle_languages(&self) -> Vec<Language> {
+        let mut languages = Vec::new();
+        for SubtitlePreference(primary, alternative) in self.subtitles() {
+            for language in [primary, alternative].into_iter().flatten() {
+                if !languages.contains(&language) {
+                    languages.push(language);
+                }
+            }
+        }
+        languages
+    }
+
     /// Primera preferencia de audio resuelta.
     pub fn first_audio(&self) -> Option<Language> {
         self.rows.first().map(|&(language, _)| language)
@@ -414,6 +427,8 @@ pub trait Player: Send + Sync {
     fn prefer_tracks(&self, preferences: TrackPreferences) {
         self.prefer_audio(preferences.first_audio());
     }
+    /// El siguiente medio que se cargue empieza en `secs` (HU-190). `stop` lo descarta.
+    fn start_next_at(&self, _secs: f64) {}
     /// Añade un subtítulo al medio en reproducción, sin seleccionarlo. Si el medio aún no
     /// terminó de cargar, se añade al terminar. El reproductor no accede a la red por él.
     fn add_subtitle(&self, subtitle: ExternalSubtitle);

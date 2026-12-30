@@ -129,6 +129,11 @@ impl PlaybackProgress {
             .or_else(|| Some(self.entry.position_secs).filter(|position| *position > 0.))
     }
 
+    /// Lo mismo se sigue viendo desde otra fuente (HU-190).
+    pub fn change_source(&mut self, source: Option<String>) {
+        self.entry.source = source;
+    }
+
     /// Empieza de nuevo desde el principio.
     pub fn restart(&mut self, now: Instant) {
         self.resume = None;

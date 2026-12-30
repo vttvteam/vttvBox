@@ -1,6 +1,8 @@
 use super::controls::{Command, TRACKS_DIALOG as TRACKS};
 use super::view::PlayerView;
 use crate::input::{self, Spot};
+use crate::movie_view::labels;
+use crate::screens::library::ActiveLibrary;
 use crate::theme;
 use crate::widgets::icon;
 use crate::widgets::selectable::marked;
@@ -8,15 +10,20 @@ use crate::widgets::{
     button::{button, square},
     text_field::{Submit, TextField},
 };
-use application::Track;
+use application::{Track, preferred_subtitle};
 use domain::Language;
 use gpui::{
-    AnyElement, Context, FontWeight, ScrollHandle, SharedString, Window, div, prelude::*, px,
+    AnyElement, Context, FontWeight, ScrollHandle, SharedString, Window, accesskit::Toggled, div,
+    prelude::*, px, rems,
 };
 
 use super::monitor::Monitor;
 use crate::widgets::icon::glyph;
 use application::{Adjustment, Aspect, MediaMenu};
+
+/// Texto de una opción y de su nota en el panel de Televisión (rem).
+const TV_TEXT: f32 = 1.5;
+const TV_NOTE: f32 = 1.2;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -32,6 +39,8 @@ enum Page {
     Upload,
     Delay,
     Scale,
+    More,
+    Style,
     Stats,
 }
 impl Page {
@@ -48,13 +57,16 @@ impl Page {
             Self::Upload => "Límite de subida",
             Self::Delay => "Sincronización",
             Self::Scale => "Tamaño",
+            Self::More => "Más idiomas",
+            Self::Style => "Estilo",
             Self::Stats => "Estadísticas",
         }
     }
     fn parent(self) -> Self {
         match self {
             Self::Download | Self::Upload => Self::Torrent,
-            Self::Delay | Self::Scale => Self::Subs,
+            Self::Delay | Self::Scale => Self::Style,
+            Self::More | Self::Style => Self::Subs,
             _ => Self::Root,
         }
     }
@@ -118,6 +130,8 @@ enum Action {
     Adjust(Adjustment),
     Audio(u32),
     Sub(Option<u32>),
+    /// Un idioma de otra fuente, por su puesto en el menú.
+    Dub(usize),
     Monitor,
     Limit(bool, u32),
 }
@@ -128,6 +142,8 @@ impl Action {
             Self::Adjust(a) => v.player.adjust(a),
             Self::Audio(id) => v.pick_audio(id, cx),
             Self::Sub(id) => v.pick_subtitle(id, cx),
+            // Quien abre la fuente cierra el panel.
+            Self::Dub(index) => return v.pick_dub(index, cx),
             Self::Monitor => {
                 Monitor::toggle(cx);
                 cx.notify();
@@ -147,6 +163,9 @@ struct Rows<'a, 'b> {
     scroll: &'a ScrollHandle,
     cx: &'a mut Context<'b, PlayerView>,
     initial: bool,
+    /// Ninguna fila es la elegida: el foco empieza en la primera.
+    first: bool,
+    television: bool,
 }
 impl Rows<'_, '_> {
     fn note(&mut self, text: impl Into<SharedString>) {
@@ -167,13 +186,19 @@ impl Rows<'_, '_> {
             Action::Audio(id) => format!("player/audio/{id}"),
             Action::Sub(Some(id)) => format!("player/sub/{id}"),
             Action::Sub(None) => "player/sub/off".into(),
+            Action::Dub(index) => format!("player/dub/{index}"),
             _ => format!("player/choice/{i}"),
         };
         let mut spot = Spot::new(key).in_dialog(TRACKS).in_list(self.scroll, i);
-        if !self.initial && (selected || matches!(action, Action::Open(_) | Action::Monitor)) {
+        let start = selected || matches!(action, Action::Open(_) | Action::Monitor);
+        if !self.initial && (start || self.first) {
             spot = spot.initial();
             self.initial = true;
         }
+        // En Televisión, opciones grandes (CA-190.5).
+        let el = el.when(self.television, |el| {
+            el.py(rems(0.9)).text_size(rems(TV_TEXT))
+        });
         self.items.push(
             input::clickable(el.flex_shrink_0(), spot, self.cx, move |v, _, _, cx| {
                 action.run(v, cx)
@@ -187,6 +212,95 @@ impl Rows<'_, '_> {
             action,
             selected,
         )
+    }
+    /// El punto del elegido, o su sitio, para que los textos queden alineados.
+    fn dot(on: bool) -> gpui::Div {
+        div()
+            .size(rems(0.375))
+            .flex_none()
+            .rounded_full()
+            .when(on, |dot| dot.bg(theme::ivory()))
+    }
+    fn line(&self, label: String, note: Option<String>) -> gpui::Div {
+        let size = if self.television { TV_NOTE } else { 0.75 };
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(label)
+            .children(note.map(|note| {
+                div()
+                    .text_size(rems(size))
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(theme::text_secondary())
+                    .child(note)
+            }))
+    }
+    fn row(&self, spoken: String) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id(("menu", self.items.len()))
+            .role(gpui::accesskit::Role::Button)
+            .aria_label(spoken)
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_2()
+            .py_2()
+            .rounded_md()
+            .cursor_pointer()
+            .text_sm()
+            .hover(|s| s.bg(theme::hover()))
+    }
+    /// Una pista o un idioma: con su punto si es el elegido (CA-190.1).
+    fn choice(&mut self, label: String, note: Option<String>, selected: bool, action: Action) {
+        let spoken = match &note {
+            Some(note) => format!("{label}, {note}"),
+            None => label.clone(),
+        };
+        let line = self.line(label, note).when(selected, |line| {
+            line.debug_selector(|| "selected-label".into())
+        });
+        let el = self
+            .row(spoken)
+            .when(selected, |el| el.font_weight(FontWeight::SEMIBOLD))
+            .child(Self::dot(selected))
+            .child(line);
+        // Otra fuente no es una pista que esté puesta o quitada: es un botón.
+        let state = if selected {
+            Toggled::True
+        } else {
+            Toggled::False
+        };
+        let el = match action {
+            Action::Dub(_) => el,
+            _ => el.aria_toggled(state),
+        };
+        self.push(el, action, selected)
+    }
+    /// Lleva a otra página, sin icono y alineada con las pistas.
+    fn entry(&mut self, page: Page, note: Option<String>) {
+        let spoken = match &note {
+            Some(note) => format!("{}, {note}", page.title()),
+            None => page.title().into(),
+        };
+        let el = self
+            .row(spoken)
+            .child(Self::dot(false))
+            .child(self.line(page.title().into(), note))
+            .child(glyph(icon::CHEVRON_RIGHT, theme::text_secondary()).size_4());
+        self.push(el, Action::Open(page), false);
+    }
+    fn separator(&mut self) {
+        self.items.push(
+            div()
+                .flex_shrink_0()
+                .h(px(1.))
+                .mx_2()
+                .my_1()
+                .bg(theme::border())
+                .into_any_element(),
+        );
     }
     fn link(&mut self, page: Page, ico: &'static [u8], value: String) {
         let label = page.title();
@@ -447,52 +561,30 @@ fn options(rows: &mut Rows, view: &PlayerView, m: &MediaMenu, page: Page) {
     match page {
         Page::Root => root(rows, view, m),
         Page::Torrent | Page::Download | Page::Upload => transfer_rows(rows, page, view, m),
-        Page::Audio | Page::Subs => {
-            let audio = page == Page::Audio;
-            let tracks = if audio {
-                &view.info.audio_tracks
-            } else {
-                &view.info.subtitle_tracks
-            };
-            if tracks.is_empty() {
-                rows.note(if audio {
-                    "Sin pistas de audio."
-                } else {
-                    "Sin subtítulos."
-                })
-            }
-            if !audio && !tracks.is_empty() {
-                rows.option(
-                    "Desactivados".into(),
-                    !tracks.iter().any(|t| t.selected),
-                    Action::Sub(None),
-                )
-            }
+        Page::Audio => audio(rows, view),
+        Page::Subs => subtitles(rows, view, m),
+        Page::More => {
+            let tracks = &view.info.subtitle_tracks;
+            let main = main_subtitles(view);
             for (t, label) in tracks.iter().zip(track_labels(tracks)) {
-                rows.option(
-                    label,
-                    t.selected,
-                    if audio {
-                        Action::Audio(t.id)
-                    } else {
-                        Action::Sub(Some(t.id))
-                    },
-                )
+                if !main.iter().any(|shown| shown.id == t.id) {
+                    rows.choice(label, None, t.selected, Action::Sub(Some(t.id)))
+                }
             }
-            if !audio && !tracks.is_empty() {
-                rows.link(
-                    Page::Delay,
-                    icon::SLIDERS,
-                    m.delay
-                        .map_or_else(String::new, |n| format!("{} s", decimal(n))),
-                );
-                rows.link(
-                    Page::Scale,
-                    icon::CAPTIONS,
-                    m.scale
-                        .map_or_else(String::new, |n| format!("{} %", decimal(n * 100.))),
-                )
-            }
+        }
+        Page::Style => {
+            rows.link(
+                Page::Delay,
+                icon::SLIDERS,
+                m.delay
+                    .map_or_else(String::new, |n| format!("{} s", decimal(n))),
+            );
+            rows.link(
+                Page::Scale,
+                icon::CAPTIONS,
+                m.scale
+                    .map_or_else(String::new, |n| format!("{} %", decimal(n * 100.))),
+            )
         }
         Page::Stats => {
             rows.summary(m);
@@ -558,6 +650,97 @@ fn options(rows: &mut Rows, view: &PlayerView, m: &MediaMenu, page: Page) {
         }
     }
 }
+fn audio(rows: &mut Rows, view: &PlayerView) {
+    let tracks = &view.info.audio_tracks;
+    if tracks.is_empty() {
+        rows.note("Sin pistas de audio.")
+    }
+    let spoken = |t: &Track| Language::of_track(t.lang.as_deref(), t.title.as_deref());
+    for (t, mut label) in tracks.iter().zip(track_labels(tracks)) {
+        if view.original.is_some() && spoken(t) == view.original {
+            label.push_str(" · original");
+        }
+        rows.choice(label, None, t.selected, Action::Audio(t.id))
+    }
+    // Solo los idiomas que el archivo no trae (CA-190.1).
+    let held: Vec<_> = tracks.iter().filter_map(spoken).collect();
+    let missing = |language: Language| {
+        !held.contains(&language)
+            && !(language == Language::Spanish
+                && held
+                    .iter()
+                    .any(|of| Language::SPANISH_VARIANTS.contains(of)))
+    };
+    let others: Vec<_> = (view.dubs.iter().enumerate())
+        .filter(|(_, dub)| missing(dub.language))
+        .collect();
+    if !others.is_empty() {
+        rows.separator();
+    }
+    for (index, dub) in others {
+        let note = match &dub.quality {
+            Some(quality) => format!("Otra fuente · {quality}"),
+            None => "Otra fuente".into(),
+        };
+        let label = labels::short(dub.language).to_owned();
+        rows.choice(label, Some(note), false, Action::Dub(index))
+    }
+}
+
+/// Los subtítulos a mano (CA-191.1): uno por idioma del perfil y, si es otro, el que se ve.
+fn main_subtitles(view: &PlayerView) -> Vec<&Track> {
+    let tracks = &view.info.subtitle_tracks;
+    let selected = tracks.iter().find(|t| t.selected);
+    let mut main: Vec<&Track> = Vec::new();
+    for language in view.subtitle_languages() {
+        let same = selected.filter(|t| {
+            Language::of_track(t.lang.as_deref(), t.title.as_deref()) == Some(language)
+        });
+        let found = same.or_else(|| {
+            let id = preferred_subtitle(tracks, language)?;
+            tracks.iter().find(|t| t.id == id)
+        });
+        if let Some(found) = found.filter(|t| !main.iter().any(|shown| shown.id == t.id)) {
+            main.push(found);
+        }
+    }
+    if let Some(selected) = selected.filter(|t| !main.iter().any(|shown| shown.id == t.id)) {
+        main.push(selected);
+    }
+    main
+}
+
+fn subtitles(rows: &mut Rows, view: &PlayerView, m: &MediaMenu) {
+    let tracks = &view.info.subtitle_tracks;
+    if tracks.is_empty() {
+        return rows.note("Sin subtítulos.");
+    }
+    let off = !tracks.iter().any(|t| t.selected);
+    rows.choice("Desactivados".into(), None, off, Action::Sub(None));
+    let main = main_subtitles(view);
+    for t in &main {
+        let language = Language::of_track(t.lang.as_deref(), t.title.as_deref());
+        let label = language
+            .and_then(Language::name)
+            .map_or_else(|| track_label(t), str::to_owned);
+        rows.choice(label, None, t.selected, Action::Sub(Some(t.id)))
+    }
+    rows.separator();
+    if tracks.len() > main.len() {
+        rows.entry(Page::More, None);
+    }
+    // Predeterminado es lo guardado en Configuración.
+    let usual = ActiveLibrary::playback_defaults(rows.cx);
+    let same = |now: Option<f64>, usual: f64| now.is_none_or(|now| (now - usual).abs() < 1e-6);
+    let plain = same(m.scale, f64::from(usual.scale) / 100.)
+        && same(m.delay, f64::from(usual.delay) / 1000.);
+    let style = if plain {
+        "Predeterminado"
+    } else {
+        "Personalizado"
+    };
+    rows.entry(Page::Style, Some(style.into()));
+}
 pub(super) fn tracks_panel(
     view: &PlayerView,
     window: &Window,
@@ -570,6 +753,8 @@ pub(super) fn tracks_panel(
         scroll,
         cx,
         initial: false,
+        first: page == Page::More,
+        television: view.television,
     };
     options(&mut list, view, &view.player.menu(), page);
     let initial = list.initial;
@@ -670,22 +855,41 @@ pub(super) fn tracks_panel(
                     el.child(div().text_sm().child("Introduce de 0,016384 a 1000 MB/s."))
                 })
         });
+    let television = view.television;
     input::dialog(
         TRACKS,
         div()
-            .self_end()
-            .mr_6()
-            .flex_shrink_0()
-            .w(px(360.).min(window.viewport_size().width * 0.9))
-            .max_h((window.viewport_size().height * 0.73).min(
-                (window.viewport_size().height - view.upnext.band.get() - px(36.)).max(px(0.)),
-            ))
             .debug_selector(|| "player-tracks-panel".to_owned())
-            .rounded(px(12.))
-            .border_1()
+            // Un clic dentro no llega al vídeo.
+            .occlude()
+            .flex_shrink_0()
             .border_color(theme::border())
             .bg(theme::glass_panel())
-            .p_4()
+            .map(|panel| {
+                if television {
+                    panel
+                        .h_full()
+                        .w(rems(35.))
+                        .max_w(gpui::relative(0.9))
+                        .border_l_1()
+                        .px(rems(2.8))
+                        .py(rems(2.5))
+                } else {
+                    panel
+                        .self_end()
+                        .mr_6()
+                        .w(px(360.).min(window.viewport_size().width * 0.9))
+                        .max_h(
+                            (window.viewport_size().height * 0.73).min(
+                                (window.viewport_size().height - view.upnext.band.get() - px(36.))
+                                    .max(px(0.)),
+                            ),
+                        )
+                        .rounded(px(12.))
+                        .border_1()
+                        .p_4()
+                }
+            })
             .flex()
             .flex_col()
             .gap_2()
@@ -699,6 +903,7 @@ pub(super) fn tracks_panel(
                         div()
                             .debug_selector(|| "menu-title".into())
                             .font_weight(FontWeight::SEMIBOLD)
+                            .when(television, |title| title.text_size(rems(2.2)))
                             .child(page.title()),
                     ),
             )
@@ -764,7 +969,8 @@ fn menu_values_are_short_and_back_returns_to_the_parent() {
     assert_eq!(limit(Some(500000)), "0,5 MB/s");
     assert_eq!(limit(Some(3750000)), "3,75 MB/s");
     assert!(Page::Upload.parent() == Page::Torrent);
-    assert!(Page::Delay.parent() == Page::Subs);
+    assert!(Page::Delay.parent() == Page::Style);
+    assert!(Page::More.parent() == Page::Subs);
 }
 #[cfg(test)]
 mod tests {
