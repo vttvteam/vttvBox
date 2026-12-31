@@ -18,7 +18,7 @@ use std::time::Duration;
 pub(crate) const RING_ROOM: f32 = 5.;
 
 /// Alto de un botón en píldora, aire incluido, que en Televisión deja 64 px a la vista (rem).
-const TALL: f32 = 3.7;
+pub(crate) const TALL: f32 = 3.7;
 
 /// El botón de la ficha en Televisión (CA-178.1).
 pub(crate) fn tall(button: Stateful<Div>) -> Stateful<Div> {

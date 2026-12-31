@@ -171,6 +171,7 @@ Cubre: RF-01.2, RF-10.1. Mockup: 02.
 7. CA-16.7: La atribución discreta a TMDB se muestra en Inicio (CA-15.7); no se requiere repetirla en cada ficha. Sustituido por AD-91 (2026-12-24).
 8. CA-16.8: La foto de fondo cumple CA-14.3.
 9. CA-16.9: La sinopsis de la ficha ocupa como mucho cuatro líneas; si se corta, "Leer más" la muestra entera y "Leer menos" la recoge.
+10. CA-16.10: «Leer más» queda junto al final de la última línea visible de la sinopsis.
 
 **Estado.** implementada (2026-12-21), pendiente de revisión ([AD-67](decisiones.md#ad-67-ficha-de-película-de-hu-16), sustituido en parte por [AD-70](decisiones.md#ad-70-fichas-con-la-foto-a-sangre-completa): foto a sangre completa). C-5 aprobada el 2026-12-24. Captura con TMDB real y arte pixelado: `evidencia/hu16-03-ficha-a-sangre.png`.
 

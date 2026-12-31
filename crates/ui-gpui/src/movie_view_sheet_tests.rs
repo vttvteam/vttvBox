@@ -507,10 +507,56 @@ fn a_dead_source_stays_dead_after_the_download_panel(cx: &mut TestAppContext) {
     movie.update(it.cx, MovieView::open_download);
     it.cx.run_until_parked();
     it.checked();
+    // Detrás del panel tampoco se ofrece reproducir (CA-175.11).
+    assert_eq!(says(&movie, it.cx).0, "Ninguna fuente está lista");
     it.cx.simulate_keystrokes("escape");
     it.cx.run_until_parked();
     it.checked();
     assert_eq!(says(&movie, it.cx).0, "Ninguna fuente está lista");
+}
+
+/// La ficha con todas sus fuentes caídas.
+fn dead<'a>(cx: &'a mut TestAppContext) -> (Lookup<'a>, Entity<MovieView>) {
+    let torrents = Torrents::new(Arc::new(TestEngine::default()));
+    let mut it = fake_page(cx, &[(1, Some(2))], Default::default(), None, torrents);
+    *it.fakes.alive.lock().unwrap() = false;
+    let movie = it.page.read_with(it.cx, |page, _| page.movie.clone());
+    movie.update(it.cx, MovieView::search);
+    it.cx.run_until_parked();
+    it.checked();
+    it.advance(1);
+    (it, movie)
+}
+
+/// CA-175.10: cerrar antes de que termine la nueva prueba no las revive.
+#[gpui::test]
+fn closing_while_they_are_tested_again_keeps_them_dead(cx: &mut TestAppContext) {
+    let (it, movie) = dead(cx);
+    *it.fakes.stalled.lock().unwrap() = true;
+    movie.update(it.cx, MovieView::open_download);
+    it.cx.run_until_parked();
+    it.cx.simulate_keystrokes("escape");
+    it.cx.run_until_parked();
+    assert_eq!(says(&movie, it.cx).0, "Ninguna fuente está lista");
+    *it.fakes.stalled.lock().unwrap() = false;
+}
+
+/// CA-175.12: la que ya respondió no queda como caída por cerrar mientras se leen sus pistas.
+#[gpui::test]
+fn one_that_answered_is_not_kept_as_dead(cx: &mut TestAppContext) {
+    let (it, movie) = dead(cx);
+    *it.fakes.alive.lock().unwrap() = true;
+    *it.fakes.held.lock().unwrap() = true;
+    movie.update(it.cx, MovieView::open_download);
+    for _ in 0..200 {
+        it.cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    it.cx.simulate_keystrokes("escape");
+    it.cx.run_until_parked();
+    let trouble = movie.update(it.cx, |movie, cx| movie.trouble(cx).map(|t| t.title));
+    assert_eq!(trouble, None);
+    *it.fakes.held.lock().unwrap() = false;
 }
 
 /// CA-177.4: sin reproductor la causa es este equipo y otra versión no la arregla.

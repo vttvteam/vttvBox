@@ -597,6 +597,9 @@ impl Detail {
         window: &Window,
         cx: &mut Context<V>,
     ) -> Option<Div> {
+        // En un solo párrafo: el recorte cuenta líneas por el ancho y no ve los saltos.
+        let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let text = flat.as_str();
         let of = if television { TV_SYNOPSIS } else { SYNOPSIS };
         let rem = window.rem_size();
         if waiting && text.is_empty() {
@@ -620,18 +623,17 @@ impl Detail {
         let column = window.viewport_size().width * theme::text_edge(window, cx)
             - rems(sheet_left(television, cx)).to_pixels(rem);
         let width = (column - rems(of.more).to_pixels(rem)).min(rems(of.width).to_pixels(rem));
-        let cut = cut_at(
-            text,
-            cx.text_system()
-                .line_wrapper(window.text_style().font(), rems(of.size).to_pixels(rem))
-                .wrap_line(
-                    &[LineFragment::text(text)],
-                    width,
-                    IndentAdjustment::NoIndent,
-                )
-                .nth(of.lines - 1)
-                .map(|boundary| boundary.ix),
-        );
+        let mut wrapper = cx
+            .text_system()
+            .line_wrapper(window.text_style().font(), rems(of.size).to_pixels(rem));
+        let mut breaks = |text: &str| -> Vec<usize> {
+            let parts = [LineFragment::text(text)];
+            wrapper
+                .wrap_line(&parts, width, IndentAdjustment::NoIndent)
+                .map(|boundary| boundary.ix)
+                .collect()
+        };
+        let cut = cut_at(text, breaks(text).get(of.lines - 1).copied());
         // En Escritorio no hay «Leer más»: el texto entero está en la ayuda emergente.
         let long = television && cut.is_some();
         let expanded = television && self.expanded.get();
@@ -667,14 +669,34 @@ impl Detail {
             )
             .into_any_element()
         });
+        // La última línea va aparte para que «Leer más» quede a su lado y no al borde de la
+        // columna (CA-16.10).
+        let last = more.as_ref().and_then(|_| breaks(&shown).last().copied());
+        let (head, tail) = shown.split_at(last.unwrap_or(shown.len()));
+        let mut more = more;
         let text = div()
             .debug_selector(|| "sheet-synopsis".into())
             .w(width)
             .text_size(rems(of.size))
             .line_height(rems(of.line))
             .when(!television, |text| text.text_color(theme::text_secondary()))
-            .when(!expanded, |text| text.line_clamp(of.lines))
-            .child(SharedString::from(shown));
+            .when(!expanded && last.is_none(), |text| {
+                text.line_clamp(of.lines)
+            })
+            .child(SharedString::from(head.trim_end().to_owned()))
+            .children(last.map(|_| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .debug_selector(|| "sheet-synopsis-tail".into())
+                            .whitespace_nowrap()
+                            .child(SharedString::from(tail.to_owned())),
+                    )
+                    .children(more.take())
+            }));
         let text = if television {
             text.into_any_element()
         } else {

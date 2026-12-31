@@ -496,6 +496,12 @@ fn a_cached_hls_proposal_does_not_download_from_the_sheet(cx: &mut TestAppContex
     });
     click("series/download", it.cx);
     it.wait("el rechazo de HLS", |it| it.painted("sheet-other-download"));
+    // CA-185.5: la salida mide como los botones de la ficha.
+    let other = it
+        .cx
+        .debug_bounds("sheet-other-download")
+        .expect("la salida");
+    assert_eq!(other.size.height, gpui::px(44.));
     assert!(store.added.lock().unwrap().is_empty());
 }
 

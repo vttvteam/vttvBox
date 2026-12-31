@@ -561,11 +561,12 @@ impl MovieView {
             });
         }
         let searched = self.search_live || matches!(self.streams, StreamsState::Failed { .. });
-        // Al descargar, la tabla es otra.
-        if self.revealed.is_some() || self.download.is_some() || !searched || self.proposing() {
+        if self.revealed.is_some() || !searched || self.proposing() {
             return None;
         }
-        let key = self.table_key(cx);
+        // Detrás del panel de descargar la ficha sigue hablando de reproducir (CA-175.11).
+        let downloading = self.download.is_some();
+        let key = self.table_key_for(false, cx);
         let subject = self.watch.this();
         let none = |selector, title, text: &str, remedy| Trouble {
             selector,
@@ -591,6 +592,10 @@ impl MovieView {
             StreamsState::Ready(found) => {
                 let (tab, qualities) = (key.tab.clone(), key.qualities.clone());
                 let table = found.table(key, &self.checks);
+                // Con el panel abierto aún no se ha fijado la propuesta, pero la puede haber.
+                if downloading && table.lead.is_some() {
+                    return None;
+                }
                 if table.found == 0 {
                     let (kind, title, text) = sources::nothing_texts(&found.report, subject);
                     let remedy = match kind {

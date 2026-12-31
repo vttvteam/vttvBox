@@ -1990,8 +1990,12 @@ impl Panel<'_> {
         let free = (download.free).map(|free| format!("Espacio libre: {}", size_text(free)));
         div()
             .debug_selector(|| "sources-sizes".into())
+            // El mismo margen que las filas y sus títulos.
+            .px_3()
             .flex()
             .flex_shrink_0()
+            // Dos tamaños de letra, centrados entre sí.
+            .items_center()
             .justify_between()
             .gap_4()
             .child(

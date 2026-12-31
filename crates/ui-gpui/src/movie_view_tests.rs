@@ -811,11 +811,17 @@ fn on_television_a_long_synopsis_is_cut_and_read_more_shows_it_whole(cx: &mut Te
     set("palabra ".repeat(200), cx);
     assert!(painted(cx));
     let cut = height(cx);
+    // La última línea va dentro de la caja de la sinopsis, con «Leer más» a su lado (CA-16.10).
+    assert!(cx.debug_bounds("sheet-synopsis-tail").is_some());
     click("sheet/synopsis-more", cx);
     cx.run_until_parked();
     assert!(height(cx) > cut, "entera");
     click("sheet/synopsis-more", cx);
     cx.run_until_parked();
+    assert_eq!(height(cx), cut);
+
+    // CA-16.9: los saltos de línea de la sinopsis no la pasan de cuatro líneas.
+    set("palabra\n\n".repeat(200), cx);
     assert_eq!(height(cx), cut);
 }
 

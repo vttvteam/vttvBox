@@ -1172,3 +1172,15 @@ Decision: B. El adaptador de TMDB lo vacía y la interfaz ya pone «Temporada N�
 Consequences:
 - Una serie cuyo nombre propio fuera «Season 1» también se mostraría como «Temporada 1».
 Status: active
+
+## AD-253: Mostrar la sinopsis de la ficha en un solo párrafo
+Date: 2026-12-31
+Context: «Leer más» tiene que quedar junto al final de la última línea (CA-16.10), y el recorte cuenta las líneas por el ancho sin ver los saltos: una sinopsis con saltos de línea ocupaba más de cuatro líneas (CA-16.9).
+Options:
+- A) Contar las líneas párrafo a párrafo. Conserva los párrafos y complica el recorte.
+- B) Unir la sinopsis en un solo párrafo, cortada o abierta.
+Decision: B.
+Consequences:
+- «Leer más» ya no conserva los párrafos que mande el proveedor.
+- La última línea cortada se pinta aparte, con «Leer más» a su lado.
+Status: active

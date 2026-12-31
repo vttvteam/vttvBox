@@ -922,6 +922,11 @@ impl MovieView {
 
     /// De qué depende ahora la lista.
     fn table_key(&self, cx: &gpui::App) -> sources::TableKey {
+        self.table_key_for(self.download.is_some(), cx)
+    }
+
+    /// La clave de la lista para reproducir o, con `download`, para descargar.
+    fn table_key_for(&self, download: bool, cx: &gpui::App) -> sources::TableKey {
         let languages = Languages::on(cx);
         sources::TableKey {
             tab: self.shown_tab(cx),
@@ -929,13 +934,12 @@ impl MovieView {
             original: self.title_language,
             subtitles: self.subtitles,
             languages,
-            last: self.last_source.clone().filter(|_| self.download.is_none()),
+            last: self.last_source.clone().filter(|_| !download),
             priority: self.priority(cx),
             hidden: self.hidden,
             discard: DiscardSilent::on(cx),
-            by_speed: (TestSources::on(cx) || self.download.is_some())
-                && self.order == sources::Order::Default,
-            download: self.download.is_some(),
+            by_speed: (TestSources::on(cx) || download) && self.order == sources::Order::Default,
+            download,
             qualities: self.qualities.clone(),
             order: self.order,
             searching: !self.unanswered.is_empty(),
@@ -1262,6 +1266,9 @@ impl MovieView {
         (self.late, self.appending) = (Vec::new(), false);
         let mut failed = std::mem::take(&mut self.failed_before);
         failed.extend(self.checks.failed_links());
+        // La que ya responde no vuelve a darse por caída, aunque `known_good` la olvide por tener
+        // las pistas a medio leer (CA-175.12).
+        failed.retain(|key| !matches!(self.checks.links.get(key), Some(checks::Link::Alive(_))));
         if self.download.take().is_some() {
             self.checks = std::mem::take(&mut self.checks).known_good();
         }

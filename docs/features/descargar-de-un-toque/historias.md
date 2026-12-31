@@ -16,6 +16,7 @@ Cubre: RF-41.11. Sustituye en la ficha la revisión previa de CA-172.1, HU-140 y
 2. CA-185.2: Si no cabe, no empieza. En el sitio del botón se ve «Faltan N GB de espacio» en color de aviso, seguido de «Elegir carpeta…», que abre el selector de carpeta que ya existe y vuelve a intentarlo.
 3. CA-185.3: Al terminar, el botón dice «Descargado». Con la descarga en curso, pulsarlo abre «Actividad».
 4. CA-185.4: Mientras se busca, «Descargar» sigue atenuado (CA-175.2).
+5. CA-185.5: Lo que sustituye a «Descargar» en la ficha mide de alto como los botones de al lado: el aviso y «Elegir otra fuente» no se salen de la fila.
 
 **Estado.** en progreso: implementada (Marta, 2026-12-30); criterios en `docs/04-calidad.md`.
 

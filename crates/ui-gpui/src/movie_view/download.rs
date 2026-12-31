@@ -10,7 +10,8 @@ use crate::screens::sources::{self, StreamsState, video_size};
 use crate::theme;
 use crate::torrent_panel::Engine;
 use crate::widgets::button::{
-    button, glass_icon_button, icon_button, plain_button, sheet_glass, tall,
+    RING_ROOM, SHEET_HEIGHT, TALL, button, glass_icon_button, icon_button, plain_button,
+    sheet_glass, tall,
 };
 use crate::widgets::collection_name::{card, scrim};
 use crate::widgets::icon;
@@ -21,7 +22,7 @@ use application::{
 use domain::{Episode, Stream, StreamSource, Title};
 use gpui::{
     AnyElement, App, Context, Div, Entity, FontWeight, Global, Image, PathPromptOptions, Stateful,
-    Window, accesskit::Role, div, prelude::*, rems,
+    Window, accesskit::Role, div, prelude::*, px, relative, rems,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -448,19 +449,19 @@ impl MovieView {
         .into_any_element()
     }
 
-    /// En el sitio del botón: la búsqueda, que no cabe (CA-185.2) o por qué no se pudo. `other`
-    /// ofrece elegir otra fuente, que solo cabe en una ficha.
+    /// En el sitio del botón: la búsqueda, que no cabe (CA-185.2) o por qué no se pudo. `sheet`
+    /// dice que es una ficha, donde además se ofrece elegir otra fuente.
     pub(crate) fn download_notice(
         &self,
         key: &'static str,
-        other: bool,
+        sheet: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let quiet = self.saving.as_ref().filter(|of| of.quiet);
         let (mut short, mut text, mut again) = (
             None,
             self.download_error.clone(),
-            other && self.download_error.is_some(),
+            sheet && self.download_error.is_some(),
         );
         let mut destination = false;
         if self.ordered.is_some() {
@@ -468,7 +469,7 @@ impl MovieView {
         }
         match quiet.map(|of| &of.step) {
             Some(Step::Short(missing)) => short = Some(*missing),
-            Some(Step::Asking(Some(why))) => (text, again) = (Some(why.clone()), other),
+            Some(Step::Asking(Some(why))) => (text, again) = (Some(why.clone()), sheet),
             Some(Step::Destination(error)) => {
                 let why = why_not(error);
                 text = Some(text.map_or(why.clone(), |note| format!("{why} {note}")));
@@ -505,7 +506,12 @@ impl MovieView {
                 .role(Role::Button)
                 .py_2()
                 .flex_none();
-            if television { tall(face) } else { face }
+            match (sheet, television) {
+                // En la ficha mide como el botón de al lado.
+                (true, _) => face.self_stretch().flex().items_center(),
+                (false, true) => tall(face),
+                (false, false) => face,
+            }
         };
         let spot = || {
             let spot = Spot::new(key);
@@ -563,6 +569,21 @@ impl MovieView {
                 .items_center()
                 .gap_3()
                 .px_2()
+                // En la ficha ocupa el alto del botón al que sustituye, con letra que cabe en él
+                // (CA-185.5).
+                .when(sheet, |notice| {
+                    // La cara del botón de al lado queda dentro del aire de su anillo de foco.
+                    let notice = if television {
+                        notice
+                            .min_h(rems(TALL))
+                            .py(px(RING_ROOM))
+                            .text_size(rems(1.1))
+                    } else {
+                        let notice = notice.min_h(rems(SHEET_HEIGHT)).my(px(RING_ROOM));
+                        notice.text_size(rems(0.9375))
+                    };
+                    notice.line_height(relative(1.3))
+                })
                 .child(
                     div()
                         .max_w(rems(22.))

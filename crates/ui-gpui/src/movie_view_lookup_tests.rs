@@ -39,6 +39,8 @@ struct Fakes {
     track: Mutex<Option<&'static str>>,
     /// Las pistas no llegan mientras sea cierto.
     held: Mutex<bool>,
+    /// Las pruebas de conexión no contestan hasta que se suelte.
+    stalled: Mutex<bool>,
     /// Lo que dice el texto de las fuentes.
     named: Mutex<Option<&'static str>>,
 }
@@ -197,6 +199,9 @@ impl StreamProvider for Fakes {
         Ok(vec![spanish()])
     }
     fn answers(&self, _: &str, _: Duration) -> Result<application::SourceProbe, StreamError> {
+        while *self.stalled.lock().unwrap() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         match *self.alive.lock().unwrap() {
             true => Ok(application::SourceProbe {
                 size: Some(7),
@@ -353,6 +358,7 @@ fn fake_service(
         versions: Mutex::default(),
         track: Mutex::default(),
         held: Mutex::default(),
+        stalled: Mutex::default(),
         named: Mutex::default(),
     });
     let service = ListStreams::new(
