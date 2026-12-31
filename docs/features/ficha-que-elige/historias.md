@@ -33,6 +33,8 @@ Cubre: RF-04.20. En Escritorio sustituye a la apertura del panel desde «Reprodu
 6. CA-175.6: Con ratón, el botón cambia de tono bajo el puntero y un clic reproduce. Con teclado, el foco inicial está en el botón (anillo marfil, AD-187) e Intro reproduce.
 7. CA-175.7: En una serie, la ficha muestra las insignias del episodio que toca («Reproducir T1, E1» o «Continuar T1, E3») y el botón lo reproduce, con las mismas reglas.
 8. CA-175.8: (Sustituido el 2026-12-30 por CA-184.3, AD-240.) Si el botón lleva más de 3 s pulsado, bajo la fila de botones aparece «Preparando la reproducción…» en texto secundario, con un fundido de 150 ms (sin fundido con «Reducir movimiento»). No mueve nada y desaparece al abrirse el reproductor (a petición de la usuaria, 2026-12-30).
+9. CA-175.9: Abrir y cerrar «Descargar» o «Otra versión» no hace olvidar las fuentes que no respondieron: la ficha no pasa a ofrecer «▶ Reproducir» con una de ellas.
+10. CA-175.10: Lo mismo si el panel se cierra antes de que termine la nueva prueba.
 
 **Estado.** en progreso: implementada; criterios en `blocked` o `pass` en `docs/04-calidad.md` (2026-12-29).
 

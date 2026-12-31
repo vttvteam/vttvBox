@@ -273,7 +273,10 @@ impl SeasonList {
             .into_iter()
             .map(|s| Season {
                 number: s.season_number,
-                name: s.name.unwrap_or_default().trim().to_owned(),
+                // Sin traducción, TMDB manda «Season 3»: es como no tener nombre (CA-20.8).
+                name: Some(s.name.unwrap_or_default().trim().to_owned())
+                    .filter(|name| *name != format!("Season {}", s.season_number))
+                    .unwrap_or_default(),
                 episode_count: s.episode_count.unwrap_or_default(),
             })
             .collect()

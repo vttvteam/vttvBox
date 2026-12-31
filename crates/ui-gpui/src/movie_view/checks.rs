@@ -301,6 +301,22 @@ impl Checks {
         }
     }
 
+    /// Las que no respondieron.
+    pub(super) fn failed_links(&self) -> impl Iterator<Item = LinkKey> {
+        (self.links.iter())
+            .filter(|(_, link)| link.failed())
+            .map(|(key, _)| key.clone())
+    }
+
+    /// Devuelve a `failed` lo que se sabía, sin pisar a las que ahora responden.
+    pub(super) fn remember_failed(&mut self, failed: Vec<LinkKey>) {
+        for key in failed {
+            if let Link::Testing { again } = self.links.entry(key).or_insert(Link::Silent) {
+                *again = true;
+            }
+        }
+    }
+
     /// Lo que sigue valiendo al volver a abrir la misma lista: las que respondieron y lo que se
     /// supo de ellas (AD-226).
     pub(super) fn known_good(mut self) -> Self {

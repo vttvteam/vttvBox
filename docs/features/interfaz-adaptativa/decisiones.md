@@ -1161,3 +1161,14 @@ Alternatives considered:
 Decision: B, dentro de la aprobación general que el usuario dio a las recomendaciones de esta sesión.
 Consequences: el anillo se ve sobre cualquier fondo. Sobre superficies oscuras no cambia.
 Status: active
+
+## AD-252: Tratar «Season N» de TMDB como una temporada sin nombre
+Date: 2026-12-31
+Context: con `language=es-ES`, TMDB manda «Season 1» en las temporadas sin traducción, y la aplicación lo mostraba tal cual (observado en «Ley y orden» el 2026-12-31).
+Options:
+- A) Mostrar siempre «Temporada N» e ignorar el nombre del proveedor. Se perderían nombres propios como «Especiales».
+- B) Vaciar solo el nombre que es exactamente «Season N» con el número de esa temporada.
+Decision: B. El adaptador de TMDB lo vacía y la interfaz ya pone «Temporada N» (CA-20.8).
+Consequences:
+- Una serie cuyo nombre propio fuera «Season 1» también se mostraría como «Temporada 1».
+Status: active

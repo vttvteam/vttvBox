@@ -492,6 +492,27 @@ fn a_proposal_that_fails_does_not_choose_another(cx: &mut TestAppContext) {
         .update(|_, cx| assert_eq!(input::top_dialog(cx), Some(sources::DIALOG)));
 }
 
+/// CA-175.9: el panel de descargar no hace olvidar las fuentes que no respondieron.
+#[gpui::test]
+fn a_dead_source_stays_dead_after_the_download_panel(cx: &mut TestAppContext) {
+    let torrents = Torrents::new(Arc::new(TestEngine::default()));
+    let mut it = fake_page(cx, &[(1, Some(2))], Default::default(), None, torrents);
+    *it.fakes.alive.lock().unwrap() = false;
+    let movie = it.page.read_with(it.cx, |page, _| page.movie.clone());
+    movie.update(it.cx, MovieView::search);
+    it.cx.run_until_parked();
+    it.checked();
+    it.advance(1);
+    assert_eq!(says(&movie, it.cx).0, "Ninguna fuente está lista");
+    movie.update(it.cx, MovieView::open_download);
+    it.cx.run_until_parked();
+    it.checked();
+    it.cx.simulate_keystrokes("escape");
+    it.cx.run_until_parked();
+    it.checked();
+    assert_eq!(says(&movie, it.cx).0, "Ninguna fuente está lista");
+}
+
 /// CA-177.4: sin reproductor la causa es este equipo y otra versión no la arregla.
 #[gpui::test]
 fn without_a_player_the_sheet_does_not_blame_the_source(cx: &mut TestAppContext) {

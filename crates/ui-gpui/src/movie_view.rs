@@ -413,6 +413,9 @@ pub struct MovieView {
     preview: bool,
     /// La propuesta no se pudo reproducir: lo que dice la ficha (CA-177.4).
     failed: Option<(bool, String)>,
+    /// Los enlaces que no respondían al abrir el panel: se vuelven a probar y, si se cierra antes
+    /// de saber de ellos, siguen caídos (CA-175.9).
+    failed_before: Vec<checks::LinkKey>,
     /// Lo que respondió con el panel abierto durante la búsqueda (CA-176.4).
     late: Vec<usize>,
     /// Si el panel se abrió así: entonces se apunta en `late`.
@@ -547,6 +550,7 @@ impl MovieView {
             timing: Timing::new(cx.background_executor().now()),
             preview: false,
             failed: None,
+            failed_before: Vec::new(),
             late: Vec::new(),
             appending: false,
             from_sheet: false,
@@ -707,6 +711,7 @@ impl MovieView {
     /// Abre el diálogo para reproducir o descargar, según `download`.
     fn show_sources(&mut self, cx: &mut Context<Self>) {
         self.pressed = None;
+        self.failed_before.extend(self.checks.failed_links());
         input::open_dialog(sources::DIALOG, cx);
         self.sources_open = true;
         self.card_tall = false;
@@ -1255,9 +1260,13 @@ impl MovieView {
         self.sources_open = false;
         self.filtering = None;
         (self.late, self.appending) = (Vec::new(), false);
+        let mut failed = std::mem::take(&mut self.failed_before);
+        failed.extend(self.checks.failed_links());
         if self.download.take().is_some() {
             self.checks = std::mem::take(&mut self.checks).known_good();
         }
+        self.checks.remember_failed(failed);
+        self.streams.forget();
         // Se dejó sin reproducir el otro episodio: la ventana vuelve a como estaba.
         if let Some(switch) = self.switch.take() {
             cx.defer(move |cx| {

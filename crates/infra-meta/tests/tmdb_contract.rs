@@ -606,7 +606,8 @@ async fn series_details_use_tv_names_and_include_seasons() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "id": 42, "name": "Serie", "first_air_date": "2024-03-01",
             "episode_run_time": [0, null, 45, 50], "number_of_seasons": 2,
-            "seasons": [{"season_number": 1, "name": "Temporada 1", "episode_count": 8}],
+            "seasons": [{"season_number": 1, "name": "Temporada 1", "episode_count": 8},
+                        {"season_number": 2, "name": "Season 2", "episode_count": 8}],
             "credits": {"cast": [{"name": "Intérprete", "character": null, "profile_path": null}]},
             "recommendations": {"results": [{"id": 4, "name": "Otra serie", "first_air_date": "2020-02-02"}]}
         })))
@@ -622,6 +623,8 @@ async fn series_details_use_tv_names_and_include_seasons() {
     assert_eq!(details.seasons[0].number, 1);
     assert_eq!(details.seasons[0].name, "Temporada 1");
     assert_eq!(details.seasons[0].episode_count, 8);
+    // El nombre genérico en inglés no es un nombre (CA-20.8).
+    assert_eq!(details.seasons[1].name, "");
     assert_eq!(
         details.cast,
         [CastMember {

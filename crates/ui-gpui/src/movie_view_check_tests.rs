@@ -1491,6 +1491,22 @@ fn choosing_a_torrent_to_download_asks_for_the_engine(cx: &mut TestAppContext) {
     assert!(saving(&mut t) && !t.played());
 }
 
+/// CA-175.10: la que no respondía sigue caída mientras se la prueba otra vez, y la que ahora
+/// responde no se toca.
+#[test]
+fn what_had_failed_stays_failed_until_it_answers() {
+    use crate::movie_view::checks::{Checks, Link, LinkKey};
+    let key = |url: &str| LinkKey::Url(url.into());
+    let mut checks = Checks::default();
+    checks
+        .links
+        .insert(key("a"), Link::Testing { again: false });
+    checks.links.insert(key("b"), Link::Alive(Duration::ZERO));
+    checks.remember_failed(vec![key("a"), key("b"), key("c")]);
+    assert!(checks.links[&key("a")].failed() && checks.links[&key("c")].failed());
+    assert!(!checks.links[&key("b")].failed());
+}
+
 /// HU-183: un enlace con las pistas a medio leer no se da por bueno al reabrir la lista: se
 /// vuelve a probar entero.
 #[test]
