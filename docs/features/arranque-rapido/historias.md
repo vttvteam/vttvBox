@@ -4,7 +4,7 @@
 
 # Historias: arranque rápido
 
-Las maquetas aprobadas no se versionan (AD-156). Son las de la dirección C, en `docs/features/elegir-fuente/mockups/carga/PC/` y `…/TV/` (`c01` a `c06` y `c04b`), que Git ignora. Las pruebas usan addons falsos y el reloj simulado.
+Las maquetas aprobadas no se versionan (AD-156). Son las de la dirección C, en la carpeta de maquetas de elegir-fuente, en `carga/PC/` y `carga/TV/` (`c01` a `c06` y `c04b`), que Git ignora. Las pruebas usan addons falsos y el reloj simulado.
 
 ## HU-180: Medir cuánto tarda cada paso
 

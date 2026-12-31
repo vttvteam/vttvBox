@@ -4,7 +4,7 @@
 
 # Historias: fuentes y descargas en televisión
 
-Las maquetas no se versionan (AD-156). Están en `docs/features/elegir-fuente/mockups/tv/D3-franja-inferior/`, ignorada por Git. Lo aprobado se describe aquí con texto. Las pruebas usan el addon de prueba propio (`experiments/test-addon/`) y títulos de licencia libre o inventados.
+Las maquetas no se versionan (AD-156). Están en `tv/D3-franja-inferior/`, en la carpeta de maquetas de elegir-fuente, ignorada por Git. Lo aprobado se describe aquí con texto. Las pruebas usan el addon de prueba propio (`experiments/test-addon/`) y títulos de licencia libre o inventados.
 
 Todas las historias valen solo en el modo «Televisión». Se observan a 1920 × 1080 con mando, y también con teclado y ratón (RNF-06). Ninguna cambia los datos ni las reglas de orden, propuesta, pruebas o consentimiento del motor que ya existen: solo su presentación.
 

@@ -241,7 +241,7 @@ Según ISO/IEC/IEEE 42010. La lista la propuso el asistente a partir de `00-cont
 - [AD-177](features/menu-de-reproduccion/decisiones.md#ad-177-control-de-transferencia-por-reproducción) Control de transferencia por reproducción
 - [AD-178](features/interfaz-adaptativa/decisiones.md#ad-178-resaltar-las-opciones-sin-marca-de-verificación) Resaltar las opciones sin marca de verificación
 - [AD-179](features/menu-de-reproduccion/decisiones.md#ad-179-valores-de-reproducción-del-perfil) Valores de reproducción del perfil
-- [AD-180](features/auditoria-de-seguridad/decisiones.md#ad-180-limitar-la-excepción-de-zbus-a-30-días) Limitar la excepción de zbus a 30 días
+- [AD-180](features/auditoria-de-seguridad/decisiones.md#ad-180-limitar-la-excepción-de-zbus-a-30-días) Limitar la excepción de zbus a 30 días (sustituida por AD-251)
 - [AD-181](features/prioridades-de-idiomas/decisiones.md#ad-181-ordenar-audios-con-subtítulos-propios) Ordenar audios con subtítulos propios
 - [AD-182](features/menu-de-reproduccion/decisiones.md#ad-182-mostrar-un-selector-por-ajuste-de-vídeo) Mostrar un selector por ajuste de vídeo
 - [AD-183](features/menu-de-reproduccion/decisiones.md#ad-183-compactar-los-límites-de-transferencia) Compactar los límites de transferencia
@@ -311,4 +311,5 @@ Según ISO/IEC/IEEE 42010. La lista la propuso el asistente a partir de `00-cont
 - [AD-248](features/ficha-que-elige/decisiones.md#ad-248-arreglos-de-las-críticas-de-usuarios-2026-12-30) Arreglos de las críticas de usuarios
 - [AD-249](features/arranque-rapido/decisiones.md#ad-249-las-mediciones-apuntan-a-la-apertura-no-a-la-búsqueda) Las mediciones apuntan a la apertura, no a la búsqueda
 - [AD-250](features/descargas-en-posteres/decisiones.md#ad-250-un--en-cada-película-completa-para-gestionarla-sin-conexión) Un «…» en cada película completa para gestionarla sin conexión
+- [AD-251](features/auditoria-de-seguridad/decisiones.md#ad-251-retirar-la-excepción-de-zbus-al-actualizar-a-versiones-corregidas) Retirar la excepción de zbus al actualizar a versiones corregidas
 - [AD-213](features/descarga-de-peliculas/decisiones.md#ad-213-la-descarga-usa-el-panel-de-elegir-fuente-con-filtros-propios) La descarga usa el panel de «Elegir fuente» con filtros propios

@@ -14,7 +14,7 @@ Alternatives considered:
 - D3, franja inferior: hasta tres tarjetas que se recorren de izquierda a derecha, con la ficha visible encima, y la Biblioteca con pósteres.
 - D4, índice de audio: una columna de idiomas y una lista a pantalla completa. Era la que menos simplificaba.
 - D5, cara a cara: la propuesta fija junto a una alternativa. No se dibujó, porque exige aprender más.
-Decision: D3, elegida por la usuaria (2026-12-29: «me encanta la D3, para televisión, falta pulirla un poco»). Las ideas están en `docs/features/elegir-fuente/mockups/ideas-tv.md` y las maquetas en `…/mockups/tv/D3-franja-inferior/`, que Git ignora (AD-156).
+Decision: D3, elegida por la usuaria (2026-12-29: «me encanta la D3, para televisión, falta pulirla un poco»). Las ideas (ideas-tv) y las maquetas (`tv/D3-franja-inferior/`) están en la carpeta de maquetas de elegir-fuente, que Git ignora (AD-156).
 Consequences: en televisión sustituye a AD-90 (panel lateral de filas cortas) y a la presentación en tabla de HU-147 y HU-161. Recorrer cientos de fuentes en horizontal es lento, así que «Filtros y orden» debe quedar a una pulsación y se añade «Fuente N de M». Queda una ronda de pulido antes de aprobar las historias.
 Status: superseded by AD-231 (2026-12-29: la usuaria eligió la ficha que elige sola para PC y TV)
 

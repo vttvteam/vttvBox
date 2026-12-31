@@ -4,7 +4,7 @@
 
 # Historias: ficha que elige
 
-Las maquetas aprobadas no se versionan (AD-156). Están en `docs/features/elegir-fuente/mockups/ficha/PC/` y `…/TV/`, que Git ignora: las pantallas 01, 02 y 02b (insignias con bandera), 06 y 07. Lo aprobado se describe aquí con texto. Las pruebas usan el addon de prueba propio (`experiments/test-addon/`) y títulos de licencia libre.
+Las maquetas aprobadas no se versionan (AD-156). Están en la carpeta de maquetas de elegir-fuente, en `ficha/PC/` y `ficha/TV/`, que Git ignora: las pantallas 01, 02 y 02b (insignias con bandera), 06 y 07. Lo aprobado se describe aquí con texto. Las pruebas usan el addon de prueba propio (`experiments/test-addon/`) y títulos de licencia libre.
 
 Ninguna historia cambia el orden, los filtros, la elección de la propuesta, las pruebas de fuentes ni el consentimiento del motor de torrents: cambia dónde y cuándo se ven. Sustituyen en los dos modos a HU-169 y HU-171 de `fuentes-y-descargas-en-tv`, que no se implementan (AD-231).
 

@@ -35,4 +35,17 @@ Consequences:
 - Mostrar el aviso en cada ejecución. Desde el 2027-01-26 UTC bloquear la CI hasta revisión explícita. Sin renovación automática.
 - Revisar las versiones publicadas y retirar la excepción al poder eliminar zbus 5.19.0. Las auditorías locales ordinarias siguen mostrando el problema.
 - Fuente: aviso de RustSec consultado mediante cargo audit 0.23.0 el 2026-12-27 y [corrección original](https://github.com/z-galaxy/zbus/pull/2251).
+Status: superseded by AD-251
+
+## AD-251: Retirar la excepción de zbus al actualizar a versiones corregidas
+Date: 2026-12-31
+Context: la CI del 2026-12-31 falló con dos avisos nuevos: RUSTSEC-2026-0740 en zbus 5.19.0 y 6.9.0, y RUSTSEC-2026-0741 en zvariant 5.15.1. Según rustsec.org (consultado el 2026-12-31), 0740 se corrige en `^5.19.2` y `>=6.10.0`, 0741 en `>=5.15.2`, y RUSTSEC-2026-0724 ya está corregido en `^5.19.1`.
+Options:
+- A) Añadir los dos avisos nuevos a la excepción de AD-180.
+- B) Actualizar en `Cargo.lock` zbus a 5.19.2 y 6.10.0 y zvariant a 5.15.2, y retirar la excepción.
+Decision: B. Con las versiones corregidas ya no queda riesgo que excusar, y AD-180 pedía retirar la excepción en cuanto se pudiera dejar zbus 5.19.0.
+Consequences:
+- La CI vuelve a ejecutar `cargo audit` y `cargo deny check advisories bans sources` sin excepciones. Se borran `check_supply_chain.py` y `test_zbus.py`.
+- Solo cambia `Cargo.lock`. Las dependencias transitivas suben y se añade `zocket`, que solo se usa en Linux.
+- HU-132 deja de aplicarse: no queda ninguna excepción que acotar.
 Status: active

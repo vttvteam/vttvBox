@@ -72,4 +72,4 @@ Cubre: RNF-17.
 1. CA-132.1: Con zbus 5.19.0 y 6.9.0 la CI anuncia RUSTSEC-2026-0724 y su vencimiento. Solo este aviso recibe una excepción adicional.
 2. CA-132.2: Al cumplirse 30 días en UTC o cambiar las versiones, el control falla y exige revisar la excepción.
 
-**Estado.** aprobada el 2026-12-27, pendiente de verificación en CI.
+**Estado.** retirada el 2026-12-31: zbus 5.19.2 corrige RUSTSEC-2026-0724 y la excepción se elimina (AD-251). CA-132.1 ya no se puede observar.
