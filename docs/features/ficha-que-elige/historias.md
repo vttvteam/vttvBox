@@ -37,6 +37,7 @@ Cubre: RF-04.20. En Escritorio sustituye a la apertura del panel desde «Reprodu
 10. CA-175.10: Lo mismo si el panel se cierra antes de que termine la nueva prueba.
 11. CA-175.11: Con el panel de «Descargar» abierto, la ficha detrás sigue diciendo que ninguna fuente está lista.
 12. CA-175.12: Una fuente que respondió al repetir la prueba no se da por caída al cerrar el panel.
+13. CA-175.13: Una fuente que no respondió, también al probarla desde un panel o antes de recargar la lista, no vuelve a proponerse hasta que responda.
 
 **Estado.** en progreso: implementada; criterios en `blocked` o `pass` en `docs/04-calidad.md` (2026-12-29).
 

@@ -1491,20 +1491,24 @@ fn choosing_a_torrent_to_download_asks_for_the_engine(cx: &mut TestAppContext) {
     assert!(saving(&mut t) && !t.played());
 }
 
-/// CA-175.10: la que no respondía sigue caída mientras se la prueba otra vez, y la que ahora
-/// responde no se toca.
+/// CA-175.9 a CA-175.12: reabrir o recargar la lista no olvida la que no respondió.
 #[test]
-fn what_had_failed_stays_failed_until_it_answers() {
+fn reopening_or_reloading_the_list_keeps_what_did_not_answer() {
     use crate::movie_view::checks::{Checks, Link, LinkKey};
-    let key = |url: &str| LinkKey::Url(url.into());
+    let url = |name: &str| Stream {
+        source: StreamSource::Url(name.into()),
+        ..http()
+    };
+    let key = |name: &str| LinkKey::Url(name.into());
     let mut checks = Checks::default();
-    checks
-        .links
-        .insert(key("a"), Link::Testing { again: false });
+    checks.links.insert(key("a"), Link::Silent);
     checks.links.insert(key("b"), Link::Alive(Duration::ZERO));
-    checks.remember_failed(vec![key("a"), key("b"), key("c")]);
-    assert!(checks.links[&key("a")].failed() && checks.links[&key("c")].failed());
-    assert!(!checks.links[&key("b")].failed());
+    let checks = checks.known_good();
+    assert_eq!(checks.link(&url("a")), Some(Link::Silent));
+    assert_eq!(checks.link(&url("b")), Some(Link::Alive(Duration::ZERO)));
+    let checks = checks.restarted();
+    assert_eq!(checks.link(&url("a")), Some(Link::Silent));
+    assert_eq!(checks.link(&url("b")), None);
 }
 
 /// HU-183: un enlace con las pistas a medio leer no se da por bueno al reabrir la lista: se

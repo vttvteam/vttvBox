@@ -314,4 +314,5 @@ Según ISO/IEC/IEEE 42010. La lista la propuso el asistente a partir de `00-cont
 - [AD-251](features/auditoria-de-seguridad/decisiones.md#ad-251-retirar-la-excepción-de-zbus-al-actualizar-a-versiones-corregidas) Retirar la excepción de zbus al actualizar a versiones corregidas
 - [AD-252](features/interfaz-adaptativa/decisiones.md#ad-252-tratar-season-n-de-tmdb-como-una-temporada-sin-nombre) Tratar «Season N» de TMDB como una temporada sin nombre
 - [AD-253](features/interfaz-adaptativa/decisiones.md#ad-253-mostrar-la-sinopsis-de-la-ficha-en-un-solo-párrafo) Mostrar la sinopsis de la ficha en un solo párrafo
+- [AD-254](features/ficha-que-elige/decisiones.md#ad-254-recordar-las-fuentes-que-no-respondieron-hasta-que-respondan) Recordar las fuentes que no respondieron hasta que respondan
 - [AD-213](features/descarga-de-peliculas/decisiones.md#ad-213-la-descarga-usa-el-panel-de-elegir-fuente-con-filtros-propios) La descarga usa el panel de «Elegir fuente» con filtros propios

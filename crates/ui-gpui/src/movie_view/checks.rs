@@ -194,6 +194,9 @@ pub(crate) struct Checks {
     settled: HashMap<FileKey, Instant>,
     /// Pruebas de conexión.
     pub(crate) links: HashMap<LinkKey, Link>,
+    /// Las que no respondieron y ya no están en `links`: la lista se abre, se cierra y se recarga
+    /// sin olvidarlas. Solo sale de aquí la que responde (AD-254).
+    dead: HashSet<LinkKey>,
     /// Tamaño y formato de las que respondieron (AD-195).
     pub(crate) probes: HashMap<LinkKey, SourceProbe>,
     link_queue: VecDeque<StreamSource>,
@@ -301,25 +304,11 @@ impl Checks {
         }
     }
 
-    /// Las que no respondieron.
-    pub(super) fn failed_links(&self) -> impl Iterator<Item = LinkKey> {
-        (self.links.iter())
-            .filter(|(_, link)| link.failed())
-            .map(|(key, _)| key.clone())
-    }
-
-    /// Devuelve a `failed` lo que se sabía, sin pisar a las que ahora responden.
-    pub(super) fn remember_failed(&mut self, failed: Vec<LinkKey>) {
-        for key in failed {
-            if let Link::Testing { again } = self.links.entry(key).or_insert(Link::Silent) {
-                *again = true;
-            }
-        }
-    }
-
     /// Lo que sigue valiendo al volver a abrir la misma lista: las que respondieron y lo que se
     /// supo de ellas (AD-226).
     pub(super) fn known_good(mut self) -> Self {
+        let failed = self.links.iter().filter(|(_, link)| link.failed());
+        self.dead.extend(failed.map(|(key, _)| key.clone()));
         // Con las pistas a medio leer se vuelve a probar entera, como en `cancel_links`.
         let states = &self.states;
         self.links.retain(|key, link| {
@@ -332,6 +321,15 @@ impl Checks {
             links: self.links,
             states: self.states,
             probes: self.probes,
+            dead: self.dead,
+            ..Self::default()
+        }
+    }
+
+    /// Para una lista pedida de nuevo: nada de la anterior salvo las que no respondieron.
+    pub(super) fn restarted(self) -> Self {
+        Self {
+            dead: self.known_good().dead,
             ..Self::default()
         }
     }
@@ -498,6 +496,7 @@ impl Checks {
 
     /// Entregó datos por otra vía: ya no cuenta como que no responde.
     fn answered(&mut self, key: &LinkKey) {
+        self.dead.remove(key);
         if self.links.get(key) == Some(&Link::Silent) {
             self.links.remove(key);
         }
@@ -505,7 +504,12 @@ impl Checks {
 
     /// Prueba de la conexión de una fuente, si se hizo o está en curso.
     pub(crate) fn link(&self, stream: &Stream) -> Option<Link> {
-        self.links.get(&(&stream.source).into()).copied()
+        self.link_of(&(&stream.source).into())
+    }
+
+    fn link_of(&self, key: &LinkKey) -> Option<Link> {
+        let dead = || self.dead.contains(key).then_some(Link::Silent);
+        self.links.get(key).copied().or_else(dead)
     }
 
     /// Un clic de ratón sobre una fila que acaba de perder su botón pudo apuntarse a él.
@@ -652,7 +656,7 @@ impl MovieView {
         if !possible || matches!(before, Some(Link::Testing { .. })) {
             return;
         }
-        let again = before == Some(&Link::Silent);
+        let again = self.checks.link_of(&key) == Some(Link::Silent);
         self.checks.links.insert(key, Link::Testing { again });
         self.streams.forget();
         self.checks.link_queue.push_back(source);
@@ -729,6 +733,7 @@ impl MovieView {
         probe: SourceProbe,
         cx: &mut Context<Self>,
     ) {
+        self.checks.dead.remove(&key);
         self.checks.probes.insert(key.clone(), probe);
         self.checks.states.insert(key.clone(), Check::Checking);
         self.checks.links.insert(key, Link::Alive(after));
@@ -743,6 +748,7 @@ impl MovieView {
         let before = self.checks.links.remove(&key);
         let link = match result {
             Tested::Alive(after, probe, found) => {
+                self.checks.dead.remove(&key);
                 self.checks.probes.insert(key.clone(), probe);
                 let check = found.map(Check::Known);
                 match &key {

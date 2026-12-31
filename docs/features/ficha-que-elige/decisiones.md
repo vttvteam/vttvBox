@@ -129,3 +129,16 @@ Decision: lo segundo. Elena lo implementó el 2026-12-30:
 Revisión del commit d7a951a, aplicada por Nico y Pablo: el foco nunca queda fuera del área visible; un solo marfil en la barra de TV (el destino activo solo va en marfil con el foco encima); el pie dice «Respondieron: N de M», que cuenta respuestas útiles (AD-211). Cambia CA-158.9.
 Consequences: en TV, con orden por semillas o tamaño, las opciones de filtros no caben y se desplazan con el borde difuminado. Riesgo: en TV, con la ventana mínima de 960×600, las opciones quedan muy justas; hay que observarlo. Cambia en TV el aspecto del destino activo de AD-63 y el lugar del contador (CA-158.9); la usuaria aceptó los dos cambios el 2026-12-30.
 Status: active
+
+## AD-254: Recordar las fuentes que no respondieron hasta que respondan
+Date: 2026-12-31
+Context: abrir, cerrar o recargar la lista de fuentes olvidaba las que no habían respondido, y la ficha las devolvía aparte. De ahí salieron los fallos de CA-175.9 a CA-175.12.
+Options:
+- A) Un estado de fuentes para la ficha y otro para cada panel. Duplica las pruebas en curso y obliga a juntar los dos al cerrar.
+- B) Que las comprobaciones guarden las caídas y solo salga de ahí la que responda.
+Decision: B.
+Consequences:
+- Una fuente que no respondió sigue en ese grupo mientras se prueba otra vez, también en los paneles y tras «Reintentar».
+- Lo que falla al probar en «Descargar» cuenta también para la ficha.
+- Se olvidan al salir de la ficha.
+Status: active
