@@ -205,9 +205,21 @@ Options:
 - A) Confiar en lo que entrega el addon.
 - B) Dejar las dos al final: si no responde otra, se propondría otra película.
 - C) No proponer la de otro año y dejar al final la grabada en cine.
-Decision: C, solo en la propuesta de la ficha. Se lee el nombre del archivo, la descripción y el nombre del stream, sin las palabras del título ni las líneas de semillas y tamaño.
+Decision: C, solo en la propuesta de la ficha. La usuaria pidió después que el idioma mande sobre la copia (2026-12-31): la grabada en cine va detrás solo entre fuentes del mismo idioma y subtítulos. Se lee el nombre del archivo, la descripción y el nombre del stream, sin las palabras del título ni las líneas de semillas y tamaño.
 Consequences:
 - Una fuente bien etiquetada con un año equivocado no se propone; sigue en «Otra versión».
 - Un nombre sin año ni marca de cine pasa aunque sea otra película.
 - En series no se mira el año; la marca de cine sí.
+Status: active
+
+## AD-260: La propuesta mejora si responde una mejor
+Date: 2026-12-31
+Context: con un título real, una fuente en latino respondió después de que la ficha fijara otra sin idioma, y la ficha no cambió. La usuaria pidió que no se quede con la primera.
+Options:
+- A) No cambiar nunca (lo aprobado en AD-257).
+- B) Esperar a que terminen todas las pruebas antes de enseñar.
+- C) Enseñar como ahora y cambiar si llega una mejor.
+Decision: C. Sustituye «no cambia» de AD-257. Por rapidez no cambia. Deja de cambiar al reproducir o elegir otra.
+Consequences:
+- Las insignias pueden cambiar a la vista, y quien pulse justo entonces reproduce la nueva.
 Status: active

@@ -70,7 +70,8 @@ pub(super) struct Proposal {
     badges: Badges,
     /// Cuándo se pidió la lista de la que salió: una dirección directa caduca (CA-81.1).
     at: Instant,
-    /// Cuándo se reveló, para el fundido; `None` si la eligió la persona.
+    /// Cuándo se reveló, para el fundido; `None` si la persona ya la eligió o la reprodujo: desde
+    /// entonces no cambia.
     shown: Option<Instant>,
 }
 
@@ -685,11 +686,15 @@ impl MovieView {
         }));
     }
 
-    /// Fija la propuesta, una sola vez (CA-175.3, CA-175.4). Si ya se había pulsado, no espera a
+    /// Fija la propuesta y la cambia si después responde una mejor (CA-195.4). Si ya se había pulsado, no espera a
     /// los demás por una del primer nivel (CA-181.1) y pide reproducirla: a la ficha de la serie,
     /// o a quien llama si devuelve `true`.
     pub(super) fn reveal(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.revealed.is_some()
+        // La que puso la ficha, y aún nadie usó, admite una mejor.
+        let current = (self.revealed.as_ref())
+            .filter(|of| of.shown.is_some())
+            .map(|of| of.stream.clone());
+        if (self.revealed.is_some() && current.is_none())
             || self.download.is_some()
             || !self.search_live
             || self.switch.is_some()
@@ -704,7 +709,8 @@ impl MovieView {
         key.sheet = self.ordered.is_none();
         // Mientras faltan addons o pruebas, la tabla solo propone la que lo cumple todo.
         let testing = (self.checks.links.values()).any(|link| matches!(link, Link::Testing { .. }));
-        let waiting = (!self.unanswered.is_empty() || testing) && !self.overdue;
+        let waiting =
+            current.is_none() && (!self.unanswered.is_empty() || testing) && !self.overdue;
         key.searching = waiting;
         // El orden de llegada es del panel: no cambia la propuesta.
         key.late.clear();
@@ -715,6 +721,21 @@ impl MovieView {
         let untimed =
             !self.timing.valid && tracing::enabled!(target: timing::TARGET, tracing::Level::DEBUG);
         let mut table = found.table(key.clone(), &self.checks);
+        if let Some(current) = current {
+            if let Some((_, id)) = table.lead
+                && let Some(new) = table.rows.iter().find(|source| source.id == id)
+                && let Some(old) = table.rows.iter().find(|source| source.stream == current)
+                && new.improves(old, key.uhd)
+            {
+                self.revealed = Some(Proposal {
+                    stream: new.stream.clone(),
+                    badges: new.badges(),
+                    at,
+                    shown: Some(now),
+                });
+            }
+            return false;
+        }
         let mut valid = table.lead.is_some();
         // Esperando, las demás salen de otra tabla, solo si sirve.
         if !valid && waiting && (untimed || self.pressed.is_some()) {
@@ -807,6 +828,9 @@ impl MovieView {
             return;
         };
         self.from_sheet = true;
+        if let Some(proposal) = &mut self.revealed {
+            proposal.shown = None;
+        }
         self.play(&stream, window, cx);
         self.sheet_failed(cx);
     }

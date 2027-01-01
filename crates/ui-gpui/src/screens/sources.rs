@@ -1241,7 +1241,7 @@ fn answered(
         };
         (key.order == Order::Default).then(|| {
             let quality = quality_rank(source.lines, key.uhd);
-            (source.rank, !source.subs, quality, speed)
+            (source.rank, !source.subs, source.cam, quality, speed)
         })
     };
     let groups = if key.searching {
@@ -1249,14 +1249,10 @@ fn answered(
     } else {
         groups
     };
-    // Las grabadas en cine, solo si no hay otra en ningún grupo.
-    let at = [false, true].into_iter().find_map(|cam| {
-        groups.iter().find_map(|group| {
-            (group.clone())
-                .filter(|&at| listed[at].cam == cam && ready(&listed[at]))
-                .filter(|&at| !key.searching || perfect(&listed[at]))
-                .min_by_key(score)
-        })
+    let at = groups.iter().find_map(|group| {
+        (group.clone())
+            .filter(|&at| ready(&listed[at]) && (!key.searching || perfect(&listed[at])))
+            .min_by_key(score)
     })?;
     let title = match listed[at].fastest {
         true => "Respuesta más rápida",
@@ -1394,6 +1390,13 @@ pub(crate) struct Source {
 }
 
 impl Source {
+    /// Si la ficha debe cambiar `old` por esta: la última usada o una mejor en idioma, subtítulos,
+    /// copia o calidad. Por rapidez no cambia, para que no salte entre iguales (CA-195.4).
+    pub(crate) fn improves(&self, old: &Self, uhd: bool) -> bool {
+        let score = |of: &Self| (of.rank, !of.subs, of.cam, quality_rank(of.lines, uhd));
+        old.last.is_none() && (self.last.is_some() || score(self) < score(old))
+    }
+
     fn new(source: &ReadSource, state: Option<&Check>, key: &TableKey) -> Self {
         let stream = &source.stream;
         let torrent = matches!(stream.source, StreamSource::Torrent(_));
@@ -3671,6 +3674,17 @@ mod tests {
             ..sheet.clone()
         };
         assert_eq!(proposed(searching.clone(), &checks), Some(2), "cumple todo");
+        // La que responde después y es mejor sustituye a la que estaba (CA-195.4).
+        let table = found.table(sheet.clone(), &checks);
+        let row = |at: usize| table.rows.iter().find(|row| row.id.1 == at).unwrap();
+        assert!(row(2).improves(row(0), false), "más calidad");
+        assert!(!row(0).improves(row(2), false));
+        assert!(!row(4).improves(row(2), false), "solo más rápida o igual");
+        let mut proposed = |key: TableKey, checks: &Checks| {
+            found.tables.clear();
+            let table = found.table(key, checks);
+            table.lead.map(|(_, id)| id.1)
+        };
         checks.links.remove(&LinkKey::from(&streams[2].source));
         assert_eq!(proposed(searching, &checks), None, "ninguna lo cumple aún");
         assert_eq!(proposed(sheet.clone(), &Checks::for_test(Vec::new())), None);

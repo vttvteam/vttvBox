@@ -131,8 +131,8 @@ Cubre: RF-04.20. Pedida y aprobada por la usuaria el 2026-12-31. Sustituye la pa
 1. CA-195.1: La ficha nunca enseña las insignias ni reproduce una fuente que no ha respondido, tampoco la última usada ni un torrent sin probar.
 2. CA-195.2: Entre las que respondieron van primero la última usada y, después, por idioma de audio, subtítulos del perfil, calidad y rapidez. Si ninguna lo cumple todo, sale la que más se acerca.
 3. CA-195.3: Con gráfica dedicada la calidad preferida es 4K, 1080p y 720p; con gráfica integrada, 1080p, 4K y 720p.
-4. CA-195.4: La que cumple todo se enseña al responder. Si no, se espera hasta 8 s y sale la mejor que haya respondido; si aún no hay ninguna, la primera que responda. Una vez visible no cambia. La última usada solo se espera mientras falta algún addon o se está probando.
+4. CA-195.4: La que cumple todo se enseña al responder. Si no, se espera hasta 8 s y sale la mejor que haya respondido; si aún no hay ninguna, la primera que responda. Si después responde la última usada o una mejor en idioma, subtítulos, copia o calidad, la ficha cambia a esa, mientras no se haya reproducido ni elegido otra. La última usada solo se espera mientras falta algún addon o se está probando.
 5. CA-195.5: Si no hay propuesta, hay torrents y el motor está apagado, la ficha dice «Activa el motor de torrents» con un botón que abre el consentimiento. Con el motor encendido y la prueba apagada, dice que están sin comprobar y lleva a Fuentes.
-6. CA-195.6: En una película, la ficha no propone una fuente cuyo nombre solo trae años que difieren en más de 1 del suyo. Una grabada en cine (CAM, TS) sale solo si no respondió otra. La última usada se respeta en los dos casos.
+6. CA-195.6: En una película, la ficha no propone una fuente cuyo nombre solo trae años que difieren en más de 1 del suyo. Una grabada en cine (CAM, TS) va detrás de otra con el mismo idioma y subtítulos. La última usada se respeta en los dos casos.
 
 **Estado.** en progreso: implementada; criterios en `docs/04-calidad.md` (2026-12-31).
