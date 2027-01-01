@@ -119,3 +119,19 @@ Cubre: RF-04.20 y RF-04.21. Pedida por la usuaria el 2026-12-31. Sustituye en PC
 4. CA-194.4: Sin nada guardado, «Probar conexión automáticamente» está encendido. Apagarlo se conserva al reabrir.
 
 **Estado.** en progreso: implementada; criterios en `docs/04-calidad.md` (2026-12-31).
+
+## HU-195: La ficha solo enseña una fuente que respondió
+
+Cubre: RF-04.20. Pedida y aprobada por la usuaria el 2026-12-31. Sustituye la parte de CA-175.3 (4 s), CA-175.5 (torrent con el motor apagado), CA-161.1 (qué se propone) y CA-75.1 en la ficha (AD-257).
+
+**Historia.** Como espectador, quiero que la fuente de la ficha sea una que ya respondió y que se acerque a mi idioma, mis subtítulos y la calidad que mi equipo aprovecha.
+
+**Criterios de aceptación.**
+
+1. CA-195.1: La ficha nunca enseña las insignias ni reproduce una fuente que no ha respondido, tampoco la última usada ni un torrent sin probar.
+2. CA-195.2: Entre las que respondieron van primero la última usada y, después, por idioma de audio, subtítulos del perfil, calidad y rapidez. Si ninguna lo cumple todo, sale la que más se acerca.
+3. CA-195.3: Con gráfica dedicada la calidad preferida es 4K, 1080p y 720p; con gráfica integrada, 1080p, 4K y 720p.
+4. CA-195.4: La que cumple todo se enseña al responder. Si no, se espera hasta 8 s y sale la mejor que haya respondido; si aún no hay ninguna, la primera que responda. Una vez visible no cambia.
+5. CA-195.5: Si no hay propuesta, hay torrents y el motor está apagado, la ficha dice «Activa el motor de torrents» con un botón que abre el consentimiento. Con el motor encendido y la prueba apagada, dice que están sin comprobar y lleva a Fuentes.
+
+**Estado.** en progreso: implementada; criterios en `docs/04-calidad.md` (2026-12-31).

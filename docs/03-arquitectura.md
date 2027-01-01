@@ -317,4 +317,6 @@ Según ISO/IEC/IEEE 42010. La lista la propuso el asistente a partir de `00-cont
 - [AD-254](features/ficha-que-elige/decisiones.md#ad-254-recordar-las-fuentes-que-no-respondieron-hasta-que-respondan) Recordar las fuentes que no respondieron hasta que respondan
 - [AD-255](features/ficha-que-elige/decisiones.md#ad-255-volver-a-la-tabla-de-fuentes-en-pc) Volver a la tabla de fuentes en PC
 - [AD-256](features/ficha-que-elige/decisiones.md#ad-256-probar-la-conexión-de-partida) Probar la conexión de partida
+- [AD-257](features/ficha-que-elige/decisiones.md#ad-257-proponer-solo-lo-que-ya-respondió) Proponer solo lo que ya respondió
+- [AD-258](features/ficha-que-elige/decisiones.md#ad-258-la-calidad-preferida-según-la-gráfica) La calidad preferida según la gráfica
 - [AD-213](features/descarga-de-peliculas/decisiones.md#ad-213-la-descarga-usa-el-panel-de-elegir-fuente-con-filtros-propios) La descarga usa el panel de «Elegir fuente» con filtros propios

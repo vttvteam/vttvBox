@@ -512,6 +512,10 @@ pub(crate) struct TableKey {
     pub qualities: Vec<u16>,
     /// El orden elegido (CA-156.4).
     pub order: Order,
+    /// Es la que enseña la ficha: solo vale una que ya respondió (CA-195.1).
+    pub sheet: bool,
+    /// El equipo tiene gráfica dedicada: se prefiere 4K (CA-195.3).
+    pub uhd: bool,
     /// Falta algún addon por responder.
     pub searching: bool,
     /// Los addons que respondieron con el panel ya abierto, en ese orden: sus fuentes van al final
@@ -840,6 +844,7 @@ impl Found {
                 first: language_rank(wanted, &source.languages(known(&source.stream))) == 0,
                 preferred: language_rank(&key.priority, &source.languages(known(&source.stream)))
                     != usize::MAX,
+                rank: language_rank(&key.priority, &source.languages(known(&source.stream))),
                 // Lo ya probado no se comprueba aparte.
                 last: last
                     .filter(|(id, _)| *id == source.id)
@@ -855,6 +860,11 @@ impl Found {
                 Some(from..*start)
             })
             .collect();
+        // La última usada puede estar aún por llegar o por responder: las demás la esperan.
+        let coming = matches!(key.last, Some(Remembered::Last(_)))
+            && !sources
+                .iter()
+                .any(|source| source.last.is_some() && source.link.is_some_and(Link::failed));
         // Siempre que se pueda: si apareciera después, empujaría la lista que se mira.
         let lead = if key.download {
             let alive = |source: &Source| matches!(source.link, Some(Link::Alive(_)));
@@ -873,7 +883,11 @@ impl Found {
             self.kept = at.map(|at| (filters, sources[at].id));
             at.map(|at| (FIRST, at))
         } else {
-            featured(&sources[..quiet_from], &groups, &key)
+            let listed = &sources[..quiet_from];
+            match key.sheet {
+                true => answered(listed, &groups, coming, &key),
+                false => featured(listed, &groups, &key),
+            }
         };
         let lead = lead.map(|(title, at)| {
             // Sube a la primera fila de su grupo: no pasa a otro (CA-168.2).
@@ -1179,6 +1193,81 @@ fn featured(
     Some((title, at))
 }
 
+/// Cuál enseña la ficha: solo una que ya respondió (CA-195.1). La última usada o, del primer grupo con
+/// alguna, la que mejor encaja en idioma, subtítulos, calidad y rapidez (CA-195.2). Mientras se
+/// busca, solo la usada o una del primer grupo que lo cumpla todo (CA-195.4).
+fn answered(
+    listed: &[Source],
+    groups: &[Range<usize>],
+    coming: bool,
+    key: &TableKey,
+) -> Option<(&'static str, usize)> {
+    // Un enlace directo cuyas pistas aún se leen no cuenta: falta su idioma (CA-183.2).
+    let ready = |source: &Source| {
+        matches!(source.link, Some(Link::Alive(_)))
+            && source.seeders != Some(0)
+            && !(source.checking && matches!(source.stream.source, StreamSource::Url(_)))
+    };
+    if let Some(remembered) = &key.last
+        && let Some(at) = (listed.iter()).position(|source| source.last.is_some() && ready(source))
+    {
+        return Some((remembered.title(), at));
+    }
+    if key.searching && coming {
+        return None;
+    }
+    let perfect =
+        |source: &Source| source.first && source.subs && quality_rank(source.lines, key.uhd) == 0;
+    // Con un orden elegido en los filtros, manda el de la lista.
+    let score = |&at: &usize| {
+        let source: &Source = &listed[at];
+        let speed = match source.link {
+            Some(Link::Alive(after)) => after,
+            _ => Duration::MAX,
+        };
+        (key.order == Order::Default).then(|| {
+            let quality = quality_rank(source.lines, key.uhd);
+            (source.rank, !source.subs, quality, speed)
+        })
+    };
+    let groups = if key.searching {
+        &groups[..groups.len().min(1)]
+    } else {
+        groups
+    };
+    let at = groups.iter().find_map(|group| {
+        (group.clone())
+            .filter(|&at| ready(&listed[at]) && (!key.searching || perfect(&listed[at])))
+            .min_by_key(score)
+    })?;
+    let title = match listed[at].fastest {
+        true => "Respuesta más rápida",
+        false => FIRST,
+    };
+    Some((title, at))
+}
+
+/// Puesto de una calidad: primero la que el equipo aprovecha, luego la otra, 720p, las demás y,
+/// al final, las que no la dicen.
+fn quality_rank(lines: u16, uhd: bool) -> u8 {
+    match lines {
+        2160 | 4320 => u8::from(!uhd),
+        1080 => u8::from(uhd),
+        720 => 2,
+        0 => 4,
+        _ => 3,
+    }
+}
+
+/// Si un subtítulo en `found` le sirve a quien pide `wanted`: un español sin precisar vale para
+/// cualquiera.
+fn serves(found: Language, wanted: Language) -> bool {
+    let spanish = |of| of == Language::Spanish || Language::SPANISH_VARIANTS.contains(&of);
+    found == wanted
+        || (found == Language::Spanish && spanish(wanted))
+        || (wanted == Language::Spanish && spanish(found))
+}
+
 /// Los idiomas y sus cuentas (CA-148.3): «Todos» (`None`), el del perfil y los demás en el orden
 /// en que aparecieron. Los elegidos salen aunque este título no los traiga.
 pub(crate) fn tabs(
@@ -1233,6 +1322,12 @@ pub(crate) struct Source {
     /// Es de alguno de los idiomas preferidos; sin ninguno, todas lo son. Se decide con lo que
     /// dicen todos los addons que la dan.
     preferred: bool,
+    /// El puesto de su idioma entre los que van primero.
+    rank: usize,
+    /// Trae subtítulos del idioma del perfil; sin uno elegido, todas.
+    subs: bool,
+    /// Las líneas de su calidad; 0 si no la dice.
+    lines: u16,
     /// La bandera y el nombre corto del audio que se ve.
     heard: Option<(Option<Language>, String)>,
     /// El audio que se ve es un español que no dice cuál (CA-159.4).
@@ -1286,8 +1381,16 @@ impl Source {
         let note = state
             .filter(|_| key.languages && (audio.is_none() || checked.is_none()))
             .map(check_note);
+        let video = checked.and_then(|found| found.subtitles.as_deref());
+        let subs = key.subtitles.is_none_or(|wanted| {
+            labels::subtitle_languages(video, source, Some(wanted))
+                .is_some_and(|found| found.iter().any(|&of| serves(of, wanted)))
+        });
         Self {
             id: source.id,
+            rank: 0,
+            subs,
+            lines: source.resolution,
             resolution: resolution_label(source.resolution),
             size: source.size.map(size_text),
             seeders: source.seeders.filter(|_| torrent),
@@ -3267,6 +3370,8 @@ mod tests {
             download: false,
             qualities: Vec::new(),
             order: Order::Default,
+            uhd: false,
+            sheet: false,
             searching: false,
             late: Vec::new(),
         };
@@ -3401,6 +3506,8 @@ mod tests {
             download: false,
             qualities: Vec::new(),
             order: Order::Default,
+            uhd: false,
+            sheet: false,
             searching: false,
             late: Vec::new(),
         }
@@ -3461,6 +3568,48 @@ mod tests {
             [(0, 0), (1, 0)],
             "la tardía, detrás"
         );
+    }
+
+    /// CA-195.1 a CA-195.4: la ficha solo propone lo que respondió, primero por idioma y calidad.
+    #[test]
+    fn the_sheet_proposes_only_what_answered_by_quality_of_the_computer() {
+        let streams = [
+            torrent('a', "👤 9 720p Latino"),
+            torrent('b', "👤 9 2160p Latino"),
+            torrent('c', "👤 9 1080p Latino"),
+            torrent('d', "👤 9 2160p English"),
+            torrent('e', "👤 99 1080p Latino"),
+        ];
+        let mut checks = Checks::for_test(Vec::new());
+        // La última no responde y la de 720p es la más rápida.
+        for (stream, millis) in streams.iter().zip([50, 400, 300, 10]) {
+            let after = Duration::from_millis(millis);
+            let link = Link::Alive(after);
+            checks.links.insert(LinkKey::from(&stream.source), link);
+        }
+        let mut found = report(vec![streams.to_vec()]);
+        let mut sheet = key(SourceTab::All);
+        sheet.priority = vec![Language::SpanishLatam];
+        sheet.sheet = true;
+        let mut proposed = |key: TableKey, checks: &Checks| {
+            found.tables.clear();
+            let table = found.table(key, checks);
+            table.lead.map(|(_, id)| id.1)
+        };
+        assert_eq!(proposed(sheet.clone(), &checks), Some(2), "1080p");
+        let uhd = TableKey {
+            uhd: true,
+            ..sheet.clone()
+        };
+        assert_eq!(proposed(uhd, &checks), Some(1), "4K");
+        let searching = TableKey {
+            searching: true,
+            ..sheet.clone()
+        };
+        assert_eq!(proposed(searching.clone(), &checks), Some(2), "cumple todo");
+        checks.links.remove(&LinkKey::from(&streams[2].source));
+        assert_eq!(proposed(searching, &checks), None, "ninguna lo cumple aún");
+        assert_eq!(proposed(sheet.clone(), &Checks::for_test(Vec::new())), None);
     }
 
     /// Cada fotograma alterna la tabla de la lista y la de la propuesta sin rehacerlas.

@@ -105,6 +105,7 @@ fn the_sheet_and_its_panel_keep_the_television_sizes(cx: &mut TestAppContext) {
     let movie = page.read_with(cx, |page, _| page.movie.clone());
     let mut source = http();
     source.name = "1080p Latino".into();
+    let answered = source.clone();
     movie.update(cx, |movie, cx| {
         movie.set_mode(DisplayMode::Television, cx);
         // Un nombre que no cabe en una línea: no encoge, parte en dos.
@@ -117,6 +118,7 @@ fn the_sheet_and_its_panel_keep_the_television_sizes(cx: &mut TestAppContext) {
     });
     television(cx);
     cx.run_until_parked();
+    super::sheet::responded(&movie, &[answered], cx);
     // La píldora que se ve, no su envoltorio con el aire del anillo.
     for selector in ["face-Reproducir", "face-Descargar", "face-Agregar a"] {
         let face = cx.debug_bounds(selector).expect(selector).size;

@@ -294,11 +294,11 @@ fn the_proposal_is_shown_when_all_answered_and_then_stays(cx: &mut TestAppContex
     assert!(matches!(url, Some(StreamSource::Url(url)) if !url.ends_with("otra.mp4")));
 }
 
-/// CA-175.3, CA-175.6 y vuelta del reproductor.
+/// CA-195.4, CA-175.6 y vuelta del reproductor.
 #[gpui::test]
-fn after_four_seconds_the_proposal_is_shown_and_enter_plays_it(cx: &mut TestAppContext) {
+fn after_eight_seconds_the_best_answered_is_shown_and_enter_plays_it(cx: &mut TestAppContext) {
     let mut it = sheet(cx, &[(1, Some(1)), (20, Some(1))]);
-    it.advance(3);
+    it.advance(7);
     assert!(!revealed(&mut it));
     it.advance(1);
     assert!(revealed(&mut it));
@@ -323,11 +323,11 @@ fn closing_the_panel_does_not_cancel_the_search(cx: &mut TestAppContext) {
     assert!(revealed(&mut it));
 }
 
-/// CA-175.5: el torrent propuesto pide permiso, y solo al aceptarlo se enciende el motor.
+/// CA-195.5: sin motor el torrent no se puede probar: la ficha lo pide y no reproduce nada.
 #[gpui::test]
-fn a_proposed_torrent_asks_for_consent_before_playing(cx: &mut TestAppContext) {
+fn without_the_engine_the_sheet_asks_for_it_and_proposes_no_torrent(cx: &mut TestAppContext) {
     let turned_on = Arc::new(AtomicUsize::new(0));
-    let (page, cx, _) = movie_page_with(cx, TestEngine(turned_on.clone(), false));
+    let (page, cx, player) = movie_page_with(cx, TestEngine(turned_on.clone(), false));
     let movie = page.read_with(cx, |page, _| page.movie.clone());
     movie.update(cx, |movie, cx| {
         movie.search_live = true;
@@ -335,30 +335,15 @@ fn a_proposed_torrent_asks_for_consent_before_playing(cx: &mut TestAppContext) {
         cx.notify();
     });
     cx.run_until_parked();
+    assert_eq!(says(&movie, cx).0, "Activa el motor de torrents");
+    assert!(cx.debug_bounds("badge-quality").is_none());
     click(START, cx);
     cx.update(|_, cx| assert_eq!(input::top_dialog(cx), Some(torrent_panel::DIALOG)));
     assert_eq!(turned_on.load(Ordering::SeqCst), 0);
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("sheet-ring").is_some());
-    // Rechazar el motor devuelve el botón a su aspecto normal.
-    click("torrents/reject", cx);
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("sheet-ring").is_none());
-    assert!(
-        cx.debug_bounds("sheet-play").is_some() || cx.debug_bounds("face-Reproducir").is_some()
-    );
-    click(START, cx);
-    cx.run_until_parked();
     click("torrents/accept", cx);
     cx.run_until_parked();
     assert_eq!(turned_on.load(Ordering::SeqCst), 1);
-    // El motor de prueba no abre nada: la ficha vuelve con el fallo (CA-184.5).
-    cx.executor()
-        .advance_clock(std::time::Duration::from_secs(1));
-    cx.run_until_parked();
-    let failed = movie.update(cx, |movie, cx| movie.trouble(cx).map(|of| of.title));
-    assert_eq!(failed, Some("La fuente no respondió"));
-    focus_is(START, cx);
+    assert!(player.calls.lock().unwrap().is_empty());
 }
 
 /// La ficha que ya buscó y tiene `state`.
@@ -375,6 +360,19 @@ fn searched(
     });
     cx.run_until_parked();
     (movie, cx, player)
+}
+
+/// Como si ya hubieran respondido a su prueba: sin eso la ficha no propone nada (CA-195.1).
+pub(super) fn responded(movie: &Entity<MovieView>, streams: &[Stream], cx: &mut VisualTestContext) {
+    movie.update(cx, |movie, cx| {
+        for stream in streams {
+            let alive = checks::Link::Alive(Duration::from_millis(50));
+            movie.checks.links.insert((&stream.source).into(), alive);
+        }
+        movie.streams.forget();
+        cx.notify();
+    });
+    cx.run_until_parked();
 }
 
 fn says(movie: &Entity<MovieView>, cx: &mut VisualTestContext) -> (&'static str, String) {
@@ -537,7 +535,8 @@ fn closing_while_they_are_tested_again_keeps_them_dead(cx: &mut TestAppContext) 
     it.cx.run_until_parked();
     it.cx.simulate_keystrokes("escape");
     it.cx.run_until_parked();
-    assert_eq!(says(&movie, it.cx).0, "Ninguna fuente está lista");
+    let proposed = movie.update(it.cx, |movie, _| movie.revealed_stream().cloned());
+    assert_eq!(proposed, None);
     *it.fakes.stalled.lock().unwrap() = false;
 }
 
@@ -563,6 +562,7 @@ fn one_that_answered_is_not_kept_as_dead(cx: &mut TestAppContext) {
 #[gpui::test]
 fn without_a_player_the_sheet_does_not_blame_the_source(cx: &mut TestAppContext) {
     let (movie, cx, _) = searched(cx, ready(vec![http()]));
+    responded(&movie, &[http()], cx);
     movie.update(cx, |movie, cx| {
         movie.player = Err("sin reproductor".into());
         cx.notify();
@@ -653,6 +653,7 @@ fn another_version_groups_by_language_and_marks_the_proposal(cx: &mut TestAppCon
         cx.notify();
     });
     cx.run_until_parked();
+    responded(&movie, &["👤 9 Latino"].map(seeded), cx);
     above("sources-columns", "source-0-0", cx);
     above("source-0-0", "source-0-2", cx);
     above("source-0-2", "source-0-1", cx);
@@ -713,6 +714,7 @@ fn the_sheet_anchors_its_text_low_and_lists_related_before_the_cast(cx: &mut Tes
 #[gpui::test]
 fn the_desktop_sheet_keeps_the_measures_of_the_mockup(cx: &mut TestAppContext) {
     let (movie, cx, _) = searched(cx, ready(vec![http()]));
+    responded(&movie, &[http()], cx);
     cx.simulate_resize(gpui::size(px(1600.), px(900.)));
     movie.update(cx, |movie, cx| {
         let mut details = sample_details(0, 2);
@@ -809,7 +811,7 @@ fn once_pressed_a_worse_source_still_waits(cx: &mut TestAppContext) {
     it.cx.run_until_parked();
     it.checked();
     click(START, it.cx);
-    it.advance(3);
+    it.advance(7);
     assert_eq!(it.loads(), 0);
     it.advance(1);
     assert_eq!(it.loads(), 1);

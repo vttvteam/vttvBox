@@ -370,6 +370,78 @@ mod windows {
     }
 }
 
+/// Desde cuánta memoria propia una tarjeta cuenta como dedicada (AD-258).
+#[cfg(all(windows, not(test)))]
+const DEDICATED_BYTES: u64 = 1_932_735_283;
+
+/// Si el equipo tiene gráfica dedicada. Las pruebas no dependen del equipo.
+pub(crate) fn dedicated_gpu() -> bool {
+    #[cfg(all(windows, not(test)))]
+    {
+        static FOUND: std::sync::LazyLock<bool> =
+            std::sync::LazyLock::new(|| video_memory().any(|bytes| bytes >= DEDICATED_BYTES));
+        *FOUND
+    }
+    #[cfg(any(not(windows), test))]
+    {
+        false
+    }
+}
+
+/// La memoria de vídeo propia de cada tarjeta.
+#[cfg(windows)]
+fn video_memory() -> impl Iterator<Item = u64> {
+    use windows_sys::Wdk::Graphics::Direct3D::{
+        D3DKMT_ADAPTERINFO, D3DKMT_CLOSEADAPTER, D3DKMT_ENUMADAPTERS2, D3DKMT_QUERYADAPTERINFO,
+        D3DKMT_SEGMENTSIZEINFO, D3DKMTCloseAdapter, D3DKMTEnumAdapters2, D3DKMTQueryAdapterInfo,
+        KMTQAITYPE_GETSEGMENTSIZE,
+    };
+    // SAFETY: cero es un valor válido de estas estructuras de C.
+    let mut adapters: [D3DKMT_ADAPTERINFO; 16] = unsafe { std::mem::zeroed() };
+    let mut list = D3DKMT_ENUMADAPTERS2 {
+        NumAdapters: adapters.len() as u32,
+        pAdapters: adapters.as_mut_ptr(),
+    };
+    // SAFETY: `pAdapters` apunta a `NumAdapters` elementos escribibles.
+    let found = match unsafe { D3DKMTEnumAdapters2(&mut list) } {
+        0 => (list.NumAdapters as usize).min(adapters.len()),
+        _ => 0,
+    };
+    (adapters.into_iter().take(found)).map(|adapter| {
+        // SAFETY: cero es un valor válido de esta estructura de C.
+        let mut size: D3DKMT_SEGMENTSIZEINFO = unsafe { std::mem::zeroed() };
+        let mut query = D3DKMT_QUERYADAPTERINFO {
+            hAdapter: adapter.hAdapter,
+            Type: KMTQAITYPE_GETSEGMENTSIZE,
+            pPrivateDriverData: (&raw mut size).cast(),
+            PrivateDriverDataSize: size_of::<D3DKMT_SEGMENTSIZEINFO>() as u32,
+        };
+        let close = D3DKMT_CLOSEADAPTER {
+            hAdapter: adapter.hAdapter,
+        };
+        // SAFETY: la enumeración abrió la tarjeta, `query` apunta a `size`, que mide lo que dice,
+        // y se cierra una sola vez.
+        let status = unsafe {
+            let status = D3DKMTQueryAdapterInfo(&mut query);
+            D3DKMTCloseAdapter(&close);
+            status
+        };
+        if status == 0 {
+            size.DedicatedVideoMemorySize
+        } else {
+            0
+        }
+    })
+}
+
+#[cfg(all(test, windows))]
+mod video_memory_tests {
+    #[test]
+    fn windows_lists_the_video_memory_of_each_adapter() {
+        assert!(super::video_memory().count() > 0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

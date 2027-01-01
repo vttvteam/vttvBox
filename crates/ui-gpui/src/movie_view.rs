@@ -937,6 +937,8 @@ impl MovieView {
             download,
             qualities: self.qualities.clone(),
             order: self.order,
+            sheet: false,
+            uhd: crate::system::dedicated_gpu(),
             searching: !self.unanswered.is_empty(),
             late: self.late.clone(),
         }
@@ -1276,6 +1278,10 @@ impl MovieView {
         }
         self.waiting = None;
         self.message = None;
+        // Sin propuesta, la ficha termina de probar lo que el panel dejó a medias (CA-195.1).
+        if self.search_live && self.revealed.is_none() {
+            self.auto_check(cx);
+        }
         cx.notify();
     }
 
@@ -2536,6 +2542,9 @@ impl Render for MovieView {
             }
             _ => 0,
         };
+        if self.reveal(cx) {
+            cx.defer_in(window, Self::play_revealed);
+        }
         // La fuente de la ficha lleva la marca y el foco de partida (CA-176.2).
         let marked = self
             .revealed_stream()
@@ -2553,9 +2562,6 @@ impl Render for MovieView {
             ),
             _ => None,
         };
-        if self.reveal(cx) {
-            cx.defer_in(window, Self::play_revealed);
-        }
         let engine_on = *self.torrents.read(cx).engine() == Engine::On;
         let (mut focused, mut on_button) = (None, false);
         for source in &table.rows {

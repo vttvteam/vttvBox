@@ -170,3 +170,30 @@ Consequences:
 - Los torrents siguen sin probarse mientras el motor está apagado, y el motor sigue apagado de partida (AD-34).
 - Quien nunca tocó el interruptor pasa a tenerlo encendido; quien lo apagó lo conserva apagado.
 Status: active
+
+## AD-257: Proponer solo lo que ya respondió
+Date: 2026-12-31
+Context: la ficha proponía la última fuente usada o un torrent sin probar, aunque no hubieran respondido, y no miraba subtítulos ni calidad.
+Options:
+- A) Exigir además idioma, subtítulos y calidad. Muchas fuentes no dicen sus subtítulos y la ficha quedaría vacía.
+- B) Exigir solo que respondiera y ordenar por lo demás.
+Decision: B. Orden: última usada, idioma, subtítulos, calidad y rapidez. Se espera 8 s a la que cumpla todo.
+Consequences:
+- Con el motor apagado los torrents no se pueden probar: ya no se proponen y la ficha pide activarlo. El motor sigue apagado de partida (AD-34).
+- La ficha puede tardar más en ofrecer «Reproducir».
+- Si en los filtros se elige un orden, entre las que respondieron manda ese orden.
+- «Responder» es entregar los primeros datos, no garantiza toda la película.
+Status: active
+
+## AD-258: La calidad preferida según la gráfica
+Date: 2026-12-31
+Context: la usuaria pidió preferir 4K o 1080p según el equipo tenga gráfica dedicada o integrada.
+Options:
+- A) Un ajuste más en Configuración.
+- B) Preguntar a Windows la memoria de vídeo propia de cada tarjeta.
+- C) Usar el nombre de la tarjeta con que dibuja la interfaz, que en un portátil con dos puede ser la integrada.
+Decision: B, con `D3DKMTEnumAdapters2`. Dedicada es una tarjeta con 1,8 GiB propios o más.
+Consequences:
+- Una integrada a la que la BIOS reserve 2 GiB cuenta como dedicada, y una dedicada de 1 GiB como integrada.
+- Fuera de Windows se prefiere 1080p.
+Status: active

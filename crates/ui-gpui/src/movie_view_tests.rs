@@ -305,7 +305,8 @@ fn loading_empty_and_failed_render_inside_the_modal(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("sources-failed").is_some());
     cx.simulate_keystrokes("escape");
     cx.update(|_, cx| assert_eq!(input::top_dialog(cx), None));
-    focus_is(sources::TRIGGER, cx);
+    // Sin propuesta, el foco vuelve al botón de la ficha.
+    focus_is(ficha::START, cx);
 }
 
 #[gpui::test]
@@ -414,7 +415,8 @@ fn reopening_sources_starts_the_list_at_the_top(cx: &mut TestAppContext) {
     assert!(offset.y < px(0.));
     scroll.set_offset(offset);
     cx.simulate_keystrokes("escape");
-    click(sources::TRIGGER, cx);
+    cx.run_until_parked();
+    click(ficha::START, cx);
     update_sources(&page, ready(vec![http(); 30]), cx);
     page.read_with(cx, |page, cx| {
         assert_eq!(

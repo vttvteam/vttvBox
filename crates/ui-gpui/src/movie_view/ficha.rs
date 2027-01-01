@@ -24,10 +24,12 @@ use gpui::{
 };
 use std::time::{Duration, Instant};
 
+use crate::movie_view::checks::Link;
+use crate::screens::library::TestSources;
 use crate::torrent_panel::Engine;
 
 /// Lo que se espera a los addons antes de proponer con lo que haya (CA-175.3).
-const PROPOSAL_WAIT: Duration = Duration::from_secs(4);
+const PROPOSAL_WAIT: Duration = Duration::from_secs(8);
 /// Lo que tardan las insignias en aparecer al revelarse.
 const FADE: Duration = Duration::from_millis(150);
 /// Lo que tarda en despejarse la ficha al pulsar (CA-184.1) y en volver (CA-184.5).
@@ -93,6 +95,7 @@ enum Remedy {
     Key,
     Catalog,
     Other,
+    Engine,
 }
 
 impl Remedy {
@@ -102,6 +105,7 @@ impl Remedy {
             Self::Addons => "Ir a Fuentes",
             Self::Key | Self::Catalog => "Ir a Catálogo",
             Self::Other => "Otra versión",
+            Self::Engine => "Activar motor",
         }
     }
 
@@ -110,6 +114,7 @@ impl Remedy {
             Self::Retry => icon::ROTATE_CW,
             Self::Addons => icon::PUZZLE,
             Self::Key | Self::Catalog | Self::Other => icon::LAYOUT_GRID,
+            Self::Engine => icon::DOWNLOAD,
         }
     }
 }
@@ -122,6 +127,8 @@ pub(super) struct Trouble {
     remedy: Remedy,
     /// Además del botón principal, «Ir a Fuentes» (CA-177.1).
     addons_too: bool,
+    /// El botón principal no es «Otra versión»: va aparte, para no perder la lista.
+    other_too: bool,
     /// No hay ninguna fuente: tampoco qué descargar.
     pub(super) no_sources: bool,
 }
@@ -481,6 +488,7 @@ impl MovieView {
             Some(Remedy::Catalog) if self.preview => cx.emit(Stage::Leave),
             Some(Remedy::Catalog) => cx.emit(super::Back),
             Some(Remedy::Other) => self.other(cx),
+            Some(Remedy::Engine) => self.ask_engine(cx),
         }
     }
 
@@ -557,6 +565,7 @@ impl MovieView {
                 text: why.clone(),
                 remedy,
                 addons_too: false,
+                other_too: false,
                 no_sources: false,
             });
         }
@@ -566,7 +575,11 @@ impl MovieView {
         }
         // Detrás del panel de descargar la ficha sigue hablando de reproducir (CA-175.11).
         let downloading = self.download.is_some();
-        let key = self.table_key_for(false, cx);
+        let mut key = self.table_key_for(false, cx);
+        // Una descarga pedida desde la serie no enseña nada: vale como en el panel.
+        key.sheet = self.ordered.is_none();
+        let engine_on = self.torrents_on(cx).is_some();
+        let testing = TestSources::on(cx);
         let subject = self.watch.this();
         let none = |selector, title, text: &str, remedy| Trouble {
             selector,
@@ -574,6 +587,7 @@ impl MovieView {
             text: text.replace('\n', " "),
             remedy,
             addons_too: false,
+            other_too: false,
             no_sources: true,
         };
         Some(match &mut self.streams {
@@ -605,6 +619,30 @@ impl MovieView {
                     Trouble {
                         addons_too: matches!(kind, Nothing::Unavailable),
                         ..none("sheet-nothing", title, &text, remedy)
+                    }
+                } else if !table.filtered_out(&qualities, &tab, false)
+                    && (!engine_on || !testing)
+                    && (table.rows.iter())
+                        .any(|row| matches!(row.stream.source, StreamSource::Torrent(_)))
+                {
+                    // Sin probarlos no se propone ninguno (CA-195.5).
+                    let (selector, title, text, remedy) = if engine_on {
+                        let text = "Enciende «Probar conexión automáticamente» en Fuentes.";
+                        (
+                            "sheet-untested",
+                            "Fuentes sin comprobar",
+                            text,
+                            Remedy::Addons,
+                        )
+                    } else {
+                        let text = "Sin él no se pueden comprobar las fuentes.";
+                        let title = "Activa el motor de torrents";
+                        ("sheet-engine", title, text, Remedy::Engine)
+                    };
+                    Trouble {
+                        no_sources: false,
+                        other_too: true,
+                        ..none(selector, title, text, remedy)
                     }
                 } else {
                     let (selector, title) = if table.filtered_out(&qualities, &tab, false) {
@@ -662,8 +700,11 @@ impl MovieView {
         let at = self.asked_at;
         let at = at.unwrap_or_else(|| cx.background_executor().now());
         let mut key = self.table_key(cx);
-        // Mientras se espera, la tabla solo propone la recordada.
-        let waiting = !self.unanswered.is_empty() && !self.overdue;
+        // Una descarga pedida desde la serie no enseña nada: vale como en el panel.
+        key.sheet = self.ordered.is_none();
+        // Mientras faltan addons o pruebas, la tabla solo propone la que lo cumple todo.
+        let testing = (self.checks.links.values()).any(|link| matches!(link, Link::Testing { .. }));
+        let waiting = (!self.unanswered.is_empty() || testing) && !self.overdue;
         key.searching = waiting;
         // El orden de llegada es del panel: no cambia la propuesta.
         key.late.clear();
@@ -675,7 +716,7 @@ impl MovieView {
             !self.timing.valid && tracing::enabled!(target: timing::TARGET, tracing::Level::DEBUG);
         let mut table = found.table(key.clone(), &self.checks);
         let mut valid = table.lead.is_some();
-        // Esperando, la tabla solo trae la recordada: las demás salen de otra, solo si sirve.
+        // Esperando, las demás salen de otra tabla, solo si sirve.
         if !valid && waiting && (untimed || self.pressed.is_some()) {
             key.searching = false;
             let early = found.table(key.clone(), &self.checks);
@@ -907,6 +948,14 @@ impl MovieView {
                     .child(trouble.text),
             )
             .children(addons)
+            .children(trouble.other_too.then(|| {
+                input::clickable(
+                    link(sources::TRIGGER, "Otra versión", self.television()).ml(rems(-0.5)),
+                    Spot::new(sources::TRIGGER),
+                    cx,
+                    |view, _, _, cx| view.other(cx),
+                )
+            }))
             .into_any_element()
     }
 
