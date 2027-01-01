@@ -520,8 +520,9 @@ pub(crate) struct TableKey {
     pub searching: bool,
     /// Lo mismo, aunque la ficha ya no espere por las pruebas.
     pub asking: bool,
-    /// El nombre del título y, en una película, su año (CA-195.6).
+    /// El nombre del título (CA-195.6).
     pub title: String,
+    /// El año de la película; en una serie no se compara.
     pub year: Option<u16>,
     /// Los addons que respondieron con el panel ya abierto, en ese orden: sus fuentes van al final
     /// de su grupo (CA-176.4).
