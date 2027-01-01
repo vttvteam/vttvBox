@@ -940,6 +940,12 @@ impl MovieView {
             sheet: false,
             uhd: crate::system::dedicated_gpu(),
             searching: !self.unanswered.is_empty(),
+            asking: !self.unanswered.is_empty(),
+            title: self.watch.title().name.clone(),
+            year: match &self.watch {
+                Watch::Movie(title) => title.year,
+                Watch::Episode(..) => None,
+            },
             late: self.late.clone(),
         }
     }

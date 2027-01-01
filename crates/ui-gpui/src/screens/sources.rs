@@ -518,6 +518,11 @@ pub(crate) struct TableKey {
     pub uhd: bool,
     /// Falta algún addon por responder.
     pub searching: bool,
+    /// Lo mismo, aunque la ficha ya no espere por las pruebas.
+    pub asking: bool,
+    /// El nombre del título y, en una película, su año (CA-195.6).
+    pub title: String,
+    pub year: Option<u16>,
     /// Los addons que respondieron con el panel ya abierto, en ese orden: sus fuentes van al final
     /// de su grupo (CA-176.4).
     pub late: Vec<usize>,
@@ -862,9 +867,14 @@ impl Found {
             .collect();
         // La última usada puede estar aún por llegar o por responder: las demás la esperan.
         let coming = matches!(key.last, Some(Remembered::Last(_)))
-            && !sources
-                .iter()
-                .any(|source| source.last.is_some() && source.link.is_some_and(Link::failed));
+            && match sources.iter().find(|source| source.last.is_some()) {
+                Some(source) => match source.link {
+                    None | Some(Link::Testing { again: false }) => true,
+                    Some(Link::Alive(_)) => source.checking,
+                    Some(_) => false,
+                },
+                None => key.asking,
+            };
         // Siempre que se pueda: si apareciera después, empujaría la lista que se mira.
         let lead = if key.download {
             let alive = |source: &Source| matches!(source.link, Some(Link::Alive(_)));
@@ -1203,21 +1213,25 @@ fn answered(
     key: &TableKey,
 ) -> Option<(&'static str, usize)> {
     // Un enlace directo cuyas pistas aún se leen no cuenta: falta su idioma (CA-183.2).
-    let ready = |source: &Source| {
+    let responded = |source: &Source| {
         matches!(source.link, Some(Link::Alive(_)))
             && source.seeders != Some(0)
             && !(source.checking && matches!(source.stream.source, StreamSource::Url(_)))
     };
     if let Some(remembered) = &key.last
-        && let Some(at) = (listed.iter()).position(|source| source.last.is_some() && ready(source))
+        && let Some(at) =
+            (listed.iter()).position(|source| source.last.is_some() && responded(source))
     {
         return Some((remembered.title(), at));
     }
     if key.searching && coming {
         return None;
     }
-    let perfect =
-        |source: &Source| source.first && source.subs && quality_rank(source.lines, key.uhd) == 0;
+    // La de otra película no se propone (CA-195.6).
+    let ready = |source: &Source| responded(source) && !source.other;
+    let perfect = |source: &Source| {
+        source.first && source.subs && !source.cam && quality_rank(source.lines, key.uhd) == 0
+    };
     // Con un orden elegido en los filtros, manda el de la lista.
     let score = |&at: &usize| {
         let source: &Source = &listed[at];
@@ -1235,16 +1249,53 @@ fn answered(
     } else {
         groups
     };
-    let at = groups.iter().find_map(|group| {
-        (group.clone())
-            .filter(|&at| ready(&listed[at]) && (!key.searching || perfect(&listed[at])))
-            .min_by_key(score)
+    // Las grabadas en cine, solo si no hay otra en ningún grupo.
+    let at = [false, true].into_iter().find_map(|cam| {
+        groups.iter().find_map(|group| {
+            (group.clone())
+                .filter(|&at| listed[at].cam == cam && ready(&listed[at]))
+                .filter(|&at| !key.searching || perfect(&listed[at]))
+                .min_by_key(score)
+        })
     })?;
     let title = match listed[at].fastest {
         true => "Respuesta más rápida",
         false => FIRST,
     };
     Some((title, at))
+}
+
+/// Si el nombre de la fuente es de otra película, por el año, y si dice que se grabó en cine
+/// (CA-195.6). Las palabras del título no cuentan: «1917» o «Blade Runner 2049» no son años.
+fn suspect(stream: &Stream, title: &str, year: Option<u16>) -> (bool, bool) {
+    const CINEMA: [&str; 9] = [
+        "cam", "camrip", "hdcam", "hqcam", "hdts", "hdtc", "telesync", "telecine", "tsrip",
+    ];
+    let words = |text: &str| -> Vec<String> {
+        (text.split(|of: char| !of.is_alphanumeric()))
+            .filter(|word| !word.is_empty())
+            .map(str::to_lowercase)
+            .collect()
+    };
+    let own = words(title);
+    let file = stream.file_name.as_deref().unwrap_or_default();
+    let said: Vec<_> = (file.lines())
+        .chain(stream.description.lines())
+        .chain(stream.name.lines())
+        // Las semillas y el tamaño no son parte del nombre.
+        .filter(|line| !line.contains(['👤', '💾']))
+        .flat_map(words)
+        .filter(|word| !own.contains(word))
+        .collect();
+    let mut years = (said.iter())
+        .filter(|word| word.len() == 4)
+        .filter_map(|word| word.parse::<u16>().ok())
+        .filter(|found| (1900..2100).contains(found))
+        .peekable();
+    let other = year
+        .is_some_and(|year| years.peek().is_some() && years.all(|found| found.abs_diff(year) > 1));
+    let cam = said.iter().any(|word| CINEMA.contains(&word.as_str()));
+    (other, cam)
 }
 
 /// Puesto de una calidad: primero la que el equipo aprovecha, luego la otra, 720p, las demás y,
@@ -1328,6 +1379,10 @@ pub(crate) struct Source {
     subs: bool,
     /// Las líneas de su calidad; 0 si no la dice.
     lines: u16,
+    /// Su nombre trae el año de otra película.
+    other: bool,
+    /// Grabada en cine.
+    cam: bool,
     /// La bandera y el nombre corto del audio que se ve.
     heard: Option<(Option<Language>, String)>,
     /// El audio que se ve es un español que no dice cuál (CA-159.4).
@@ -1386,8 +1441,11 @@ impl Source {
             labels::subtitle_languages(video, source, Some(wanted))
                 .is_some_and(|found| found.iter().any(|&of| serves(of, wanted)))
         });
+        let (other, cam) = suspect(stream, &key.title, key.year);
         Self {
             id: source.id,
+            other,
+            cam,
             rank: 0,
             subs,
             lines: source.resolution,
@@ -3373,6 +3431,9 @@ mod tests {
             uhd: false,
             sheet: false,
             searching: false,
+            asking: false,
+            title: String::new(),
+            year: None,
             late: Vec::new(),
         };
         let name = |stream: &Stream, state: Option<&Check>, engine_on| {
@@ -3493,6 +3554,9 @@ mod tests {
 
     fn key(tab: SourceTab) -> TableKey {
         TableKey {
+            asking: false,
+            title: String::new(),
+            year: None,
             tab,
             profile: Some(Language::SpanishLatam),
             original: None,
@@ -3610,6 +3674,42 @@ mod tests {
         checks.links.remove(&LinkKey::from(&streams[2].source));
         assert_eq!(proposed(searching, &checks), None, "ninguna lo cumple aún");
         assert_eq!(proposed(sheet.clone(), &Checks::for_test(Vec::new())), None);
+        // Una última usada que ya no se ofrece solo se espera mientras faltan addons (CA-195.4).
+        let gone = TableKey {
+            last: Some(Remembered::Last("no está".into())),
+            searching: true,
+            ..sheet.clone()
+        };
+        checks.links.insert(
+            LinkKey::from(&streams[2].source),
+            Link::Alive(Duration::ZERO),
+        );
+        assert_eq!(proposed(gone.clone(), &checks), Some(2), "no se espera");
+        let asking = TableKey {
+            asking: true,
+            ..gone
+        };
+        assert_eq!(proposed(asking.clone(), &checks), None, "puede llegar");
+        // La que sigue probándose sí se espera.
+        let testing = TableKey {
+            last: Some(Remembered::Last(format!("{}/", "b".repeat(40)))),
+            ..asking
+        };
+        let link = Link::Testing { again: false };
+        checks.links.insert(LinkKey::from(&streams[1].source), link);
+        assert_eq!(proposed(testing, &checks), None, "en prueba");
+    }
+
+    /// CA-195.6: el año de otra película descarta y la grabada en cine va al final.
+    #[test]
+    fn a_source_of_another_film_or_filmed_in_a_cinema_is_suspect() {
+        let read =
+            |description| suspect(&torrent('a', description), "Blade Runner 2049", Some(2017));
+        assert_eq!(read("Blade.Runner.2049.2017.1080p"), (false, false));
+        assert_eq!(read("Blade.Runner.2049.1080p\n👤 2001"), (false, false));
+        assert_eq!(read("Blade.Runner.1982.1080p"), (true, false));
+        assert_eq!(read("Blade.Runner.2049.2018.HDTS"), (false, true));
+        assert_eq!(read("Blade.Runner.2049.CAMRip.mp4.ts"), (false, true));
     }
 
     /// Cada fotograma alterna la tabla de la lista y la de la propuesta sin rehacerlas.

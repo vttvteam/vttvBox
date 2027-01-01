@@ -11,7 +11,7 @@ use gpui::{Div, FontWeight, SharedString, Stateful, div, prelude::*, px, rems};
 const QUALITY: f32 = 3.;
 const MARK: f32 = 1.;
 const MARK_GAP: f32 = 0.25;
-const SUBTITLES: f32 = 4.25;
+const SUBTITLES: f32 = 6.;
 const SIZE: f32 = 3.625;
 const KIND: f32 = 3.5;
 const RESPONSE: f32 = 4.125;

@@ -197,3 +197,17 @@ Consequences:
 - Una integrada a la que la BIOS reserve 2 GiB cuenta como dedicada, y una dedicada de 1 GiB como integrada.
 - Fuera de Windows se prefiere 1080p.
 Status: active
+
+## AD-259: Descartar por el nombre la de otra película y dejar al final la grabada en cine
+Date: 2026-12-31
+Context: en una prueba con los addons de la usuaria, la ficha de una película de 1968 propuso un archivo de 2026 grabado en cine.
+Options:
+- A) Confiar en lo que entrega el addon.
+- B) Dejar las dos al final: si no responde otra, se propondría otra película.
+- C) No proponer la de otro año y dejar al final la grabada en cine.
+Decision: C, solo en la propuesta de la ficha. Se lee el nombre del archivo, la descripción y el nombre del stream, sin las palabras del título ni las líneas de semillas y tamaño.
+Consequences:
+- Una fuente bien etiquetada con un año equivocado no se propone; sigue en «Otra versión».
+- Un nombre sin año ni marca de cine pasa aunque sea otra película.
+- En series no se mira el año; la marca de cine sí.
+Status: active
