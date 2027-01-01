@@ -635,7 +635,8 @@ fn another_version_starts_on_the_proposed_row(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("source-unchecked-0-1").is_some());
 }
 
-/// CA-176.1 a CA-176.3: grupos por idioma, la marca en la propuesta y Esc devuelve el foco.
+/// CA-176.1, CA-176.3 y CA-194.1: en la tabla, las de un idioma van juntas y sin cabecera, la
+/// propuesta lleva la marca y Esc devuelve el foco.
 #[gpui::test]
 fn another_version_groups_by_language_and_marks_the_proposal(cx: &mut TestAppContext) {
     let streams = ["👤 9 Latino", "👤 8 English", "👤 7 Latino"].map(seeded);
@@ -652,10 +653,10 @@ fn another_version_groups_by_language_and_marks_the_proposal(cx: &mut TestAppCon
         cx.notify();
     });
     cx.run_until_parked();
-    above("sources-group-es-419", "source-0-0", cx);
+    above("sources-columns", "source-0-0", cx);
     above("source-0-0", "source-0-2", cx);
-    above("source-0-2", "sources-group-en", cx);
-    above("sources-group-en", "source-0-1", cx);
+    above("source-0-2", "source-0-1", cx);
+    assert!(cx.debug_bounds("sources-group-es-419").is_none());
     assert!(cx.debug_bounds("source-proposal-0-0").is_some());
     assert!(cx.debug_bounds("source-proposal-0-2").is_none());
     cx.simulate_keystrokes("escape");

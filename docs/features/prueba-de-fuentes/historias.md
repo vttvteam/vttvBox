@@ -12,7 +12,7 @@ Cubre: RF-35.1, RF-35.2.
 
 **Criterios de aceptación.**
 
-1. CA-122.1: Configuración → Fuentes tiene, en el grupo Addons, «Probar conexión automáticamente» con una explicación breve. Está apagado por defecto, rige al volver a abrir las fuentes y se conserva al reabrir la aplicación.
+1. CA-122.1: Configuración → Fuentes tiene, en el grupo Addons, «Probar conexión automáticamente» con una explicación breve. Está encendido por defecto (AD-256), rige al volver a abrir las fuentes y se conserva al reabrir la aplicación.
 2. CA-122.2 (sustituido por HU-158): Encendido, cuando terminan de responder los addons se prueban solas las primeras fuentes en el orden de la lista, tantas como diga CA-122.10. Al cerrar el menú de idiomas con otra elección, se prueban las primeras de la lista nueva que falten.
 3. CA-122.3: Cada fila probada dice «Probando…» y después cuánto tardó en entregar los primeros datos. Con dos o más que respondieron y ninguna prueba pendiente, la más rápida lo dice.
 4. CA-122.4: La fuente que no entrega nada a tiempo, o que falla antes, pasa al final, bajo el título «No respondieron», salvo que se elija otra cosa (HU-124). El plazo de un torrent es de 20 segundos si nadie da su contenido y de 45 en total si es lento; el de un enlace directo, 30. Se puede reproducir igual y tiene un botón «Probar de nuevo». Si entonces responde, vuelve a la lista en el puesto que le da su rapidez.

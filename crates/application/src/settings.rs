@@ -496,13 +496,13 @@ impl ManageSettings {
         self.0.set_check_languages(on)
     }
 
-    /// Si se prueban solas las primeras fuentes. Apagado mientras no se pida (CA-122.1).
+    /// Si se prueban solas las primeras fuentes. Encendido mientras no se apague (CA-122.1).
     ///
     /// # Errors
     ///
     /// [`SettingsError::Storage`] si falla el almacenamiento.
     pub fn test_sources(&self) -> Result<bool, SettingsError> {
-        Ok(self.0.test_sources()?.unwrap_or(false))
+        Ok(self.0.test_sources()?.unwrap_or(true))
     }
 
     /// Guarda si se prueban solas las primeras fuentes.

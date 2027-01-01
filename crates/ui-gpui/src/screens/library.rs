@@ -80,7 +80,7 @@ pub(crate) struct TestSources(pub bool);
 impl Global for TestSources {}
 
 impl TestSources {
-    /// Apagado mientras no se encienda.
+    /// El valor guardado, encendido mientras no se apague; sin sesión no se prueba nada.
     pub(crate) fn on(cx: &App) -> bool {
         cx.try_global::<Self>().is_some_and(|test| test.0)
     }

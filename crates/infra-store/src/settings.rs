@@ -456,8 +456,8 @@ mod tests {
             settings.set_skip_intros(false).unwrap();
             assert_eq!(settings.live_avatar(), Ok(true));
             settings.set_live_avatar(false).unwrap();
-            assert_eq!(settings.test_sources(), Ok(false));
-            settings.set_test_sources(true).unwrap();
+            assert_eq!(settings.test_sources(), Ok(true));
+            settings.set_test_sources(false).unwrap();
             assert_eq!(settings.discard_silent(), Ok(true));
             settings.set_discard_silent(false).unwrap();
             assert_eq!(settings.test_count(), Ok(10));
@@ -489,7 +489,7 @@ mod tests {
             assert_eq!(settings.torrents_always_on(), Ok(true));
             assert_eq!(settings.skip_intros(), Ok(false));
             assert_eq!(settings.live_avatar(), Ok(false));
-            assert_eq!(settings.test_sources(), Ok(true));
+            assert_eq!(settings.test_sources(), Ok(false));
             assert_eq!(settings.discard_silent(), Ok(false));
             assert_eq!(settings.test_count(), Ok(25));
             assert_eq!(settings.resource_monitor(), Ok(true));

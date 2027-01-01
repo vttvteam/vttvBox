@@ -1925,11 +1925,8 @@ fn the_filter_panel_never_runs_under_its_footer(cx: &mut TestAppContext) {
         "👤 5 Latino",
     ];
     update_sources(&page, ready(streams.map(seeded).into()), cx);
-    // En el sitio de la insignia va el texto, no una raya.
-    let none = cx
-        .debug_bounds("source-no-quality-0-4")
-        .expect("sin calidad");
-    assert!(none.size.width > px(48.), "{none:?}");
+    // Sin calidad, la columna lleva una raya (CA-194.1).
+    assert!(cx.debug_bounds("source-no-quality-0-4").is_some());
     click(sources::FILTERS, cx);
     let fits = |last: &'static str, cx: &mut VisualTestContext| {
         cx.run_until_parked();

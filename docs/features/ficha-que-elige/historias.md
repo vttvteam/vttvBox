@@ -104,3 +104,18 @@ Cubre: RF-04.20 y RF-04.21. Disposición de AD-239. Las maquetas de referencia s
 7. CA-179.7: Se mantienen la barra de navegación de la app, las fotos de TMDB con su velo, Inter, los botones marfil y de cristal, las banderas y el anillo de foco.
 
 **Estado.** pendiente (aprobada por adelantado: la usuaria pidió esta disposición el 2026-12-29).
+
+## HU-194: La tabla de fuentes en PC y la prueba de conexión encendida
+
+Cubre: RF-04.20 y RF-04.21. Pedida por la usuaria el 2026-12-31. Sustituye en PC a CA-176.2 (grupos por idioma), a CA-176.5 (línea de datos) y a esa parte de CA-179.4 (AD-255), y en CA-122.1 el valor de partida (AD-256).
+
+**Historia.** Como espectador, quiero comparar las fuentes en una tabla, con sus datos en columnas, y que la conexión se pruebe sin tener que encenderlo.
+
+**Criterios de aceptación.**
+
+1. CA-194.1: En PC, «Otra versión» y «Descargar» muestran bajo los títulos «Calidad», «Audio», «Subtítulos», «Tamaño», «Tipo» o «Semillas», y «Respuesta» una fila por fuente. No hay cabeceras de idioma: el idioma va en «Audio». «Tipo» solo está con el motor apagado y sin ordenar por semillas. Lo que no se sabe lleva «—».
+2. CA-194.2: La fila enfocada o bajo el puntero va en marfil con el icono de reproducir o de descargar y una línea con el motivo, el addon y el archivo. La fuente de la ficha lleva ✓.
+3. CA-194.3: Se conservan los grupos «No respondieron», «Sin indicar» y el de español sin precisar, «Filtros y orden», los botones de comprobar y de probar de nuevo, y el panel de Televisión no cambia.
+4. CA-194.4: Sin nada guardado, «Probar conexión automáticamente» está encendido. Apagarlo se conserva al reabrir.
+
+**Estado.** en progreso: implementada; criterios en `docs/04-calidad.md` (2026-12-31).

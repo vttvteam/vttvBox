@@ -847,8 +847,10 @@ mod tests {
             })));
         });
         let (panel, cx) = open(cx);
-        assert_eq!(settings.test_sources(), Ok(false));
-        for on in [true, false, true] {
+        // Sin nada guardado está encendido (CA-122.1).
+        assert_eq!(settings.test_sources(), Ok(true));
+        cx.update(|_, cx| cx.set_global(TestSources(true)));
+        for on in [false, true, false, true] {
             click("addons/test-sources", cx);
             assert_eq!(settings.test_sources(), Ok(on));
             assert_eq!(cx.update(|_, cx| TestSources::on(cx)), on);

@@ -142,3 +142,31 @@ Consequences:
 - Lo que falla al probar en «Descargar» cuenta también para la ficha.
 - Se olvidan al salir de la ficha.
 Status: active
+
+## AD-255: Volver a la tabla de fuentes en PC
+Date: 2026-12-31
+Context: la usuaria no aceptó las maquetas nuevas del panel, vio la tabla anterior en la aplicación y pidió recuperarla, conservando lo demás.
+Options:
+- A) Volver al panel anterior entero. Pierde la elección automática, la memoria de fuentes caídas y la tarjeta.
+- B) Recuperar solo la tabla dentro de la tarjeta actual.
+- C) Dejar los grupos por idioma de AD-239.
+Decision: B.
+Consequences:
+- En PC, el idioma de cada fuente va en la columna «Audio»; las cabeceras de idioma quedan solo en Televisión, que no cambia porque la tabla no cabe en sus 24 rem.
+- La línea de datos ya no repite tamaño, semillas, respuesta ni «Torrent».
+- La fila baja de 3 a 2,75 rem para que, con los títulos de columna, sigan cabiendo cuatro fuentes a 1280 × 720.
+- La marca ✓ y el icono de reproducir comparten hueco: en la fuente de la ficha se ve el ✓.
+Status: active
+
+## AD-256: Probar la conexión de partida
+Date: 2026-12-31
+Context: AD-164 dejó la prueba apagada porque el servidor de cada enlace ve la dirección del equipo. La usuaria pidió que esté activa desde el principio. «Comprobar el idioma de las fuentes» ya lo estaba.
+Options:
+- A) Seguir apagada hasta que se encienda.
+- B) Encendida hasta que se apague.
+Decision: B. Sustituye en AD-164 el valor de partida.
+Consequences:
+- Al abrir una ficha, la aplicación conecta con las fuentes aunque no se elijan. El texto del interruptor ya lo dice.
+- Los torrents siguen sin probarse mientras el motor está apagado, y el motor sigue apagado de partida (AD-34).
+- Quien nunca tocó el interruptor pasa a tenerlo encendido; quien lo apagó lo conserva apagado.
+Status: active

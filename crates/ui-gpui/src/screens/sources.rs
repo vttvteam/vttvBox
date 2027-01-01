@@ -14,11 +14,11 @@ use crate::player::dubs::Dub;
 use crate::screens::mascot::{self, Mascot, Scene, mascot};
 use crate::theme;
 use crate::torrent_panel::Engine;
-use crate::widgets::badge::badge;
-use crate::widgets::button::{button, named};
+use crate::widgets::button::{self, button, named};
 use crate::widgets::icon::{self, glyph};
 use crate::widgets::language_flag;
 use crate::widgets::side_panel::{Frame, SidePanel, fading_list};
+use crate::widgets::skeleton;
 use application::{
     Connection, HiddenGroups, ReadSource, ReadSources, SourceTab, StreamsReport, TabSources,
     language_rank, vague_spanish,
@@ -48,7 +48,7 @@ pub(crate) const FILTERS: &str = "sources/tab/open";
 /// Los títulos de los grupos que se pueden ocultar.
 const GROUPS: &str = "sources/group/";
 /// Alto de una fila, en rem; van pegadas.
-const ROW: f32 = 3.;
+const ROW: f32 = 2.75;
 /// En Televisión, unos 96 px: la calidad grande y los subtítulos debajo.
 const TV_ROW: f32 = 3.25;
 const ROW_GAP: f32 = 0.;
@@ -574,6 +574,8 @@ pub(crate) struct Table {
     pub found: usize,
     /// Mientras se prueban, cuántas respondieron y cuántas se piden.
     answers: Option<(usize, usize)>,
+    /// Van ordenadas por semillas: la tabla las enseña en su columna.
+    by_seeds: bool,
     /// Idiomas que declara alguna, de más a menos fuentes.
     pub counts: Vec<(Language, usize)>,
     /// Las del idioma del perfil y de los elegidos que ninguna declara tal cual.
@@ -900,6 +902,7 @@ impl Found {
             total: report.len(),
             found,
             answers: checks.answers().filter(|_| checks.pending() > 0),
+            by_seeds: key.order.by_seeds(),
             counts,
             own,
             tested,
@@ -1600,7 +1603,7 @@ impl Panel<'_> {
                 content.push(self.failure(message, *retryable, cx));
             }
             StreamsState::Loading => {
-                content.push(self.placeholder_list());
+                content.push(self.under_columns(self.placeholder_list()));
             }
             StreamsState::Ready(found) if !fixed => content.push(self.nothing(&found.report, cx)),
             StreamsState::Ready(found) => {
@@ -1617,7 +1620,8 @@ impl Panel<'_> {
                 if hidden {
                     content.push(self.nothing_matches(cx));
                 } else {
-                    content.push(self.list(cx));
+                    let list = self.list(cx);
+                    content.push(self.under_columns(list));
                 }
             }
         }
@@ -1726,6 +1730,41 @@ impl Panel<'_> {
             .child(text)
     }
 
+    /// La columna antes de la respuesta: las semillas al ordenar por ellas y, con el motor
+    /// apagado, el tipo.
+    fn kind_title(&self) -> Option<&'static str> {
+        if self.table.by_seeds {
+            Some("Semillas")
+        } else {
+            (self.engine != Engine::On).then_some("Tipo")
+        }
+    }
+
+    /// `list` bajo los títulos de las columnas, pegados a ella. Solo en Escritorio: las filas de
+    /// Televisión no son una tabla.
+    fn under_columns(&self, list: AnyElement) -> AnyElement {
+        if self.television {
+            return list;
+        }
+        div()
+            .flex_auto()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(look::columns(self.kind_title()))
+            .child(list)
+            .into_any_element()
+    }
+
+    /// Las filas por venir, con la forma de las que llegan.
+    fn ghosts(&self, count: usize) -> Div {
+        if self.television {
+            look::ghosts(count, self.row_height())
+        } else {
+            look::table_ghosts(count, self.row_height(), self.kind_title().is_some())
+        }
+    }
+
     /// Los títulos y las filas por venir, antes de que llegue ninguna.
     fn placeholder_list(&self) -> AnyElement {
         div()
@@ -1735,7 +1774,7 @@ impl Panel<'_> {
             .flex_col()
             .overflow_hidden()
             .child(self.loading_line())
-            .child(look::ghosts(GHOSTS, self.row_height()))
+            .child(self.ghosts(GHOSTS))
             .into_any_element()
     }
 
@@ -1884,13 +1923,14 @@ impl Panel<'_> {
         let why = source.notice(why);
         let vague = why == Some(EITHER_SPANISH);
         let torrent = matches!(source.stream.source, StreamSource::Torrent(_));
+        // En la tabla, lo que ya tiene columna no se repite.
+        let narrow = self.television;
+        let seeds = narrow || !self.table.by_seeds;
         let data = [
-            (torrent && self.engine != Engine::On).then(|| "Torrent".to_owned()),
-            source.size.clone(),
-            source.seeders.map(seeds_text),
-            source
-                .response()
-                .map(|after| format!("Responde en {after}")),
+            (narrow && torrent && self.engine != Engine::On).then(|| "Torrent".to_owned()),
+            source.size.clone().filter(|_| narrow),
+            source.seeders.filter(|_| seeds).map(seeds_text),
+            (source.response().filter(|_| narrow)).map(|after| format!("Responde en {after}")),
             Some(source.stream.addon.clone()),
             Some(source.version.clone()),
         ];
@@ -2021,6 +2061,8 @@ impl Panel<'_> {
             .items_start()
             .gap_2()
             .py_1()
+            // El mismo margen que las filas.
+            .px_3()
             .child(
                 secondary()
                     .debug_selector(|| "sources-hls".into())
@@ -2069,6 +2111,8 @@ impl Panel<'_> {
                         }
                     }
                     Item::NoLanguage => none_in(&self.tab).into_any_element(),
+                    // En la tabla el idioma lo dice su columna; el hueco mantiene los puestos.
+                    Item::Language(_) if !self.television => div().into_any_element(),
                     Item::Language(language) => {
                         language_header(language, self.television).into_any_element()
                     }
@@ -2117,7 +2161,7 @@ impl Panel<'_> {
                 div()
                     .flex_shrink_0()
                     .children(self.table.rows.is_empty().then(|| self.loading_line()))
-                    .child(look::ghosts(count, self.row_height()))
+                    .child(self.ghosts(count))
             }))
             .when(self.table.tested.hls > 0, |list| {
                 list.child(self.not_offered(cx))
@@ -2271,17 +2315,21 @@ impl Panel<'_> {
             source,
             self.engine == Engine::On,
             self.download_action(),
-            lit && self.television,
+            lit,
             self.row_height(),
         )
-        .when(lit && !self.television, |row| row.bg(theme::hover()))
         // Con los datos en dos líneas la fila de Televisión crece.
         .when(described && self.television, |row| {
             row.h_auto().min_h(rems(self.row_height())).py(rems(0.375))
         })
-        .child(self.cells(source, lit, &spot, cx))
+        .child(if self.television {
+            self.cells(source, lit, &spot, cx)
+        } else {
+            let row = div().h(rems(1.5));
+            look::grid(row, self.table_cells(source, lit, &spot, cx))
+        })
         .children(described.then(|| {
-            let ink = if lit && self.television {
+            let ink = if lit {
                 theme::on_ivory()
             } else {
                 theme::text_secondary()
@@ -2365,7 +2413,7 @@ impl Panel<'_> {
         })
     }
 
-    /// Lo que se ve de la fila de `source`: calidad, subtítulos, su prueba y la marca.
+    /// Lo que se ve de la fila de `source` en Televisión: calidad, subtítulos, su prueba y la marca.
     fn cells(
         &self,
         source: &Source,
@@ -2378,8 +2426,7 @@ impl Panel<'_> {
         let retry = source.retryable(engine_on);
         let check = engine_on && source.checkable && !retry;
         // Sobre el marfil, los datos van en oscuro (CA-161.2).
-        let television = self.television;
-        let (ink, strong) = if lit && television {
+        let (ink, strong) = if lit {
             (theme::on_ivory(), theme::on_ivory())
         } else {
             (theme::text_secondary(), theme::text())
@@ -2388,36 +2435,19 @@ impl Panel<'_> {
         let torrent = matches!(source.stream.source, StreamSource::Torrent(_));
         let reading = source.codes.is_none() && (source.checking || source.waiting && torrent);
         let none = move || format!("source-no-quality-{addon}-{n}");
-        let quality = if television {
-            div()
-                .text_lg()
-                .line_height(rems(1.25))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(match &source.resolution {
-                    Some(resolution) => div().child(SharedString::from(resolution.clone())),
-                    None => div()
-                        .text_sm()
-                        .font_weight(FontWeight::NORMAL)
-                        .text_color(ink)
-                        .debug_selector(none)
-                        .child(NO_QUALITY),
-                })
-        } else {
-            div()
-                .w(rems(4.5))
-                .flex()
-                .flex_none()
-                .child(match &source.resolution {
-                    Some(resolution) => badge(SharedString::from(resolution.clone())),
-                    // En el sitio de la insignia, sin borde ni relleno.
-                    None => div()
-                        .text_size(rems(0.75))
-                        .whitespace_nowrap()
-                        .text_color(ink)
-                        .debug_selector(none)
-                        .child(NO_QUALITY),
-                })
-        };
+        let quality = div()
+            .text_lg()
+            .line_height(rems(1.25))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(match &source.resolution {
+                Some(resolution) => div().child(SharedString::from(resolution.clone())),
+                None => div()
+                    .text_sm()
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(ink)
+                    .debug_selector(none)
+                    .child(NO_QUALITY),
+            });
         // Marca de que la fila dice su idioma, que está en la cabecera del grupo.
         let quality = quality.children(
             (source.heard.is_some())
@@ -2437,15 +2467,8 @@ impl Panel<'_> {
             }
         };
         let proposal = self.marked == Some(source.id);
-        // En Televisión los subtítulos van bajo la calidad, más tenues; en la tarjeta, a su
-        // lado y en el color del texto si se conocen.
-        let known = !reading && source.subbed.is_some() && said(source);
-        let subtitles = subtitles
-            .text_sm()
-            .text_color(if known && !television { strong } else { ink })
-            .when(proposal && !television, |line| {
-                line.font_weight(FontWeight::SEMIBOLD)
-            });
+        // Van bajo la calidad, más tenues.
+        let subtitles = subtitles.text_sm().text_color(ink);
         let check_button = |cx: &mut Context<MovieView>| {
             let name = if source.note == Some(check_note(&Check::Failed)) {
                 "No se pudo comprobar el idioma"
@@ -2518,66 +2541,211 @@ impl Panel<'_> {
                 None => Some(div().debug_selector(move || format!("source-untested-{addon}-{n}"))),
             }
         };
-        // La marca de la propuesta y lo que hace elegir la fila señalada (CA-179.4). En
-        // Televisión van a la izquierda; en la tarjeta, a la derecha.
-        let check_mark = move || {
-            glyph(icon::CHECK, strong)
-                .size_4()
-                .debug_selector(move || format!("source-proposal-{addon}-{n}"))
+        // La marca de la propuesta o, al descargar, de la señalada, a la izquierda (CA-179.4).
+        let mark = if proposal {
+            let check = glyph(icon::CHECK, strong).size_4();
+            Some(check.debug_selector(move || format!("source-proposal-{addon}-{n}")))
+        } else {
+            (lit && self.download.is_some()).then(|| glyph(icon::DOWNLOAD, strong).size_4())
         };
-        let downloading = self.download.is_some();
-        let left = television.then(|| {
-            let mark = if proposal {
-                Some(check_mark())
-            } else {
-                (lit && downloading).then(|| glyph(icon::DOWNLOAD, strong).size_4())
-            };
-            div()
-                .w(rems(1.))
-                .flex()
-                .flex_none()
-                .justify_center()
-                .when(lit, |of| of.debug_selector(|| "sources-lit".into()))
-                .children(mark)
-        });
-        let choose = self.download_action().unwrap_or("Elegir");
-        let right = (!television).then(|| {
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_end()
-                .gap_3()
-                // Sitio fijo: al salir «Elegir» no se corre el botón que se iba a pulsar.
-                .w(rems(5.))
-                .children(lit.then(|| {
-                    div()
-                        .debug_selector(|| "sources-lit".into())
-                        .text_size(rems(0.8125))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(choose)
-                }))
-                .children(proposal.then(check_mark))
-        });
+        let left = div()
+            .w(rems(1.))
+            .flex()
+            .flex_none()
+            .justify_center()
+            .when(lit, |of| of.debug_selector(|| "sources-lit".into()))
+            .children(mark);
         div()
             .flex()
             .items_center()
             .gap_2()
             // Con los datos debajo cabe en el mismo alto: la fila no crece ni empuja a las demás.
-            .h(rems(if television { 2.25 } else { 1.5 }))
-            .children(left)
-            .map(|cells| {
-                let middle = div().flex_1().min_w_0().flex();
-                if television {
-                    let subtitles = subtitles.line_height(rems(1.));
-                    cells.child(middle.flex_col().child(quality).child(subtitles))
-                } else {
-                    cells.child(quality).child(middle.child(subtitles))
-                }
-            })
+            .h(rems(2.25))
+            .child(left)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(quality)
+                    .child(subtitles.line_height(rems(1.))),
+            )
             .children(audio)
             .children(response)
-            .children(right)
+    }
+
+    /// Las celdas de `source` en la tabla de Escritorio (CA-194.1).
+    fn table_cells(
+        &self,
+        source: &Source,
+        lit: bool,
+        spot: &impl Fn(String) -> Spot,
+        cx: &mut Context<MovieView>,
+    ) -> look::Cells {
+        let (addon, n) = source.id;
+        let engine_on = self.engine == Engine::On;
+        let retry = source.retryable(engine_on);
+        let check = engine_on && source.checkable && !retry;
+        // Sobre el marfil, los datos van en oscuro (CA-161.2).
+        let (ink, strong) = if lit {
+            (theme::on_ivory(), theme::on_ivory())
+        } else {
+            (theme::text_secondary(), theme::text())
+        };
+        let dash = || div().text_color(ink).child("—");
+        let small = |selector: String| {
+            div()
+                .debug_selector(move || selector.clone())
+                .text_sm()
+                .text_color(ink)
+        };
+        let text = |value: &Option<String>, selector: String| match value {
+            Some(value) => small(selector).child(value.clone()),
+            None => dash(),
+        };
+        let loading = |kind: &'static str, width: f32| {
+            div()
+                .debug_selector(move || format!("source-loading-{kind}-{addon}-{n}"))
+                .child(if lit {
+                    skeleton::on_ivory(width, 0.75)
+                } else {
+                    skeleton::on_panel(width, 0.75)
+                })
+        };
+        // Al probar un torrent se leen sus subtítulos; un enlace directo no los dice.
+        let torrent = matches!(source.stream.source, StreamSource::Torrent(_));
+        let reading = source.codes.is_none() && (source.checking || source.waiting && torrent);
+        let check_button = |cx: &mut Context<MovieView>| {
+            let name = if source.note == Some(check_note(&Check::Failed)) {
+                "No se pudo comprobar el idioma"
+            } else {
+                "Comprobar idioma del audio"
+            };
+            check.then(|| {
+                let spot = spot(check_key(source.id));
+                self.action_button(source, icon::UNKNOWN, name, (false, ink), spot, cx)
+            })
+        };
+        let audio = match &source.heard {
+            Some((language, name)) => div()
+                .debug_selector(move || format!("source-audio-{addon}-{n}"))
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(language_flag(language.unwrap_or(Language::OTHER), strong))
+                .child(div().text_sm().child(name.clone()))
+                // Una «multi audio» dice su idioma y aun así se comprueba (CA-65.3).
+                .children(check_button(cx).map(|button| {
+                    div()
+                        .when(source.note.is_some(), |cell| {
+                            cell.debug_selector(move || format!("source-check-{addon}-{n}"))
+                        })
+                        .child(button)
+                })),
+            None if source.checking => div()
+                .flex()
+                .items_center()
+                .children(check.then(|| {
+                    let spot = spot(check_key(source.id));
+                    self.action_button(
+                        source,
+                        icon::UNKNOWN,
+                        "Comprobando idioma…",
+                        (false, ink),
+                        spot,
+                        cx,
+                    )
+                }))
+                .child(small(format!("source-check-{addon}-{n}")).child("Comprobando…")),
+            None if source.note.is_some() || check => div()
+                .debug_selector(move || format!("source-check-{addon}-{n}"))
+                .map(|cell| match check_button(cx) {
+                    Some(button) => cell.child(button),
+                    None => cell.child(look::unknown(ink)),
+                }),
+            None => div().child(look::unknown(ink)),
+        };
+        let response = if retry {
+            let spot = spot(check_key(source.id));
+            let note = div().debug_selector(move || format!("source-link-{addon}-{n}"));
+            note.child(self.action_button(
+                source,
+                icon::ROTATE_CW,
+                "Probar de nuevo",
+                // Este lleva su propio fondo oscuro.
+                (true, theme::text_secondary()),
+                spot,
+                cx,
+            ))
+        } else {
+            match source.link {
+                _ if source.waiting => loading("response", 1.875),
+                Some(_) => text(&source.response(), format!("source-link-{addon}-{n}")),
+                // Sin probar queda vacío: un «—» junto a los bloques de carga parecía un
+                // resultado (CA-158.8).
+                None => div().debug_selector(move || format!("source-untested-{addon}-{n}")),
+            }
+        };
+        let kind = self.kind_title().map(|_| {
+            if !self.table.by_seeds {
+                return div().children((torrent && !engine_on).then(|| {
+                    small(format!("source-torrent-{addon}-{n}"))
+                        .text_color(if lit { ink } else { theme::warning() })
+                        .child("Torrent")
+                }));
+            }
+            let selector = format!("source-column-seeds-{addon}-{n}");
+            if !torrent {
+                return small(selector).child("Directo");
+            }
+            text(&source.seeders.map(|count| count.to_string()), selector)
+        });
+        // La propuesta lleva su marca; la señalada, lo que hace elegirla.
+        let mark = if self.marked == Some(source.id) {
+            Some(
+                glyph(icon::CHECK, strong)
+                    .size_4()
+                    .debug_selector(move || format!("source-proposal-{addon}-{n}")),
+            )
+        } else {
+            lit.then(|| {
+                // El triángulo, relleno, pesa más: va más pequeño.
+                let (mark, side) = match self.download {
+                    Some(_) => (icon::DOWNLOAD, 1.),
+                    None => (button::PLAY, 0.75),
+                };
+                glyph(mark, strong).size(rems(side))
+            })
+        };
+        let quality = div()
+            .font_weight(FontWeight::SEMIBOLD)
+            // Marca de la fila señalada, lleve el icono que lleve.
+            .when(lit, |cell| cell.debug_selector(|| "sources-lit".into()))
+            .child(match &source.resolution {
+                Some(resolution) => div().child(resolution.clone()),
+                None => dash().debug_selector(move || format!("source-no-quality-{addon}-{n}")),
+            });
+        look::Cells {
+            mark,
+            quality,
+            audio,
+            subtitles: if reading {
+                loading("subtitles", 2.125)
+            } else if !said(source) {
+                div().debug_selector(move || format!("source-unchecked-{addon}-{n}"))
+            } else {
+                match source.subbed {
+                    Some(subbed) => subtitles_mark(subbed, strong)
+                        .text_sm()
+                        .debug_selector(move || format!("source-subtitles-{addon}-{n}")),
+                    None => dash(),
+                }
+            },
+            size: text(&source.size, format!("source-size-{addon}-{n}")),
+            kind,
+            response,
+        }
     }
 
     /// Por qué no se pudo preguntar a los addons y qué lo resuelve (HU-151).

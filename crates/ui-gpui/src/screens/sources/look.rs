@@ -7,6 +7,132 @@ use crate::widgets::icon::{self, glyph};
 use crate::widgets::skeleton;
 use gpui::{Div, FontWeight, SharedString, Stateful, div, prelude::*, px, rems};
 
+/// Los anchos de la tabla (rem). Audio se queda con lo que sobra.
+const QUALITY: f32 = 3.;
+const MARK: f32 = 1.;
+const MARK_GAP: f32 = 0.25;
+const SUBTITLES: f32 = 4.25;
+const SIZE: f32 = 3.625;
+const KIND: f32 = 3.5;
+const RESPONSE: f32 = 4.125;
+const COLUMN_GAP: f32 = 0.5;
+
+/// Las celdas de una fila de la tabla de Escritorio.
+pub(super) struct Cells {
+    /// La marca de la propuesta o lo que hace elegir la fila señalada; en las demás, el hueco.
+    pub mark: Option<gpui::Svg>,
+    pub quality: Div,
+    pub audio: Div,
+    pub subtitles: Div,
+    pub size: Div,
+    /// Sin ella, con el motor de torrents encendido, no hay columna.
+    pub kind: Option<Div>,
+    pub response: Div,
+}
+
+/// Una columna de ancho fijo, con su contenido centrado.
+fn column(width: f32) -> Div {
+    div()
+        .w(rems(width))
+        .flex_none()
+        .flex()
+        .justify_center()
+        .items_center()
+        .whitespace_nowrap()
+}
+
+/// `row` con las columnas de la tabla, las mismas en los títulos, las filas y las de carga.
+pub(super) fn grid(row: Div, cells: Cells) -> Div {
+    let mark = div()
+        .w(rems(MARK))
+        .flex()
+        .flex_none()
+        .justify_center()
+        .children(cells.mark);
+    let quality = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(rems(MARK_GAP))
+        .child(mark)
+        .child(column(QUALITY).child(cells.quality));
+    row.flex()
+        .items_center()
+        .gap(rems(COLUMN_GAP))
+        .child(quality)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .justify_center()
+                .items_center()
+                .whitespace_nowrap()
+                .child(cells.audio),
+        )
+        .child(column(SUBTITLES).child(cells.subtitles))
+        .child(column(SIZE).child(cells.size))
+        .children(cells.kind.map(|kind| column(KIND).child(kind)))
+        .child(column(RESPONSE).child(cells.response))
+}
+
+/// Los títulos de las columnas, con la línea que los separa de las filas. `kind`, el de la
+/// columna que no siempre está.
+pub(super) fn columns(kind: Option<&'static str>) -> Div {
+    let title = |text: &'static str| div().child(text);
+    let row = div()
+        .debug_selector(|| "sources-columns".into())
+        .flex_shrink_0()
+        .pl_1()
+        .pr_3()
+        // Bajo, para no quitarle filas a la tarjeta, y sin que la señalada toque la línea.
+        .line_height(rems(1.))
+        .pb_0p5()
+        .mb_0p5()
+        .border_b_1()
+        .border_color(theme::hover())
+        .text_size(rems(0.8125))
+        .text_color(theme::text_secondary());
+    grid(
+        row,
+        Cells {
+            mark: None,
+            quality: title("Calidad"),
+            audio: title("Audio"),
+            subtitles: title("Subtítulos"),
+            size: title("Tamaño"),
+            kind: kind.map(|kind| title(kind).debug_selector(|| "sources-kind".into())),
+            response: title("Respuesta"),
+        },
+    )
+}
+
+/// Filas de la tabla por venir, cada una más tenue que la anterior.
+pub(super) fn table_ghosts(count: usize, height: f32, kind: bool) -> Div {
+    const WIDTHS: [f32; 6] = [4., 5.5, 3.25, 4.75, 3.75, 4.375];
+    let bar = |width: f32| skeleton::on_panel(width, 0.75);
+    let rows = (0..count).map(|i| {
+        let row = div()
+            .h(rems(height))
+            .pl_1()
+            .pr_3()
+            .opacity(1. - i as f32 * 0.8 / count as f32);
+        grid(
+            row,
+            Cells {
+                mark: None,
+                quality: div().child(bar(2.375)),
+                audio: div().child(bar(WIDTHS[i % WIDTHS.len()])),
+                subtitles: div().child(bar(2.125)),
+                size: div().child(bar(2.875)),
+                kind: kind.then(|| div().child(bar(2.75))),
+                response: div().child(bar(1.875)),
+            },
+        )
+    });
+    div().flex().flex_col().flex_shrink_0().children(rows)
+}
+
 /// Botón redondo pequeño de una celda, con el icono en `tint`.
 pub(super) fn round(
     id: SharedString,

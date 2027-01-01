@@ -90,6 +90,12 @@ pub fn on_panel(width: f32, height: f32) -> Div {
     shape(false, theme::border()).w(rems(width)).h(rems(height))
 }
 
+/// El mismo sobre el marfil de la fila señalada.
+pub fn on_ivory(width: f32, height: f32) -> Div {
+    let color = gpui::rgba(0x0000_0026);
+    shape(false, color).w(rems(width)).h(rems(height))
+}
+
 /// Alto de un renglón respecto a su letra: el que pone GPUI por defecto.
 pub const LINE: f32 = 1.62;
 
