@@ -97,8 +97,6 @@ pub(crate) struct Curtain {
     pub done: bool,
     /// Está volviendo tras cancelar o fallar.
     pub returning: bool,
-    /// Ya hay fotograma: queda solo la foto.
-    pub landed: bool,
 }
 
 /// Lo que se desvanece al pulsar; oculto conserva su sitio y no recibe clics ni foco.
@@ -469,7 +467,7 @@ impl Detail {
         };
         let back = std::mem::replace(&mut controls.back, div().into_any_element());
         let curtain = controls.curtain;
-        let exit = controls.exit.take().filter(|_| !curtain.landed);
+        let exit = controls.exit.take();
         let header = header((title, size, column), details, synopsis, controls, waiting);
         let view = window.viewport_size().height;
         let (height, foot) = match title.kind {
@@ -485,16 +483,8 @@ impl Detail {
             (height, foot)
         };
         let hero = self.hero(
-            if curtain.landed {
-                header.invisible()
-            } else {
-                header
-            },
-            if curtain.landed {
-                div().into_any_element()
-            } else {
-                back
-            },
+            header,
+            back,
             (height, foot, television),
             window,
             waiting,

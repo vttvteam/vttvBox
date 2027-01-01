@@ -1552,7 +1552,7 @@ impl MovieView {
             }
         }
         self.close_sources(cx);
-        // Desde la ficha, ella sigue delante hasta el primer fotograma (AD-240).
+        // Desde la ficha, se recuerda a qué botón volver.
         let pressed = (self.pressed.take()).filter(|_| self.from_sheet && open.is_none());
         // Reproducir suelta la búsqueda (CA-65.7).
         self.stop_search();
@@ -1570,8 +1570,7 @@ impl MovieView {
             }
             let view = self.open_player(player, window, cx);
             if held.is_some() {
-                let sheet = gpui::AnyView::from(cx.entity()).downgrade();
-                view.update(cx, |view, _| view.wait_on(sheet));
+                view.update(cx, |view, _| view.opened_from_sheet());
             }
             view
         });

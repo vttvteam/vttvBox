@@ -17,10 +17,10 @@ use application::{
 };
 use futures::{StreamExt, channel::mpsc};
 use gpui::{
-    Animation, AnimationExt, AnyWeakView, Bounds, ClickEvent, Context, DispatchPhase, Div,
-    EventEmitter, FocusHandle, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ObjectFit, Pixels, RenderImage, ScrollEvent, SharedString, Task, Window,
-    WindowBackgroundAppearance, accesskit::Role, canvas, deferred, div, img, prelude::*, px,
+    Animation, AnimationExt, Bounds, ClickEvent, Context, DispatchPhase, Div, EventEmitter,
+    FocusHandle, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels,
+    RenderImage, ScrollEvent, SharedString, Task, Window, WindowBackgroundAppearance,
+    accesskit::Role, canvas, deferred, div, img, prelude::*, px,
 };
 use image::{Frame, RgbaImage};
 use smallvec::smallvec;
@@ -30,7 +30,6 @@ use std::{
 };
 
 /// Lo que tarda la ficha en fundirse con el primer fotograma (CA-184.4).
-const SHEET_FADE: Duration = Duration::from_millis(120);
 const HIDE_AFTER: Duration = Duration::from_secs(4);
 const NOTICE_TIME: Duration = Duration::from_secs(6);
 /// Segundos que se dejan entre un salto y lo último recibido.
@@ -173,7 +172,9 @@ pub(crate) struct PlayerView {
     fading: Option<Task<()>>,
     /// La ficha que espera delante hasta el primer fotograma, en vez de la pantalla de apertura
     /// (AD-240).
-    sheet: Option<AnyWeakView>,
+    from_sheet: bool,
+    /// Falta quitarle el teclado a la ficha, que se desvanece delante.
+    take_focus: bool,
     /// «Elegir otra fuente», cuando la apertura tarda.
     retry_focus: FocusHandle,
     /// Ya se le dio el foco a «Elegir otra fuente» de este fallo (CA-44.1).
@@ -304,7 +305,8 @@ impl PlayerView {
             download: Download::new(cx.background_executor().now()),
             stall: Stall::default(),
             fading: None,
-            sheet: None,
+            from_sheet: false,
+            take_focus: false,
             retry_focus: cx.focus_handle(),
             failure_offered: false,
             player,
@@ -373,8 +375,8 @@ impl PlayerView {
             }
             let covered = self.loading();
             self.started = true;
-            // Al irse la ficha, las teclas pasan del reproductor y no de su flecha (CA-190.5).
-            if self.sheet.is_some() {
+            // Las teclas pasan a ser del reproductor (CA-190.5).
+            if self.from_sheet {
                 window.focus(&self.focus, cx);
             }
             if covered {
@@ -406,30 +408,26 @@ impl PlayerView {
         }
     }
 
-    /// Espera tras `sheet` y no tras la pantalla de apertura.
-    pub(crate) fn wait_on(&mut self, sheet: AnyWeakView) {
-        self.sheet = Some(sheet);
+    /// Se abrió con «Reproducir» en la ficha.
+    pub(crate) fn opened_from_sheet(&mut self) {
+        (self.from_sheet, self.take_focus) = (true, true);
     }
 
     /// Desde la ficha, un fallo antes del primer fotograma vuelve a ella (CA-184.5).
     fn back_to_sheet(&mut self, cx: &mut Context<Self>) {
-        if self.sheet.is_some() && !self.started && self.failed() {
+        if self.from_sheet && !self.started && self.failed() {
             cx.emit(PlayerAction::Back);
         }
     }
 
     /// Las teclas son de los botones de la pantalla y no del vídeo.
     fn keys_to_buttons(&self) -> bool {
-        self.ending() || self.failed() || (self.sheet.is_some() && self.loading())
+        self.ending() || self.failed()
     }
 
     pub(super) fn fade(&mut self, cx: &mut Context<Self>) {
-        let time = match self.sheet {
-            Some(_) => SHEET_FADE,
-            None => loading::FADE,
-        };
         self.fading = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(time).await;
+            cx.background_executor().timer(loading::FADE).await;
             this.update(cx, |view, cx| {
                 view.fading = None;
                 cx.notify();
@@ -723,7 +721,7 @@ impl PlayerView {
         self.download = Download::new(cx.background_executor().now());
         self.stall = Stall::default();
         self.fading = None;
-        self.sheet = None;
+        self.from_sheet = false;
         if self.upnext.restart() {
             // Los botones del final se van: el foco vuelve al reproductor.
             window.focus(&self.focus, cx);
@@ -1476,29 +1474,21 @@ impl Render for PlayerView {
         let status = self.loading().then(|| self.loading_status(now));
         // El botón toma el foco solo si nadie lo tiene, y lo devuelve al irse.
         // Sobre la ficha, «Elegir otra fuente» lo pone ella (CA-184.3).
-        let late = self.sheet.is_none() && status.as_ref().is_some_and(|status| status.late);
+        if std::mem::take(&mut self.take_focus) {
+            window.focus(&self.focus, cx);
+        }
+        let late = status.as_ref().is_some_and(|status| status.late);
         if late && self.focus.is_focused(window) {
             window.focus(&self.retry_focus, cx);
         } else if !late && self.retry_focus.is_focused(window) {
             window.focus(&self.focus, cx);
         }
         let growing = self.growing(window);
-        let sheet = self.sheet.as_ref().and_then(AnyWeakView::upgrade);
-        let sheet = sheet.map(|sheet| {
-            div()
-                .absolute()
-                .inset_0()
-                .bg(theme::bg())
-                .debug_selector(|| "player-sheet".into())
-                .child(sheet)
-        });
         if !self.ending() {
             self.upnext.end_shown = false;
         }
         if let Some(layers) = growing {
             player = player.children(layers).child(controls::loading_back(cx));
-        } else if status.is_some() && sheet.is_some() {
-            player = player.child(div().absolute().inset_0().occlude().children(sheet));
         } else if let Some(status) = &status {
             let retry = late.then(|| {
                 let name = "Elegir otra fuente";
@@ -1516,13 +1506,7 @@ impl Render for PlayerView {
                 .children(self.entering(screen))
                 .child(controls::loading_back(cx));
         } else {
-            if let Some(sheet) = sheet.filter(|_| self.fading.is_some()) {
-                player = player.child(sheet.with_animation(
-                    "player-sheet-out",
-                    Animation::new(SHEET_FADE),
-                    |sheet, gone| sheet.opacity(1. - gone),
-                ));
-            } else if self.fading.is_some() && self.upnext.bare_fade {
+            if self.fading.is_some() && self.upnext.bare_fade {
                 player = player.child(self.leaving_photo());
             } else if self.fading.is_some() {
                 let last = self.loading_status(now);

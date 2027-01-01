@@ -321,4 +321,5 @@ Según ISO/IEC/IEEE 42010. La lista la propuso el asistente a partir de `00-cont
 - [AD-258](features/ficha-que-elige/decisiones.md#ad-258-la-calidad-preferida-según-la-gráfica) La calidad preferida según la gráfica
 - [AD-259](features/ficha-que-elige/decisiones.md#ad-259-descartar-por-el-nombre-la-de-otra-película-y-dejar-al-final-la-grabada-en-cine) Descartar por el nombre la de otra película y dejar al final la grabada en cine
 - [AD-260](features/ficha-que-elige/decisiones.md#ad-260-la-propuesta-mejora-si-responde-una-mejor) La propuesta mejora si responde una mejor
+- [AD-261](features/ficha-que-elige/decisiones.md#ad-261-una-sola-pantalla-de-apertura) Una sola pantalla de apertura
 - [AD-213](features/descarga-de-peliculas/decisiones.md#ad-213-la-descarga-usa-el-panel-de-elegir-fuente-con-filtros-propios) La descarga usa el panel de «Elegir fuente» con filtros propios

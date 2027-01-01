@@ -5,6 +5,7 @@
 # Decisiones: arranque rápido
 
 ## AD-240: La ficha se despeja y se convierte en la pantalla de carga
+Sustituida en parte por AD-261 (2026-12-31).
 
 Date: 2026-12-30
 Context: hoy hay dos esperas: la búsqueda en la ficha y la pantalla «Conectando» del reproductor (AD-104). La usuaria pidió una sola espera con feedback de la comprobación de fuentes.

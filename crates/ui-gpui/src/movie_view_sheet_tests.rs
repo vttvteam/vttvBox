@@ -117,28 +117,15 @@ fn the_wait_says_each_phase_and_how_to_leave(cx: &mut TestAppContext) {
     assert_eq!(other.size.height, px(36.));
 }
 
-/// CA-184.2 y CA-184.4: con la fuente ya elegida se pasa a «Conectando», y la ficha sigue
-/// delante del reproductor hasta el primer fotograma.
+/// CA-184.4: con la fuente ya elegida se ve la pantalla de apertura, como desde «Otra versión».
 #[gpui::test]
-fn a_chosen_source_goes_to_connecting_and_the_sheet_stays_until_the_first_frame(
-    cx: &mut TestAppContext,
-) {
+fn a_chosen_source_shows_the_opening_screen_until_the_first_frame(cx: &mut TestAppContext) {
     let mut it = sheet(cx, &[(1, Some(1))]);
     it.advance(1);
     click(START, it.cx);
     it.cx.run_until_parked();
     assert_eq!(it.loads(), 1);
-    it.cx.simulate_accessibility_activation();
-    it.cx.update(|window, _| window.refresh());
-    it.cx.run_until_parked();
-    let (nodes, _) = it.cx.update(|window, _| input::accessible_for_test(window));
-    assert!(
-        nodes.iter().any(|node| node.ends_with("Conectando")),
-        "{nodes:?}"
-    );
-    assert!(it.painted("player-sheet") && it.painted("sheet-ring"));
-    assert!(!it.painted("player-loading"));
-    focus_is("movie/back", it.cx);
+    assert!(it.painted("player-loading") && !it.painted("sheet-ring"));
     let view = it.view();
     {
         let mut info = it.player.info.lock().unwrap();
@@ -146,10 +133,10 @@ fn a_chosen_source_goes_to_connecting_and_the_sheet_stays_until_the_first_frame(
         info.loaded_at = Some(it.cx.executor().now());
     }
     crate::player::view::tests::frame(&view, &it.player, it.cx);
-    (it.cx.executor()).advance_clock(std::time::Duration::from_millis(121));
+    (it.cx.executor()).advance_clock(std::time::Duration::from_millis(201));
     it.cx.run_until_parked();
-    assert!(!it.painted("player-sheet") && !it.painted("player-loading"));
-    // CA-190.5: sin la ficha, el teclado es del reproductor.
+    assert!(!it.painted("player-loading"));
+    // CA-190.5: el teclado es del reproductor.
     (it.cx.executor()).advance_clock(std::time::Duration::from_secs(1));
     it.cx.run_until_parked();
     it.cx.simulate_keystrokes("space");
@@ -159,6 +146,20 @@ fn a_chosen_source_goes_to_connecting_and_the_sheet_stays_until_the_first_frame(
     drop(calls);
     it.cx.simulate_keystrokes("escape");
     it.cx.run_until_parked();
+    focus_is(START, it.cx);
+}
+
+/// CA-184.5: Esc sale de la pantalla de apertura y vuelve a la ficha.
+#[gpui::test]
+fn escape_leaves_the_opening_screen_and_returns_to_the_sheet(cx: &mut TestAppContext) {
+    let mut it = sheet(cx, &[(1, Some(1))]);
+    it.advance(1);
+    click(START, it.cx);
+    it.cx.run_until_parked();
+    assert!(it.painted("player-loading"));
+    it.cx.simulate_keystrokes("escape");
+    it.cx.run_until_parked();
+    assert!(!it.painted("player-loading"));
     focus_is(START, it.cx);
 }
 

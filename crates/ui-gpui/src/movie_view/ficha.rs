@@ -246,7 +246,6 @@ impl MovieView {
                 cleared: true,
                 done: still || now.saturating_duration_since(of.at) >= CLEAR,
                 returning: false,
-                landed: (self.playing.as_ref()).is_some_and(|view| !view.read(cx).loading()),
             },
             None => Curtain {
                 returning: !still

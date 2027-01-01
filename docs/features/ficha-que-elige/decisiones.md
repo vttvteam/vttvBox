@@ -223,3 +223,15 @@ Decision: C. Sustituye «no cambia» de AD-257. Por rapidez no cambia. Deja de c
 Consequences:
 - Las insignias pueden cambiar a la vista, y quien pulse justo entonces reproduce la nueva.
 Status: active
+
+## AD-261: Una sola pantalla de apertura
+Date: 2026-12-31
+Context: al pulsar «Reproducir» se esperaba sobre la ficha y al elegir en «Otra versión» en la pantalla del reproductor. La usuaria pidió la segunda para todo.
+Options:
+- A) Mantener las dos (AD-240).
+- B) La pantalla del reproductor siempre que haya fuente elegida.
+Decision: B. Sustituye AD-240 desde que hay fuente elegida.
+Consequences:
+- Al pulsar antes de que haya propuesta, la ficha sigue diciendo «Buscando fuentes…» y después pasa a la pantalla del reproductor.
+- Un fallo antes del primer fotograma sigue volviendo a la ficha (CA-184.5).
+Status: active
