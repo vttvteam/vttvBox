@@ -881,12 +881,8 @@ impl Render for CatalogView {
             Some(Opened::Series(series)) => series.read(cx).curtain(cx),
             None => Default::default(),
         };
-        // El reproductor espera a que la ficha termine de despejarse (CA-184.1).
-        if let Some(player) = self
-            .current_playback(cx)
-            .filter(|_| !curtain.cleared || curtain.done)
-            .cloned()
-        {
+        // En cuanto hay reproductor se ve él, sin esperar a que la ficha se despeje (CA-184.4).
+        if let Some(player) = self.current_playback(cx).cloned() {
             if !player.read(cx).uses_shared_navigation() {
                 player.update(cx, crate::player::view::PlayerView::share_navigation);
             }
