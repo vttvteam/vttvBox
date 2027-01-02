@@ -150,23 +150,26 @@ impl CatalogView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(label.clone())
             })
-            .child(
-                div()
-                    .absolute()
-                    .left(rems(0.625))
-                    .right(rems(0.625))
-                    .bottom(px(4.))
-                    .h(px(3.))
-                    .rounded_full()
-                    .bg(theme::progress_track())
-                    .child(
-                        div()
-                            .h_full()
-                            .w(relative(part.clamp(0., 1.)))
-                            .rounded_full()
-                            .bg(theme::ivory()),
-                    ),
-            );
+            // Sin nada pendiente no hay avance que mostrar.
+            .when(!pending.is_empty(), |face| {
+                face.child(
+                    div()
+                        .absolute()
+                        .left(rems(0.625))
+                        .right(rems(0.625))
+                        .bottom(px(4.))
+                        .h(px(3.))
+                        .rounded_full()
+                        .bg(theme::progress_track())
+                        .child(
+                            div()
+                                .h_full()
+                                .w(relative(part.clamp(0., 1.)))
+                                .rounded_full()
+                                .bg(theme::ivory()),
+                        ),
+                )
+            });
         let indicator = named(
             div()
                 .id("activity-indicator")
