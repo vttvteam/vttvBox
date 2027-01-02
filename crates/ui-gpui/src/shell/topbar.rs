@@ -100,7 +100,8 @@ fn item<V: 'static>(
                                 .bottom(px(2.))
                                 .h(px(3.))
                                 .rounded_full()
-                                .bg(mark),
+                                .bg(mark)
+                                .debug_selector(|| "nav-underline".into()),
                         )
                     })
             } else {
@@ -115,7 +116,8 @@ fn item<V: 'static>(
             .bottom(px(RING_ROOM + 8.))
             .w(px(4.))
             .rounded_full()
-            .bg(mark);
+            .bg(mark)
+            .debug_selector(|| "nav-edge".into());
         match side {
             Dir::Left => bar.left(rems(-1.)),
             _ => bar.right(rems(-1.)),

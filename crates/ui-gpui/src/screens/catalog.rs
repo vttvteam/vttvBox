@@ -2564,6 +2564,74 @@ mod tests {
         assert!(at.starts_with("settings/"), "{at}");
     }
 
+    /// HU-196: con una descarga, en los dos modos y en los tres sitios, cada parte de la barra
+    /// queda centrada donde le toca.
+    #[gpui::test]
+    fn every_part_of_the_bar_is_centered_in_its_place(cx: &mut TestAppContext) {
+        let mut film = TestDownloads::film();
+        film.state = application::DownloadState::Paused(None);
+        let (_, downloads) = crate::movie_view::download::fake::queue(vec![film]);
+        cx.update(|cx| {
+            cx.bind_keys(input::actions::bindings());
+            cx.set_global(crate::movie_view::download::Downloads(downloads));
+        });
+        let (view, cx) = cx.add_window_view(catalog(1));
+        let (width, height) = (1280., 800.);
+        cx.simulate_resize(gpui::size(px(width), px(height)));
+        let mid =
+            |b: gpui::Bounds<gpui::Pixels>| (f32::from(b.center().x), f32::from(b.center().y));
+        let near = |a: f32, b: f32, what: &str| assert!((a - b).abs() <= 1., "{what}: {a} y {b}");
+        for mode in [DisplayMode::Desktop, DisplayMode::Television] {
+            for place in [NavPlace::Left, NavPlace::Right, NavPlace::Top] {
+                let what = format!("{mode:?} {place:?}");
+                view.update(cx, |view, cx| {
+                    view.mode = mode;
+                    view.set_nav_place(place, cx);
+                    view.go(Destination::Settings, cx);
+                });
+                cx.run_until_parked();
+                let bar = cx.debug_bounds("topbar").expect("barra");
+                let (bar_x, bar_y) = mid(bar);
+                let (ind_x, ind_y) = mid(cx.debug_bounds("activity-indicator").expect("descargas"));
+                let avatar = cx.debug_bounds("avatar-face").expect("avatar");
+                let (avatar_x, avatar_y) = mid(avatar);
+                if place == NavPlace::Top {
+                    // Una sola línea, y la marca del actual centrada bajo él.
+                    near(ind_y, bar_y, &what);
+                    near(avatar_y, bar_y, &what);
+                    let line = mid(cx.debug_bounds("nav-underline").expect("línea"));
+                    let active = cx
+                        .debug_bounds("nav-active-ivory")
+                        .or_else(|| cx.debug_bounds("nav-active-quiet"))
+                        .expect("actual");
+                    near(line.0, mid(active).0, &what);
+                } else {
+                    // Una sola columna, centrada en el alto, con la marca en el borde.
+                    near(ind_x, bar_x, &what);
+                    near(avatar_x, bar_x, &what);
+                    let column = (f32::from(bar.top()) + f32::from(avatar.bottom())) / 2.;
+                    near(column, height / 2., &what);
+                    let edge = cx.debug_bounds("nav-edge").expect("marca");
+                    match place {
+                        NavPlace::Left => near(f32::from(edge.left()), 0., &what),
+                        _ => near(f32::from(edge.right()), width, &what),
+                    }
+                }
+                // «Actividad»: bajo la barra arriba; a un lado, centrada en el alto.
+                view.update(cx, CatalogView::open_activity);
+                cx.run_until_parked();
+                let panel = cx.debug_bounds("activity-panel").expect("panel");
+                if place == NavPlace::Top {
+                    assert!(panel.top() >= bar.bottom(), "{what}: {panel:?}");
+                } else {
+                    near(mid(panel).1, height / 2., &what);
+                }
+                cx.update(|window, cx| view.update(cx, |view, cx| view.close_activity(window, cx)));
+                cx.run_until_parked();
+            }
+        }
+    }
+
     #[gpui::test]
     fn on_television_the_current_destination_is_ivory_only_when_focused(cx: &mut TestAppContext) {
         cx.update(|cx| cx.bind_keys(input::actions::bindings()));
