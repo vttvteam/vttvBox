@@ -897,7 +897,7 @@ Windows carga el recurso 1 del ejecutable al crear la clase de ventana de GPUI. 
 
 **Consecuencias.** Sustituye a AD-61, la parte de AD-63 sobre la barra y Configuración (C-4), y la posición de AD-97. Los modos se distinguen por el tamaño y por el teclado en pantalla. Los iconos cambian de sitio al navegar, porque el nombre del actual ocupa más; el borde derecho no se mueve. Con teclado o mando, desde muy abajo hay que subir hasta el principio para llegar a la barra.
 
-**Estado** Activa.
+**Estado** Activa, sustituida en parte por [AD-263](#ad-263-una-barra-sin-caja).
 
 ## AD-117: La marca solo en Acerca de
 
@@ -925,7 +925,7 @@ Windows carga el recurso 1 del ejecutable al crear la clase de ventana de GPUI. 
 
 **Consecuencias.** En una fila larga con la barra a la derecha hay que llegar a su última tarjeta para salir a la barra. CA-72.1, CA-72.2, CA-72.3, CA-72.5 y CA-72.6 valen para la barra arriba.
 
-**Estado** Activa.
+**Estado** Activa, sustituida en parte por [AD-263](#ad-263-una-barra-sin-caja).
 
 ## AD-122: Huella de la última fuente usada
 
@@ -1183,4 +1183,23 @@ Decision: B.
 Consequences:
 - «Leer más» ya no conserva los párrafos que mande el proveedor.
 - La última línea cortada se pinta aparte, con «Leer más» a su lado.
+Status: active
+
+## AD-263: Una barra sin caja
+Date: 2027-01-01
+Context: el usuario comparó seis maquetas de la barra y pidió implementar la 6 (HU-196). La píldora con el actual sobre marfil (AD-116, AD-119) tapaba más la foto.
+Options:
+- A) Mantener la píldora y pulirla (maqueta 1).
+- B) Quitar la caja: nombres arriba, iconos sueltos a los lados y un velo para leerlos sobre la foto (maqueta 6).
+Decision: B.
+- Arriba, los cuatro destinos de contenido van con nombre y sin icono, y Buscar y Configuración con icono, aparte. A los lados, todos son iconos. El actual se marca con una línea marfil: debajo del nombre arriba y pegada al borde de la ventana a los lados.
+- Un solo orden (`Destination::ALL`) arriba, a los lados y con los gatillos: Buscar pasa detrás de Biblioteca. La maqueta mantenía el orden de antes a los lados; se unifica para que los gatillos sigan el orden que se ve. Contradice el orden de CA-72.1 y CA-121.1: se pregunta al usuario y se sigue (regla de la casa del 2026-12-20).
+- Arriba, `theme::under_bar` se ve en reposo al 78 % y llega al 100 % al bajar. A los lados, una franja igual sobre la foto. Sustituye el «sin degradado» de AD-119, porque sin caja los iconos no se leen sobre una foto clara.
+- El fondo al apuntar es el gris común (`theme::hover`) y no el marfil translúcido de la maqueta, para que sea igual en toda la aplicación (HU-70).
+- La historia se escribió y se implementó el mismo día por petición expresa del usuario: el texto queda pendiente de su aprobación.
+Consequences:
+- Sustituye en parte AD-116 (el actual con su nombre sobre marfil) y AD-119 (sin degradado a los lados).
+- La parte de arriba de la foto se ve siempre algo más oscura.
+- El actual cambia de grosor, así que los nombres de su lado se mueven unos píxeles al elegir otro.
+- La vista previa de Configuración sigue dibujando la barra como una franja gris.
 Status: active

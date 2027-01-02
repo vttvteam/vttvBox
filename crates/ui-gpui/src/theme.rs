@@ -199,10 +199,14 @@ pub fn left(cx: &App) -> f32 {
     if nav(cx) == NavPlace::Left { RAIL } else { 3. }
 }
 
-/// Lo que se desplaza se pierde bajo la barra fija, para que no choque con ella. `scrolled` es
-/// cuánto ha bajado la página: arriba del todo no se ve.
+/// Oscurecido de la franja de la barra sobre la foto: la barra no tiene caja (CA-196.5).
+const BAR_VEIL: f32 = 0.78;
+
+/// Franja bajo la barra fija: deja leerla sobre la foto, y lo que se desplaza se pierde bajo
+/// ella. `scrolled` es cuánto ha bajado la página: al bajar se oscurece del todo.
 pub fn under_bar(scrolled: Pixels, rem: Pixels) -> Div {
-    let shown = (f32::from(scrolled) / (4. * f32::from(rem))).clamp(0., 1.);
+    let down = (f32::from(scrolled) / (4. * f32::from(rem))).clamp(0., 1.);
+    let shown = BAR_VEIL + (1. - BAR_VEIL) * down;
     div()
         .absolute()
         .top_0()
@@ -212,6 +216,31 @@ pub fn under_bar(scrolled: Pixels, rem: Pixels) -> Div {
         .bg(linear_gradient(
             180.,
             linear_color_stop(Rgba { a: shown, ..bg() }, 0.6),
+            linear_color_stop(Rgba { a: 0., ..bg() }, 1.),
+        ))
+}
+
+/// Franja de la barra vertical sobre la foto, del lado de `place`, que se aclara hacia el
+/// contenido (CA-196.5).
+pub fn beside_bar(place: NavPlace) -> Div {
+    let (toward, strip) = match place {
+        NavPlace::Right => (270., div().right_0()),
+        _ => (90., div().left_0()),
+    };
+    strip
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .w(rems(8.25))
+        .bg(linear_gradient(
+            toward,
+            linear_color_stop(
+                Rgba {
+                    a: BAR_VEIL,
+                    ..bg()
+                },
+                0.5,
+            ),
             linear_color_stop(Rgba { a: 0., ..bg() }, 1.),
         ))
 }

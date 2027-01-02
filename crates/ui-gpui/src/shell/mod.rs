@@ -34,13 +34,13 @@ pub enum Destination {
 }
 
 impl Destination {
-    /// En el orden de la barra (CA-09.1).
+    /// En el orden de la barra, el mismo en sus tres sitios y con los gatillos (CA-196.6).
     pub const ALL: [Self; 6] = [
         Self::Home,
-        Self::Search,
         Self::Movies,
         Self::Series,
         Self::Library,
+        Self::Search,
         Self::Settings,
     ];
 

@@ -1055,7 +1055,7 @@ impl Render for CatalogView {
                 root.child(theme::under_bar(-offset, window.rem_size()))
                     .child(div().absolute().top_0().left_0().w_full().child(header))
             } else {
-                root.child(header)
+                root.child(theme::beside_bar(theme::nav(cx))).child(header)
             }
         } else {
             // Las rejillas llegan hasta el borde inferior de la ventana (CA-57.4).
@@ -2549,8 +2549,8 @@ mod tests {
             }
             focused("shell/settings", cx);
             cx.simulate_keystrokes("up");
-            focused("shell/library", cx);
-            cx.simulate_keystrokes("down down down");
+            focused("shell/search", cx);
+            cx.simulate_keystrokes("down down");
             focused("shell/avatar", cx);
             cx.simulate_keystrokes(away);
             let at = cx.update(|window, cx| input::focused(window, cx)).unwrap();
@@ -2579,7 +2579,7 @@ mod tests {
         focused("shell/settings", cx);
         assert!(cx.debug_bounds("nav-active-ivory").is_some());
         cx.simulate_keystrokes("left");
-        focused("shell/library", cx);
+        focused("shell/search", cx);
         assert!(cx.debug_bounds("nav-active-quiet").is_some());
         assert!(cx.debug_bounds("nav-active-ivory").is_none());
         cx.simulate_keystrokes("right");
@@ -2603,12 +2603,12 @@ mod tests {
 
         cx.update(|window, cx| input::focus_for_test("shell/home", window, cx));
         for key in [
-            "search", "movies", "series", "library", "settings", "avatar",
+            "movies", "series", "library", "search", "settings", "avatar",
         ] {
             cx.simulate_keystrokes("right");
             focused(&format!("shell/{key}"), cx);
         }
-        cx.simulate_keystrokes("left left left left left enter");
+        cx.simulate_keystrokes("left left enter");
         // Buscar abre con el campo enfocado y el teclado en pantalla a la vista (CA-10.3, CA-22.1).
         focused("search/field", cx);
         cx.update(|_, cx| assert!(input::is_painted_for_test("osk/Ñ", cx)));

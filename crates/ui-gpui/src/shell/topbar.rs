@@ -1,6 +1,7 @@
-//! Barra de navegación (HU-72, AD-116): un icono por destino. Arriba, el actual lleva además su
-//! nombre; a un lado de la ventana es vertical y solo de iconos (HU-73, AD-119). Los nombres que
-//! no se ven salen al apuntarlos o enfocarlos.
+//! Barra de navegación (HU-72), sin caja (HU-196, AD-263). Arriba, los destinos de contenido van
+//! con su nombre y Buscar y Configuración con icono; el actual lleva una línea debajo. A un lado
+//! de la ventana es vertical y solo de iconos (HU-73), y el actual lleva una marca en el borde.
+//! Los nombres que no se ven salen al apuntarlos o enfocarlos.
 
 use super::{Destination, avatar, side};
 use crate::input::{self, Dir, Spot};
@@ -11,8 +12,8 @@ use crate::widgets::icon::{glyph, line_icon};
 use application::NavPlace;
 use domain::Profile;
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, Stateful, Window, accesskit::Role, div, prelude::*, px,
-    rems,
+    AnyElement, ClickEvent, Context, Div, FontWeight, Rgba, Stateful, Window, accesskit::Role, div,
+    prelude::*, px, rems,
 };
 
 const GROUP: &str = "topbar-item";
@@ -51,52 +52,92 @@ fn item<V: 'static>(
     let name = destination.label();
     let key = destination.spot_key();
     let side = side(theme::nav(cx));
-    let named = on && side.is_none();
+    let named =
+        side.is_none() && !matches!(destination, Destination::Search | Destination::Settings);
     // El nombre sale hacia el contenido.
     let beside = side.map(|side| match side {
         Dir::Left => Dir::Right,
         _ => Dir::Left,
     });
-    let tint = if on && !quiet {
-        theme::on_ivory()
+    // En Televisión, con el foco fuera de la barra, solo brilla lo enfocado (CA-196.4).
+    let mark: Rgba = if quiet {
+        theme::text_secondary()
     } else {
-        theme::text()
+        theme::ivory()
     };
     let face = div()
-        .h(rems(2.5))
-        .min_w(rems(2.5))
-        .rounded_full()
+        .relative()
+        .h(rems(2.75))
+        .min_w(rems(2.75))
+        .px(rems(0.625))
+        .rounded_lg()
         .flex()
         .items_center()
         .justify_center()
-        .gap_2()
-        .text_color(tint)
-        .child(glyph(icon(destination), tint))
+        .text_color(theme::text())
+        .map(|face| match named {
+            true => face
+                .font_weight(if on {
+                    FontWeight::BOLD
+                } else {
+                    FontWeight::MEDIUM
+                })
+                .child(name),
+            false => face.child(glyph(icon(destination), theme::text())),
+        })
         .map(|face| {
             if on {
-                face.bg(if quiet {
-                    theme::surface_2()
-                } else {
-                    theme::ivory()
-                })
-                .debug_selector(move || {
-                    format!("nav-active-{}", if quiet { "quiet" } else { "ivory" })
-                })
-                .when(named, |face| face.px_4().child(name))
+                face.when(quiet, |face| face.bg(theme::surface_2()))
+                    .debug_selector(move || {
+                        format!("nav-active-{}", if quiet { "quiet" } else { "ivory" })
+                    })
+                    .when(side.is_none(), |face| {
+                        face.child(
+                            div()
+                                .absolute()
+                                .left(rems(0.625))
+                                .right(rems(0.625))
+                                .bottom(px(2.))
+                                .h(px(3.))
+                                .rounded_full()
+                                .bg(mark),
+                        )
+                    })
             } else {
                 face.group_hover(GROUP, |style| style.bg(theme::hover()))
             }
         });
-    // El aire de alrededor es el del anillo de foco, que sobre el marfil no se vería.
+    // A un lado, la marca va pegada al borde de la ventana: la barra está a 1 rem de él.
+    let edge = side.filter(|_| on).map(|side| {
+        let bar = div()
+            .absolute()
+            .top(px(RING_ROOM + 8.))
+            .bottom(px(RING_ROOM + 8.))
+            .w(px(4.))
+            .rounded_full()
+            .bg(mark);
+        match side {
+            Dir::Left => bar.left(rems(-1.)),
+            _ => bar.right(rems(-1.)),
+        }
+    });
+    // El aire de alrededor es el del anillo de foco, para que no tape la línea del actual.
     let item = div()
         .id(destination.key())
         .role(Role::Button)
         .aria_label(name)
         .aria_selected(on)
+        .relative()
         .p(px(RING_ROOM))
-        .rounded_full()
+        .rounded(px(8. + RING_ROOM))
         .group(GROUP)
+        // Buscar y Configuración, aparte de los destinos de contenido.
+        .when(
+            side.is_none() && destination == Destination::Search,
+            |item| item.ml_2(),
+        )
         .child(face)
+        .children(edge)
         .when(!on, |item| item.cursor_pointer())
         .when(!named, |item| {
             item.tooltip(tooltip(name.into()))
@@ -139,10 +180,6 @@ pub fn topbar<V: 'static>(
                 .flex()
                 .when(vertical, |bar| bar.flex_col())
                 .items_center()
-                .rounded_full()
-                .bg(theme::surface_color())
-                .border_1()
-                .border_color(theme::border())
                 // Entre los iconos no se pulsa lo que pasa por debajo.
                 .block_mouse_except_scroll()
                 .children(items),

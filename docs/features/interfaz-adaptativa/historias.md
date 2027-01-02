@@ -792,7 +792,7 @@ Cubre: RNF-06.1. Petición del usuario del 2026-12-22: no le gustaba la barra la
 7. CA-72.7: El avatar y el borde derecho de la barra están en el mismo sitio en todas las pantallas de un modo. El contenido empieza en el mismo margen en los dos.
 8. CA-72.8: En Configuración, la vista previa de cada modo muestra la misma disposición a distinto tamaño.
 
-**Estado.** implementada (2026-12-22), sin revisión cruzada; pendiente de los criterios `blocked` de `docs/04-calidad.md`. Decisión [AD-116](decisiones.md#ad-116-una-sola-barra-de-navegación-para-los-dos-modos).
+**Estado.** implementada (2026-12-22), sin revisión cruzada; pendiente de los criterios `blocked` de `docs/04-calidad.md`. Decisión [AD-116](decisiones.md#ad-116-una-sola-barra-de-navegación-para-los-dos-modos). El aspecto del actual y el orden los sustituye HU-196 (2027-01-01).
 
 ## HU-73: Barra de navegación a un lado
 
@@ -808,7 +808,7 @@ Cubre: RNF-06.1. Petición del usuario del 2026-12-22: poder poner la barra vert
 4. CA-73.4: Con las flechas se llega a la barra saliendo de la página por su lado, al destino actual. Arriba y abajo la recorren, y hacia el otro lado se vuelve al contenido.
 5. CA-73.5: Ninguna pantalla deja su contenido debajo de la barra. La foto de Inicio y de las fichas sigue ocupando todo el ancho.
 
-**Estado.** implementada (2026-12-22), pendiente de observar en la aplicación. Decisión [AD-119](decisiones.md#ad-119-la-barra-también-a-un-lado).
+**Estado.** implementada (2026-12-22), pendiente de observar en la aplicación. Decisión [AD-119](decisiones.md#ad-119-la-barra-también-a-un-lado). El aspecto del actual y el orden los sustituye HU-196 (2027-01-01).
 
 ## HU-74: Pantalla completa en toda la aplicación
 
@@ -958,3 +958,20 @@ Cubre: RF-14.3, RNF-06.1. Petición del usuario del 2026-12-24, tras probar un D
 8. CA-121.8: Todo se ve entero a 960×600, en Escritorio y en Televisión, con la barra arriba y a un lado.
 
 **Estado.** implementada (2026-12-24), sin revisión cruzada; pendiente de los criterios `blocked` de `docs/04-calidad.md`, que necesitan un mando físico. Decisión [AD-162](decisiones.md#ad-162-el-mando-elige-en-el-reproductor-y-cambia-de-sección).
+
+## HU-196: Una barra de navegación sin caja
+
+Cubre: RNF-06.1. Petición del usuario del 2027-01-01: llevar a la aplicación la maqueta 6 («mínima con monito»), elegida entre seis. Sustituye el aspecto del destino actual de CA-72.2 y CA-73.2, y el orden de CA-72.1 y CA-121.1. Lo demás de HU-72, HU-73 y HU-121 sigue vigente.
+
+**Historia.** Como espectador, quiero una barra que tape poco la foto, para ver más de cada título sin perder la navegación.
+
+**Criterios de aceptación.**
+
+1. CA-196.1: Arriba, la barra no tiene fondo ni borde. Inicio, Películas, Series y Biblioteca llevan su nombre y no icono. Buscar y Configuración van aparte y solo con icono. Después van el indicador de descargas, si lo hay, y el avatar del perfil, el mismo personaje de ahora.
+2. CA-196.2: Arriba, el destino actual va en negrita con una línea marfil debajo. El nombre de Buscar y de Configuración sale debajo al apuntarlos o enfocarlos.
+3. CA-196.3: A un lado, la barra es vertical, centrada y solo de iconos, sin fondo ni borde. El actual lleva una marca marfil pegada al borde de la ventana. Cabe entera en la ventana mínima en los dos modos.
+4. CA-196.4: En Televisión, con el foco fuera de la barra, el actual va sobre gris, con la línea o la marca en gris claro y no en marfil.
+5. CA-196.5: Sobre la foto de Inicio y de las fichas, una franja oscura del lado de la barra, que se desvanece hacia el contenido, deja leer los destinos aunque la foto sea clara. Con la barra arriba, se oscurece del todo al bajar, como antes.
+6. CA-196.6: El orden es el mismo arriba, a los lados y con los gatillos del mando: Inicio, Películas, Series, Biblioteca, Buscar y Configuración.
+
+**Estado.** implementada (2027-01-01), pendiente de que el usuario apruebe el texto y de observar en la aplicación. Decisión [AD-263](decisiones.md#ad-263-una-barra-sin-caja).
