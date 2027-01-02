@@ -385,18 +385,18 @@ impl CatalogView {
         } else {
             theme::nav(cx)
         };
-        // Bajo el indicador o, con la barra a un lado, junto a ella.
+        // Bajo el indicador o, con la barra a un lado, junto a ella y centrado en el alto, como
+        // la barra.
         let holder = div()
             .absolute()
-            .top(rems(4.75))
             .bottom(rems(1.))
             .flex()
             .flex_col()
             .items_start()
             .map(|holder| match place {
-                NavPlace::Top => holder.right(rems(theme::right(cx))),
-                NavPlace::Left => holder.left(rems(6.)),
-                NavPlace::Right => holder.right(rems(6.)),
+                NavPlace::Top => holder.top(rems(4.75)).right(rems(theme::right(cx))),
+                NavPlace::Left => holder.top(rems(1.)).justify_center().left(rems(6.)),
+                NavPlace::Right => holder.top(rems(1.)).justify_center().right(rems(6.)),
             })
             .child(card);
         let layer = div()
