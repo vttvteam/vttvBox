@@ -128,60 +128,51 @@ impl CatalogView {
         let part = pending.iter().map(|of| portion(&of.download)).sum::<f32>()
             / pending.len().max(1) as f32;
         let side = crate::shell::side(theme::nav(cx));
-        // A un lado, un icono suelto como los de la barra, con el avance debajo: con el texto
-        // sería más ancho que ella y la empujaría hacia el contenido. El nombre sale al
-        // apuntarlo o enfocarlo.
-        let pill = match side {
-            None => div()
-                .h(rems(2.25))
-                .px_3()
-                .flex()
-                .items_center()
-                .gap_2()
-                .rounded_full()
-                .whitespace_nowrap()
-                .bg(theme::surface_2())
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(icon::progress_ring(part, 1., theme::text()))
-                .child(label.clone()),
-            Some(_) => div()
-                .relative()
-                .size(rems(2.75))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_lg()
-                .when(self.activity.open, |face| face.bg(theme::surface_2()))
-                .hover(|face| face.bg(theme::hover()))
-                .child(icon::glyph(icon::DOWNLOAD, theme::text()))
-                .child(
-                    div()
-                        .absolute()
-                        .left(rems(0.625))
-                        .right(rems(0.625))
-                        .bottom(px(4.))
-                        .h(px(3.))
-                        .rounded_full()
-                        .bg(theme::progress_track())
-                        .child(
-                            div()
-                                .h_full()
-                                .w(relative(part.clamp(0., 1.)))
-                                .rounded_full()
-                                .bg(theme::ivory()),
-                        ),
-                ),
-        };
+        // Un icono como los de la barra, con el avance debajo. Arriba lleva el nombre; a un lado
+        // no, porque sería más ancho que ella y la empujaría hacia el contenido, y el nombre
+        // sale al apuntarlo o enfocarlo.
+        let pill = div()
+            .relative()
+            .h(rems(2.75))
+            .min_w(rems(2.75))
+            .px(rems(0.625))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .rounded_lg()
+            .whitespace_nowrap()
+            .when(self.activity.open, |face| face.bg(theme::surface_2()))
+            .hover(|face| face.bg(theme::hover()))
+            .child(icon::glyph(icon::DOWNLOAD, theme::text()))
+            .when(side.is_none(), |face| {
+                face.text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(label.clone())
+            })
+            .child(
+                div()
+                    .absolute()
+                    .left(rems(0.625))
+                    .right(rems(0.625))
+                    .bottom(px(4.))
+                    .h(px(3.))
+                    .rounded_full()
+                    .bg(theme::progress_track())
+                    .child(
+                        div()
+                            .h_full()
+                            .w(relative(part.clamp(0., 1.)))
+                            .rounded_full()
+                            .bg(theme::ivory()),
+                    ),
+            );
         let indicator = named(
             div()
                 .id("activity-indicator")
                 .debug_selector(|| "activity-indicator".into())
                 .p(px(RING_ROOM))
-                .map(|el| match side {
-                    None => el.rounded_full(),
-                    Some(_) => el.rounded(px(8. + RING_ROOM)),
-                })
+                .rounded(px(8. + RING_ROOM))
                 .cursor_pointer()
                 .child(pill),
             label,
