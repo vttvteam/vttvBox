@@ -47,8 +47,9 @@ const TABS: &str = "sources/tab/";
 pub(crate) const FILTERS: &str = "sources/tab/open";
 /// Los títulos de los grupos que se pueden ocultar.
 const GROUPS: &str = "sources/group/";
-/// Alto de una fila, en rem; van pegadas.
-const ROW: f32 = 2.75;
+/// Alto de una fila, en rem; van pegadas. 40 px: con el pie de datos (CA-194.2) siguen cabiendo
+/// las filas de CA-161.8 y CA-147.6.
+const ROW: f32 = 2.5;
 /// En Televisión, unos 96 px: la calidad grande y los subtítulos debajo.
 const TV_ROW: f32 = 3.25;
 const ROW_GAP: f32 = 0.;
@@ -1768,7 +1769,7 @@ impl Panel<'_> {
                 content.push(self.failure(message, *retryable, cx));
             }
             StreamsState::Loading => {
-                content.push(self.under_columns(self.placeholder_list()));
+                content.push(self.under_columns(self.placeholder_list(), None));
             }
             StreamsState::Ready(found) if !fixed => content.push(self.nothing(&found.report, cx)),
             StreamsState::Ready(found) => {
@@ -1786,7 +1787,8 @@ impl Panel<'_> {
                     content.push(self.nothing_matches(cx));
                 } else {
                     let list = self.list(cx);
-                    content.push(self.under_columns(list));
+                    let detail = self.detail(cx);
+                    content.push(self.under_columns(list, detail));
                 }
             }
         }
@@ -1906,8 +1908,9 @@ impl Panel<'_> {
     }
 
     /// `list` bajo los títulos de las columnas, pegados a ella. Solo en Escritorio: las filas de
-    /// Televisión no son una tabla.
-    fn under_columns(&self, list: AnyElement) -> AnyElement {
+    /// Televisión no son una tabla. `foot` va pegado debajo, sin el hueco entre partes del panel,
+    /// para no quitarle filas a la lista.
+    fn under_columns(&self, list: AnyElement, foot: Option<AnyElement>) -> AnyElement {
         if self.television {
             return list;
         }
@@ -1918,6 +1921,7 @@ impl Panel<'_> {
             .flex_col()
             .child(look::columns(self.kind_title()))
             .child(list)
+            .children(foot)
             .into_any_element()
     }
 
@@ -2075,6 +2079,27 @@ impl Panel<'_> {
         } else {
             self.pointed.or(self.focused)
         }
+    }
+
+    /// El pie de la tabla de Escritorio: los datos de la fila señalada o, sin ella, de la
+    /// propuesta (CA-194.2). Mide siempre lo mismo para que las filas no salten.
+    fn detail(&self, cx: &mut App) -> Option<AnyElement> {
+        let id = self.described(cx).or_else(|| self.lit(cx));
+        let source = self.table.rows.iter().find(|source| Some(source.id) == id);
+        (!self.television).then(|| {
+            div()
+                .flex_shrink_0()
+                // Una línea de 1 rem y su margen: cada píxel de más es una fila menos.
+                .h(rems(1.25))
+                .px_3()
+                .border_t_1()
+                .border_color(theme::hover())
+                .pt_1()
+                .children(
+                    source.map(|source| self.about(source).text_color(theme::text_secondary())),
+                )
+                .into_any_element()
+        })
     }
 
     /// Tamaño, semillas, respuesta, addon y archivo, en una línea (CA-176.5).
@@ -2475,7 +2500,8 @@ impl Panel<'_> {
             row_spot = row_spot.toward(Dir::Right, check_key(id));
         }
         let chosen = source.stream.clone();
-        let described = self.described(cx) == Some(id);
+        // En la tabla de Escritorio los datos van al pie (`detail`), no en la fila.
+        let described = self.television && self.described(cx) == Some(id);
         let row = row(
             source,
             self.engine == Engine::On,
@@ -2484,7 +2510,7 @@ impl Panel<'_> {
             self.row_height(),
         )
         // Con los datos en dos líneas la fila de Televisión crece.
-        .when(described && self.television, |row| {
+        .when(described, |row| {
             row.h_auto().min_h(rems(self.row_height())).py(rems(0.375))
         })
         .child(if self.television {

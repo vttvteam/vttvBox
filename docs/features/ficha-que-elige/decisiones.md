@@ -235,3 +235,16 @@ Consequences:
 - Al pulsar antes de que haya propuesta, la ficha sigue diciendo «Buscando fuentes…» y después pasa a la pantalla del reproductor.
 - Un fallo antes del primer fotograma sigue volviendo a la ficha (CA-184.5).
 Status: active
+
+## AD-262: Los datos de la fuente van al pie de la tabla
+Date: 2027-01-01
+Context: la línea con el addon y el archivo iba dentro de la fila señalada y la cargaba. La usuaria pidió ponerla en otro lado, sin decir dónde.
+Options:
+- A) Un pie fijo bajo la tabla.
+- B) Bajo el título de la tarjeta.
+- C) Un globo al pasar el puntero, que con mando o teclado tapa filas.
+Decision: A. Solo en Escritorio; Televisión no cambia.
+Consequences:
+- El pie mide 1,25 rem y va pegado a la tabla, sin el hueco entre partes de la tarjeta.
+- Para que sigan cabiendo las filas de CA-161.8 y CA-147.6, las filas de la tabla de Escritorio bajan de 2,75 rem (44 px) a 2,5 rem (40 px). Sin ese cambio, a 1280 × 720 cabían 5 filas en lugar de 6, y con idioma 3 en lugar de 4.
+Status: active

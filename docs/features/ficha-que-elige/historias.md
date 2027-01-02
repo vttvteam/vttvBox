@@ -114,7 +114,7 @@ Cubre: RF-04.20 y RF-04.21. Pedida por la usuaria el 2026-12-31. Sustituye en PC
 **Criterios de aceptación.**
 
 1. CA-194.1: En PC, «Otra versión» y «Descargar» muestran bajo los títulos «Calidad», «Audio», «Subtítulos», «Tamaño», «Tipo» o «Semillas», y «Respuesta» una fila por fuente. No hay cabeceras de idioma: el idioma va en «Audio». «Tipo» solo está con el motor apagado y sin ordenar por semillas. Lo que no se sabe lleva «—».
-2. CA-194.2: La fila enfocada o bajo el puntero va en marfil con el icono de reproducir o de descargar y una línea con el motivo, el addon y el archivo. La fuente de la ficha lleva ✓.
+2. CA-194.2: La fila enfocada o bajo el puntero va en marfil con el icono de reproducir o de descargar. Un pie bajo la tabla dice el motivo, el addon y el archivo de esa fila o, sin ninguna, de la propuesta, sin cambiar el alto de las filas. La fuente de la ficha lleva ✓.
 3. CA-194.3: Se conservan los grupos «No respondieron», «Sin indicar» y el de español sin precisar, «Filtros y orden», los botones de comprobar y de probar de nuevo, y el panel de Televisión no cambia.
 4. CA-194.4: Sin nada guardado, «Probar conexión automáticamente» está encendido. Apagarlo se conserva al reabrir.
 
