@@ -1193,8 +1193,8 @@ Options:
 - B) Quitar la caja: nombres arriba, iconos sueltos a los lados y un velo para leerlos sobre la foto (maqueta 6).
 Decision: B.
 - Arriba, los cuatro destinos de contenido van con nombre y sin icono, y Buscar y Configuración con icono, aparte. A los lados, todos son iconos. El actual se marca con una línea marfil: debajo del nombre arriba y pegada al borde de la ventana a los lados.
-- Un solo orden (`Destination::ALL`) arriba, a los lados y con los gatillos: Buscar pasa detrás de Biblioteca. La maqueta mantenía el orden de antes a los lados; se unifica para que los gatillos sigan el orden que se ve. Contradice el orden de CA-72.1 y CA-121.1: se pregunta al usuario y se sigue (regla de la casa del 2026-12-20).
-- Arriba, `theme::under_bar` se ve en reposo al 78 % y llega al 100 % al bajar. A los lados, una franja igual sobre la foto. Sustituye el «sin degradado» de AD-119, porque sin caja los iconos no se leen sobre una foto clara.
+- Un solo orden (`Destination::ALL`) arriba, a los lados y con los gatillos: Buscar pasa detrás de Biblioteca. La maqueta mantenía el orden de antes a los lados; se unifica para que los gatillos sigan el orden que se ve. Contradice el orden de CA-72.1 y CA-121.1; el usuario aprobó el orden nuevo el 2027-01-01.
+- Arriba, `theme::under_bar` se ve en reposo al 78 % y llega al 100 % al bajar. A los lados, una franja igual sobre la foto, del ancho del margen de la barra: más ancha, apagaba el principio del texto y los puntos del carrusel. Sustituye el «sin degradado» de AD-119, porque sin caja los iconos no se leen sobre una foto clara.
 - El fondo al apuntar es el gris común (`theme::hover`) y no el marfil translúcido de la maqueta, para que sea igual en toda la aplicación (HU-70).
 - La historia se escribió y se implementó el mismo día por petición expresa del usuario: el texto queda pendiente de su aprobación.
 Consequences:

@@ -220,8 +220,8 @@ pub fn under_bar(scrolled: Pixels, rem: Pixels) -> Div {
         ))
 }
 
-/// Franja de la barra vertical sobre la foto, del lado de `place`, que se aclara hacia el
-/// contenido (CA-196.5).
+/// Franja de la barra vertical sobre la foto, del lado de `place`: ocupa su margen y se
+/// aclara hacia el contenido (CA-196.5).
 pub fn beside_bar(place: NavPlace) -> Div {
     let (toward, strip) = match place {
         NavPlace::Right => (270., div().right_0()),
@@ -231,7 +231,7 @@ pub fn beside_bar(place: NavPlace) -> Div {
         .absolute()
         .top_0()
         .bottom_0()
-        .w(rems(8.25))
+        .w(rems(RAIL))
         .bg(linear_gradient(
             toward,
             linear_color_stop(
