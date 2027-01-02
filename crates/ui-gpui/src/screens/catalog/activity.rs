@@ -128,29 +128,60 @@ impl CatalogView {
         let part = pending.iter().map(|of| portion(&of.download)).sum::<f32>()
             / pending.len().max(1) as f32;
         let side = crate::shell::side(theme::nav(cx));
-        // A un lado, solo el anillo: con el texto sería más ancho que la barra y la empujaría
-        // hacia el contenido. El nombre sale al apuntarlo o enfocarlo.
-        let pill = div()
-            .h(rems(2.25))
-            .px_3()
-            .when(side.is_some(), |pill| pill.px_0().w(rems(2.25)))
-            .flex()
-            .items_center()
-            .justify_center()
-            .gap_2()
-            .rounded_full()
-            .whitespace_nowrap()
-            .bg(theme::surface_2())
-            .text_sm()
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(icon::progress_ring(part, 1., theme::text()))
-            .when(side.is_none(), |pill| pill.child(label.clone()));
+        // A un lado, un icono suelto como los de la barra, con el avance debajo: con el texto
+        // sería más ancho que ella y la empujaría hacia el contenido. El nombre sale al
+        // apuntarlo o enfocarlo.
+        let pill = match side {
+            None => div()
+                .h(rems(2.25))
+                .px_3()
+                .flex()
+                .items_center()
+                .gap_2()
+                .rounded_full()
+                .whitespace_nowrap()
+                .bg(theme::surface_2())
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(icon::progress_ring(part, 1., theme::text()))
+                .child(label.clone()),
+            Some(_) => div()
+                .relative()
+                .size(rems(2.75))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_lg()
+                .when(self.activity.open, |face| face.bg(theme::surface_2()))
+                .hover(|face| face.bg(theme::hover()))
+                .child(icon::glyph(icon::DOWNLOAD, theme::text()))
+                .child(
+                    div()
+                        .absolute()
+                        .left(rems(0.625))
+                        .right(rems(0.625))
+                        .bottom(px(4.))
+                        .h(px(3.))
+                        .rounded_full()
+                        .bg(theme::progress_track())
+                        .child(
+                            div()
+                                .h_full()
+                                .w(relative(part.clamp(0., 1.)))
+                                .rounded_full()
+                                .bg(theme::ivory()),
+                        ),
+                ),
+        };
         let indicator = named(
             div()
                 .id("activity-indicator")
                 .debug_selector(|| "activity-indicator".into())
                 .p(px(RING_ROOM))
-                .rounded_full()
+                .map(|el| match side {
+                    None => el.rounded_full(),
+                    Some(_) => el.rounded(px(8. + RING_ROOM)),
+                })
                 .cursor_pointer()
                 .child(pill),
             label,
