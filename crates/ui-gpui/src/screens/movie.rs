@@ -573,7 +573,8 @@ impl Detail {
                     // En Escritorio, a la altura de la barra; el dibujo, en el margen.
                     .top(rems(if television { 1. } else { 1.1875 }))
                     .left(rems(sheet_left(television, cx) - 0.75))
-                    .child(back),
+                    // Diferida, se pinta sobre el oscurecido de la barra y bajo los diálogos.
+                    .child(gpui::deferred(back)),
             )
     }
 
