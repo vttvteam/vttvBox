@@ -127,11 +127,16 @@ impl CatalogView {
         };
         let part = pending.iter().map(|of| portion(&of.download)).sum::<f32>()
             / pending.len().max(1) as f32;
+        let side = crate::shell::side(theme::nav(cx));
+        // A un lado, solo el anillo: con el texto sería más ancho que la barra y la empujaría
+        // hacia el contenido. El nombre sale al apuntarlo o enfocarlo.
         let pill = div()
             .h(rems(2.25))
             .px_3()
+            .when(side.is_some(), |pill| pill.px_0().w(rems(2.25)))
             .flex()
             .items_center()
+            .justify_center()
             .gap_2()
             .rounded_full()
             .whitespace_nowrap()
@@ -139,7 +144,7 @@ impl CatalogView {
             .text_sm()
             .font_weight(FontWeight::SEMIBOLD)
             .child(icon::progress_ring(part, 1., theme::text()))
-            .child(label.clone());
+            .when(side.is_none(), |pill| pill.child(label.clone()));
         let indicator = named(
             div()
                 .id("activity-indicator")
@@ -154,7 +159,7 @@ impl CatalogView {
         Some(
             input::clickable(
                 indicator,
-                Spot::new(TRIGGER).in_bar(crate::shell::side(theme::nav(cx))),
+                Spot::new(TRIGGER).in_bar(side),
                 cx,
                 |view, _, _, cx| view.open_activity(cx),
             )
