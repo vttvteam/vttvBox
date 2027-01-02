@@ -1993,7 +1993,7 @@ mod tests {
         assert_eq!(at(cx), Destination::Home);
         cx.update(|_, cx| input::close_dialog("prueba", cx));
         send(Next, cx);
-        assert_eq!(at(cx), Destination::Search);
+        assert_eq!(at(cx), Destination::Movies);
         assert!(catalog.read_with(cx, |view, _| view.opened.is_none()));
     }
 
@@ -2925,7 +2925,7 @@ mod tests {
         assert_eq!(cx.update(|_, cx| input::top_dialog(cx)), Some("sources"));
         assert_eq!(next(cx), Destination::Home);
         cx.update(|_, cx| input::close_dialog("sources", cx));
-        assert_eq!(next(cx), Destination::Search);
+        assert_eq!(next(cx), Destination::Movies);
         assert_eq!(cx.update(|_, cx| input::origins_for_test(cx)), 0);
     }
 
